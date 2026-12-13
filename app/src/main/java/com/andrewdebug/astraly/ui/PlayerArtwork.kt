@@ -14,14 +14,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import coil.memory.MemoryCache
+import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.data.Track
 
 // Store only color values. Coil remains the sole owner of image memory.
 private val tints = LruCache<String, Color>(48)
 
 internal fun cachedArtworkTint(key: String, bitmap: Bitmap, fallback: Color): Color =
-    tints.get(key) ?: (artworkTint(bitmap) ?: fallback).also { tints.put(key, it) }
+    tints.get(key) ?: artworkTint(bitmap)?.also { tints.put(key, it) } ?: fallback
 
 internal class PlayerArtworkState {
     var tint by mutableStateOf<Color?>(null)
@@ -34,9 +36,10 @@ internal fun Modifier.playerBackground(
 ): Modifier {
     val colors = MaterialTheme.colorScheme
     val base = colors.background
-    val target = if (black) base else artwork.tint?.copy(alpha = .36f)?.compositeOver(base)
+    val target = if (black) base else artwork.tint?.copy(alpha = if (base.luminance() > .5f) .20f else .36f)?.compositeOver(base)
         ?: colors.surfaceContainerHigh
-    val atmosphere = animateColorAsState(target, tween(if (motion) 650 else 0), label = "Atmosfera")
+    val reduced = LocalMotion.current == Motion.REDUCED
+    val atmosphere = animateColorAsState(target, tween(if (!motion) 0 else if (reduced) 220 else 650), label = "Atmosfera")
     return drawWithCache {
         if (black) {
             onDrawBehind { drawRect(Color.Black) }
@@ -53,15 +56,16 @@ internal fun Modifier.playerBackground(
 
 @Composable
 internal fun PlayerArtwork(
-    track: Track, artwork: PlayerArtworkState, black: Boolean, motion: Boolean, modifier: Modifier
+    track: Track, artwork: PlayerArtworkState, skipTint: Boolean, motion: Boolean, modifier: Modifier
 ) {
     val current by rememberUpdatedState(track)
     val fallback = MaterialTheme.colorScheme.primary
     val key = LocalCovers.current[track.id] ?: track.cover ?: track.id
-    LaunchedEffect(key, black) {
-        if (!black) tints.get(key)?.let { artwork.tint = it }
+    LaunchedEffect(key, skipTint) {
+        if (!skipTint) tints.get(key)?.let { artwork.tint = it }
     }
-    Crossfade(track, modifier, tween(if (motion) 300 else 0), label = "Capa") { song ->
+    val reduced = LocalMotion.current == Motion.REDUCED
+    Crossfade(track, modifier, tween(if (!motion) 0 else if (reduced) 120 else 300), label = "Capa") { song ->
         // Keep the previous decoded cover visible until the incoming request succeeds.
         val placeholder = remember(song) { if (motion) artwork.lastImage else null }
         Cover(
@@ -70,7 +74,7 @@ internal fun PlayerArtwork(
         ) { bitmap, memoryKey ->
             if (song == current) {
                 artwork.lastImage = memoryKey
-                if (!black) {
+                if (!skipTint) {
                     artwork.tint = cachedArtworkTint(key, bitmap, fallback)
                 }
             }

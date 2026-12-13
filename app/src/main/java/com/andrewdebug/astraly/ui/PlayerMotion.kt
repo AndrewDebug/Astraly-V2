@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.andrewdebug.astraly.data.Motion
 import kotlin.math.abs
 
 @Composable
@@ -29,12 +30,13 @@ internal fun playerMotionEnabled(): Boolean {
     val state by lifecycle.currentStateFlow.collectAsState()
     val focused = LocalWindowInfo.current.isWindowFocused
     val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    return focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
+    return LocalMotion.current != Motion.OFF && focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
         (durationScale?.scaleFactor ?: 1f) > 0f && ValueAnimator.areAnimatorsEnabled()
 }
 
 @Composable
 internal fun playerTick(): () -> Unit {
+    if (!LocalAppearance.current.haptics) return {}
     val view = LocalView.current
     return remember(view) {
         { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); Unit }
@@ -61,6 +63,7 @@ internal fun Modifier.artworkGestures(
     previous: () -> Unit,
     minimize: () -> Unit,
 ): Modifier {
+    if (!LocalAppearance.current.gestures) return this
     val onNext by rememberUpdatedState(next)
     val onPrevious by rememberUpdatedState(previous)
     val onMinimize by rememberUpdatedState(minimize)

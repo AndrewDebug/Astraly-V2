@@ -13,6 +13,7 @@ import androidx.media3.session.SessionToken
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
+import com.andrewdebug.astraly.data.Appearance
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.CatalogRepository
 import com.andrewdebug.astraly.data.HomeFeed
@@ -46,6 +47,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val playback = app.playback
     val covers = app.offline.covers
     val settings = app.settings
+    internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
+    internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages
     val library = app.store.library.stateIn(viewModelScope, SharingStarted.Eagerly, Library())
     val transfers = app.offline.transfers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())

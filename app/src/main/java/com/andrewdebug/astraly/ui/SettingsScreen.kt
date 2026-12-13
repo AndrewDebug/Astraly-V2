@@ -23,7 +23,7 @@ import com.andrewdebug.astraly.data.AudioQuality
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(model: MusicViewModel) {
+fun SettingsScreen(model: MusicViewModel, appearance: () -> Unit) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val version = remember(context) {
@@ -44,11 +44,11 @@ fun SettingsScreen(model: MusicViewModel) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
-        SettingsSection("Aparência")
+        val look = LocalAppearance.current
         Setting(
-            Icons.Rounded.DarkMode, "Preto AMOLED", "Usar preto puro no fundo",
-            Modifier.toggleable(settings.amoled, role = Role.Switch) { enabled -> model.save { amoled(enabled) } }
-        ) { Switch(settings.amoled, onCheckedChange = null) }
+            Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
+            Modifier.clickable(onClick = appearance)
+        ) { Icon(Icons.Rounded.ChevronRight, null) }
         SettingsSection("Reprodução")
         Setting(
             Icons.Rounded.GraphicEq, "Qualidade de áudio",
@@ -96,7 +96,7 @@ fun SettingsScreen(model: MusicViewModel) {
 }
 
 @Composable
-private fun SettingsSection(title: String) {
+internal fun SettingsSection(title: String) {
     val spacing = LocalSpacing.current
     Text(
         title, Modifier.padding(start = spacing.gutter, top = spacing.large, bottom = spacing.tiny)
@@ -106,7 +106,7 @@ private fun SettingsSection(title: String) {
 }
 
 @Composable
-private fun Setting(
+internal fun Setting(
     icon: ImageVector, title: String, value: String, modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {

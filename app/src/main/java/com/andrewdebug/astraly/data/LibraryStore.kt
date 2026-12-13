@@ -26,7 +26,6 @@ class LibraryStore(context: Context) {
     private val bitrateKey = intPreferencesKey("bitrate")
     private val autoplayKey = booleanPreferencesKey("autoplay")
     private val sleepKey = longPreferencesKey("sleep_until")
-    private val amoledKey = booleanPreferencesKey("amoled")
     private val json = Json { ignoreUnknownKeys = true }
     private val data = store.data.catch {
         if (it is IOException) emit(emptyPreferences()) else throw it
@@ -40,7 +39,6 @@ class LibraryStore(context: Context) {
             quality = AudioQuality.fromPreference(it[bitrateKey]),
             autoplay = it[autoplayKey] ?: true,
             sleepUntil = it[sleepKey] ?: 0L,
-            amoled = it[amoledKey] ?: false,
         )
     }.distinctUntilChanged()
 
@@ -95,6 +93,11 @@ class LibraryStore(context: Context) {
 
     suspend fun quality(value: AudioQuality) { store.edit { it[bitrateKey] = value.kbps } }
     suspend fun autoplay(enabled: Boolean) { store.edit { it[autoplayKey] = enabled } }
-    suspend fun amoled(enabled: Boolean) { store.edit { it[amoledKey] = enabled } }
+    internal val appearance = data.map(AppearanceKeys::read).distinctUntilChanged()
+
+    internal suspend fun updateAppearance(change: Appearance.() -> Appearance) {
+        store.edit { AppearanceKeys.write(it, AppearanceKeys.read(it).change()) }
+    }
+
     suspend fun sleepUntil(deadline: Long) { store.edit { it[sleepKey] = deadline } }
 }

@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.delay
@@ -97,14 +98,14 @@ internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
             track = {
                 WaveTrack(
                     fraction = if (duration > 0) current / duration else 0f,
-                    moving = motion && state.playing && !state.buffering && drag == null && current > 0
+                    moving = LocalAppearance.current.waves && motion && state.playing && !state.buffering && drag == null && current > 0
                 )
             }
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
             Text(
-                state.audioLabel.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                if (LocalAppearance.current.codec) state.audioLabel.orEmpty() else "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
@@ -119,12 +120,13 @@ private fun WaveTrack(fraction: Float, moving: Boolean) {
     val inactive = MaterialTheme.colorScheme.outlineVariant
     val progress = rememberUpdatedState(fraction)
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(moving) {
+    val reduced = LocalMotion.current == Motion.REDUCED
+    LaunchedEffect(moving, reduced) {
         if (!moving) return@LaunchedEffect
         // Only the drawing layer reads phase. Cap the slow wave at 25 updates/s.
         while (isActive) {
             phase.floatValue = (SystemClock.uptimeMillis() % 1800L) / 1800f
-            delay(40)
+            delay(if (reduced) 64 else 40)
         }
     }
     Spacer(Modifier.fillMaxWidth().height(14.dp).drawWithCache {
@@ -132,7 +134,7 @@ private fun WaveTrack(fraction: Float, moving: Boolean) {
         val gap = 7.dp.toPx()
         val width = 4.dp.toPx()
         val period = 28.dp.toPx()
-        val amplitude = 3.dp.toPx()
+        val amplitude = (if (reduced) 1.5.dp else 3.dp).toPx()
         val stroke = Stroke(width = width, cap = StrokeCap.Round)
         val wave = Path().apply {
             var x = -period

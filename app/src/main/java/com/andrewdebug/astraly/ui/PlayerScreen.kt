@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -26,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import com.andrewdebug.astraly.data.Motion
+import com.andrewdebug.astraly.data.PlayerBackdrop
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
@@ -71,7 +74,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
 }
 
 @Composable
-fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = true) {
+fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = playerMotionEnabled()) {
     val icon = when {
         state.failed -> Icons.Rounded.Refresh
         state.playing -> Icons.Rounded.Pause
@@ -81,12 +84,13 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
     val tick = playerTick()
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val reduced = LocalMotion.current == Motion.REDUCED
     val scale = animateFloatAsState(
-        if (motion && pressed) .93f else 1f, tween(if (pressed) 85 else 170), label = "Pressão"
+        if (motion && pressed) (if (reduced) .97f else .93f) else 1f, tween(if (pressed) 85 else 170), label = "Pressão"
     )
     val radius by animateDpAsState(
         if (state.playing) size * .31f else size / 2,
-        tween(if (motion) 240 else 0), label = "Reprodução"
+        tween(if (!motion) 0 else if (reduced) 130 else 240), label = "Reprodução"
     )
     FilledIconButton(
         onClick = { tick(); player.toggle() },
@@ -105,11 +109,15 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         return
     }
     val black = MaterialTheme.colorScheme.background == Color.Black
+    val adaptive = !black && LocalAppearance.current.backdrop == PlayerBackdrop.ART
     val artwork = remember { PlayerArtworkState() }
     val motion = playerMotionEnabled()
     val tick = playerTick()
     BoxWithConstraints(
-        Modifier.fillMaxSize().playerBackground(artwork, black, motion)
+        Modifier.fillMaxSize().then(
+            if (adaptive) Modifier.playerBackground(artwork, false, motion)
+            else Modifier.background(MaterialTheme.colorScheme.background)
+        )
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
         contentAlignment = Alignment.Center
     ) {
@@ -123,7 +131,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 val side = minOf(maxWidth, maxHeight)
                 if (side > 0.dp) {
                     PlayerArtwork(
-                        track, artwork, black, motion,
+                        track, artwork, !adaptive, motion,
                         Modifier.size(side).artworkGestures(
                             track.id, motion,
                             next = {

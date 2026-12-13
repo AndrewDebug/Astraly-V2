@@ -31,13 +31,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import com.andrewdebug.astraly.data.Glass
+import com.andrewdebug.astraly.data.GlassMode
 
+// Keep drag samples out of the navigation graph and the persisted appearance flow.
+internal val LocalGlassPreview = staticCompositionLocalOf<MutableState<Glass?>> { error("Missing glass preview") }
 internal val LocalGlassSource = staticCompositionLocalOf<GraphicsLayer?> { null }
 internal val LocalBottomSpace = compositionLocalOf { 0.dp }
 
 @Composable
 internal fun rememberGlassSource(): GraphicsLayer? {
-    if (Build.VERSION.SDK_INT < 31 || !LocalView.current.isHardwareAccelerated) return null
+    if (LocalGlass.current.mode == GlassMode.OFF || Build.VERSION.SDK_INT < 31 || !LocalView.current.isHardwareAccelerated) return null
     val context = LocalContext.current
     if (context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true) return null
     val power = context.getSystemService(PowerManager::class.java) ?: return null
@@ -66,7 +70,8 @@ internal fun Modifier.glassSource(source: GraphicsLayer?, base: Color): Modifier
         drawLayer(source)
     }
 
-private fun Modifier.rim(shape: Shape) = border(
+@Composable
+private fun Modifier.rim(shape: Shape) = if (LocalGlass.current.mode == GlassMode.OFF) this else border(
     .75.dp, Brush.linearGradient(listOf(Color.White.copy(.19f), Color.White.copy(.035f),
         Color.White.copy(.10f))), shape
 )
@@ -79,31 +84,35 @@ internal fun GlassPanel(
     val colors = MaterialTheme.colorScheme
     val black = colors.background == Color.Black
     val surface = if (black) Color.Black else colors.surfaceContainerHigh
-    Box(modifier.clip(shape).rim(shape).background(Color.Black)) {
+    val glass = LocalGlassPreview.current.value ?: LocalGlass.current
+    val light = colors.background.luminance() > .5f
+    Box(modifier.clip(shape).rim(shape).background(if (light) Color.White else Color.Black)) {
         if (layer != null) {
             var origin by remember { mutableStateOf(Offset.Zero) }
-            val blur = with(LocalDensity.current) { 12.dp.toPx().coerceAtMost(36f) }
+            val blur = with(LocalDensity.current) { glass.blur.dp.toPx().coerceAtMost((glass.blur * 3f).coerceAtMost(52f)) }
             val effect = remember(blur) { BlurEffect(blur, blur, TileMode.Clamp) }
             // Blur just this crop of the page, never the text/icons drawn above it.
             Spacer(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }
                 .graphicsLayer {
                     // Limit highlights even when a white album cover passes beneath the labels.
-                    alpha = .43f
+                    alpha = minOf(.43f, .10f + 9.9f / glass.transparency)
                     renderEffect = effect
                     clip = true
                 }
                 .drawBehind {
-                    scale(1.022f) {
+                    scale(1f + .022f * glass.blur / 12f) {
                         translate(-origin.x, -origin.y) { drawLayer(layer) }
                     }
                 })
         }
-        val alpha = when {
-            layer == null -> 1f
-            else -> .70f
+        val alpha = if (layer == null) 1f else 1f - glass.transparency / 100f
+        Spacer(Modifier.matchParentSize().background(surface.copy(alpha = alpha)))
+        if (glass.mode != GlassMode.OFF) {
+            val shine = if (black) .015f else .03f
+            Spacer(Modifier.matchParentSize().background(
+                Brush.verticalGradient(listOf(Color.White.copy(shine), Color.Transparent))
+            ))
         }
-        Spacer(Modifier.matchParentSize().background(surface.copy(alpha = alpha))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(if (black) .015f else .03f), Color.Transparent))))
         content()
     }
 }
@@ -114,7 +123,8 @@ internal fun GlassPanel(
 private fun WindowBlur() {
     if (Build.VERSION.SDK_INT < 31 || LocalGlassSource.current == null) return
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val radius = with(LocalDensity.current) { 10.dp.roundToPx().coerceAtMost(32) }
+    val blur = LocalGlass.current.blur
+    val radius = with(LocalDensity.current) { (blur * 5f / 6f).dp.roundToPx().coerceAtMost(42) }
     DisposableEffect(window, radius) {
         val enabled = window.windowManager.isCrossWindowBlurEnabled
         if (enabled) {
@@ -129,7 +139,9 @@ private fun WindowBlur() {
 private fun modalColor(): Color {
     val colors = MaterialTheme.colorScheme
     val surface = if (colors.background == Color.Black) Color.Black else colors.surfaceContainerHigh
-    return surface.copy(alpha = if (LocalGlassSource.current == null) 1f else .91f)
+    val supported = Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null &&
+        LocalContext.current.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+    return if (supported) surface.copy(alpha = 1f - LocalGlass.current.transparency * .003f) else surface
 }
 
 @Composable
