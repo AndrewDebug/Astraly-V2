@@ -35,7 +35,7 @@ class LibraryStore(context: Context) {
         .map { decode(it) }.flowOn(Dispatchers.Default)
 
     val settings = data.map {
-        Settings(it[bitrateKey] ?: 128, it[autoplayKey] ?: true, it[sleepKey] ?: 0L)
+        Settings(AudioQuality.fromPreference(it[bitrateKey]), it[autoplayKey] ?: true, it[sleepKey] ?: 0L)
     }.distinctUntilChanged()
 
     private fun decode(value: String?): Library =
@@ -84,7 +84,7 @@ class LibraryStore(context: Context) {
         copy(downloads = downloads.filterNot { it.id == id })
     }
 
-    suspend fun bitrate(value: Int) { store.edit { it[bitrateKey] = value } }
+    suspend fun quality(value: AudioQuality) { store.edit { it[bitrateKey] = value.kbps } }
     suspend fun autoplay(enabled: Boolean) { store.edit { it[autoplayKey] = enabled } }
     suspend fun sleepUntil(deadline: Long) { store.edit { it[sleepKey] = deadline } }
 }

@@ -27,7 +27,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
                 Modifier.fillMaxWidth().clickable(onClick = expand).padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Cover(track.cover, Modifier.size(48.dp))
+                Cover(track, Modifier.size(48.dp))
                 SongLabel(
                     track.title, if (state.failed) "Erro ao tocar • Tente novamente" else track.artist,
                     Modifier.weight(1f).padding(horizontal = 12.dp)
@@ -72,7 +72,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         if (landscape) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
-                    Cover(track.cover, Modifier.aspectRatio(1f))
+                    Cover(track, Modifier.aspectRatio(1f))
                 }
                 Column(
                     Modifier.widthIn(min = 280.dp, max = 440.dp).fillMaxWidth(0.56f).fillMaxHeight(),
@@ -89,7 +89,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
             ) {
                 PlayerActions(model, track, back, queue)
                 Box(Modifier.weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
-                    Cover(track.cover, Modifier.aspectRatio(1f))
+                    Cover(track, Modifier.aspectRatio(1f))
                 }
                 PlayerControls(model.playback, state, track)
             }
@@ -120,7 +120,7 @@ private fun PlayerControls(player: Playback, state: PlaybackState, track: Track)
             },
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        SeekBar(player, track.id, state.duration)
+        SeekBar(player, track.id, state.duration, state.audioLabel)
         Row(
             Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -140,7 +140,7 @@ private fun PlayerControls(player: Playback, state: PlaybackState, track: Track)
 }
 
 @Composable
-private fun SeekBar(player: Playback, id: String, duration: Long) {
+private fun SeekBar(player: Playback, id: String, duration: Long, audioLabel: String?) {
     val position by player.position.collectAsStateWithLifecycle(0L)
     var drag by remember(id) { mutableStateOf<Float?>(null) }
     val current = drag ?: position.toFloat().coerceIn(0f, duration.toFloat())
@@ -153,6 +153,9 @@ private fun SeekBar(player: Playback, id: String, duration: Long) {
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
+        if (audioLabel != null) {
+            Text(audioLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(time(duration), style = MaterialTheme.typography.labelMedium)
     }
 }

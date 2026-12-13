@@ -18,7 +18,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -39,8 +41,16 @@ private enum class Page(val label: String, val icon: ImageVector) {
     SETTINGS("Ajustes", Icons.Default.Settings),
 }
 
+internal val LocalCovers = compositionLocalOf<Map<String, String>> { emptyMap() }
+
 @Composable
 fun AstralyApp(model: MusicViewModel) {
+    val covers by model.covers.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalCovers provides covers) { AppNavigation(model) }
+}
+
+@Composable
+private fun AppNavigation(model: MusicViewModel) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route

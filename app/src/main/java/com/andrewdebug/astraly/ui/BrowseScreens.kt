@@ -249,7 +249,7 @@ fun QueueScreen(player: Playback, state: PlaybackState) {
                     overlineContent = { Text("Faixa atual") },
                     headlineContent = { Text(current.title) },
                     supportingContent = { Text(current.artist) },
-                    leadingContent = { Cover(current.cover, Modifier.size(52.dp)) },
+                    leadingContent = { Cover(current, Modifier.size(52.dp)) },
                     trailingContent = { PlayButton(player, state) }
                 )
                 Heading("A seguir")
@@ -258,7 +258,7 @@ fun QueueScreen(player: Playback, state: PlaybackState) {
             items(state.upcoming) { (index, track) ->
                 ListItem(
                     modifier = Modifier.clickable { player.playIndex(index) },
-                    leadingContent = { Cover(track.cover, Modifier.size(44.dp)) },
+                    leadingContent = { Cover(track, Modifier.size(44.dp)) },
                     headlineContent = { Text(track.title) },
                     supportingContent = { Text(track.artist) },
                     trailingContent = {

@@ -1,6 +1,8 @@
 package com.andrewdebug.astraly.data
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -18,8 +20,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -35,12 +41,30 @@ data class Transfer(val title: String, val percent: Int = -1, val failed: Boolea
 
 class OfflineLibrary(private val app: Astraly) {
     private val manager by lazy { WorkManager.getInstance(app) }
-    val directory = File(app.filesDir, "audio")
+    internal val directory = File(app.filesDir, "audio")
+    private val extensions = listOf("webm", "opus", "m4a", "audio")
 
-    fun file(id: String): File {
+    internal fun file(id: String, extension: String): File {
         require(MusicCatalog.videoId.matches(id))
-        return File(directory, "$id.audio")
+        require(extension in extensions || extension == "jpg")
+        return File(directory, "$id.$extension")
     }
+
+    // Keep reading downloads made before the container extension was recorded.
+    fun audio(id: String): File? = extensions.asSequence().map { file(id, it) }
+        .firstOrNull { it.isFile && it.length() > 0L }
+
+    val covers = app.store.library.map { library -> library.downloads.map { it.id } }
+        .distinctUntilChanged()
+        .map { ids ->
+            ids.mapNotNull { id ->
+                val cover = file(id, "jpg")
+                if (cover.isFile) id to Uri.fromFile(cover).toString() else null
+            }.toMap()
+        }.flowOn(Dispatchers.IO).stateIn(app.scope, SharingStarted.Eagerly, emptyMap())
+
+    fun storageBytes(): Long = directory.listFiles().orEmpty()
+        .filter { it.extension in extensions || it.extension == "jpg" }.sumOf { it.length() }
 
     val transfers = manager.getWorkInfosByTagFlow(GROUP).map { jobs ->
         buildMap {
@@ -70,8 +94,10 @@ class OfflineLibrary(private val app: Astraly) {
     fun cancel(id: String) { manager.cancelUniqueWork(PREFIX + id) }
 
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
-        val audio = file(id)
-        if (audio.exists() && !audio.delete()) throw IOException("Falha ao excluir o arquivo")
+        for (extension in extensions + "jpg") {
+            val file = file(id, extension)
+            if (file.exists() && !file.delete()) throw IOException("Falha ao excluir o arquivo")
+        }
         app.store.removeDownload(id)
     }
 }
@@ -81,22 +107,27 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val track = Json.decodeFromString<Track>(inputData.getString(KEY) ?: return@withContext Result.failure())
-        val destination = app.offline.file(track.id)
         app.offline.directory.mkdirs()
         val temp = File(app.offline.directory, "${track.id}.$id.part")
+        val artwork = File(app.offline.directory, "${track.id}.$id.cover.part")
+        val cover = app.offline.file(track.id, "jpg")
         try {
-            if (destination.length() > 0) {
-                // A previous process may have stopped between the rename and the metadata write.
-                app.store.downloaded(track)
-                return@withContext Result.success()
-            }
-            val source = app.catalog.resolve(track.id, app.store.settings.first().bitrate)
-            download(source, temp)
+            // A retry after a process death can reuse an already validated audio file.
+            val existing = app.offline.audio(track.id)
+            val source = if (existing == null) {
+                app.catalog.resolve(track.id, app.store.settings.first().quality)
+            } else null
+            if (source != null) download(source, temp)
+            val urls = Artwork.candidates(track.cover, track.id, source?.cover)
+            val savedCover = if (cover.isFile) null else downloadCover(urls, artwork)
             currentCoroutineContext().ensureActive()
-            // Only a complete, validated file may be opened by the player.
             withContext(NonCancellable) {
-                if (!temp.renameTo(destination)) throw IOException("Falha ao salvar o áudio")
-                app.store.downloaded(track)
+                if (source != null && !temp.renameTo(app.offline.file(track.id, source.extension))) {
+                    throw IOException("Falha ao salvar o áudio")
+                }
+                if (savedCover != null && !artwork.renameTo(cover)) throw IOException("Falha ao salvar a capa")
+                app.store.downloaded(track.copy(cover = savedCover ?: track.cover))
+                if (!cover.isFile) app.messages.tryEmit("${track.title} baixada sem capa disponível.")
             }
             Result.success()
         } catch (e: CancellationException) {
@@ -109,7 +140,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         } finally {
             temp.delete()
+            artwork.delete()
         }
+    }
+
+    private suspend fun downloadCover(urls: List<String>, temp: File): String? {
+        for (url in urls) {
+            currentCoroutineContext().ensureActive()
+            if (!url.startsWith("https://")) continue
+            try {
+                val request = Request.Builder().url(url).build()
+                app.http.newCall(request).execute().use { response ->
+                    val body = response.body ?: return@use
+                    if (!response.isSuccessful) return@use
+                    temp.outputStream().use { body.byteStream().copyTo(it) }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(temp.path, bounds)
+                    if (bounds.outWidth > 0 && bounds.outHeight > 0) return url
+                }
+            } catch (_: IOException) {
+                // Try the next resolution; a missing thumbnail must not discard valid audio.
+            }
+        }
+        return null
     }
 
     private suspend fun download(source: AudioSource, temp: File) {

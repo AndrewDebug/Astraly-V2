@@ -20,8 +20,22 @@ data class Library(
     val searches: List<String> = emptyList(),
 )
 
+enum class AudioQuality(val kbps: Int, val label: String) {
+    MAXIMUM(160, "Máxima (até 160 kbps Opus)"),
+    HIGH(128, "Alta (128 kbps AAC)"),
+    ECONOMY(64, "Economia (até 64 kbps)");
+
+    companion object {
+        fun fromPreference(value: Int?) = when (value) {
+            48, 64, 70 -> ECONOMY
+            128 -> HIGH
+            else -> MAXIMUM
+        }
+    }
+}
+
 data class Settings(
-    val bitrate: Int = 128,
+    val quality: AudioQuality = AudioQuality.MAXIMUM,
     val autoplay: Boolean = true,
     val sleepUntil: Long = 0L,
 )

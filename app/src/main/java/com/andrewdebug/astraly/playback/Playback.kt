@@ -4,12 +4,15 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.andrewdebug.astraly.Astraly
+import com.andrewdebug.astraly.data.Artwork
 import com.andrewdebug.astraly.data.Track
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -33,20 +36,19 @@ data class PlaybackState(
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
     val duration: Long = 0,
+    val audioLabel: String? = null,
     val failed: Boolean = false,
     val hasNext: Boolean = false,
 )
 
-private fun Track.mediaItem() = MediaItem.Builder()
-    .setMediaId(id)
-    .setUri("astraly://track/$id")
-    .setTag(this)
-    .setMediaMetadata(
-        MediaMetadata.Builder().setTitle(title).setArtist(artist)
-            .setArtworkUri(cover?.let(Uri::parse)).build()
-    ).build()
+internal data class AudioDetails(val bytes: Long, val nominalKbps: Int = 0)
 
-private val MediaItem.track get() = localConfiguration?.tag as? Track
+// Each queue entry has its own loader, including repeats of the same video and preloaded tracks.
+internal class QueueEntry(val track: Track) {
+    @Volatile var details: AudioDetails? = null
+}
+
+internal val MediaItem.entry get() = localConfiguration?.tag as? QueueEntry
 
 // The in-process UI and MediaSession both control the service's single main-thread player.
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -62,6 +64,38 @@ class Playback(private val app: Astraly) : Player.Listener {
             emit(player?.currentPosition?.coerceAtLeast(0) ?: 0L)
             delay(350)
         }
+    }
+
+    private fun Track.mediaItem(): MediaItem {
+        val artwork = app.offline.covers.value[id] ?: Artwork.candidates(cover, id).first()
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri("astraly://track/$id")
+            .setTag(QueueEntry(this))
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(title).setArtist(artist)
+                    .setArtworkUri(Uri.parse(artwork)).build()
+            ).build()
+    }
+
+    private fun ExoPlayer.audioLabel(details: AudioDetails?): String? {
+        val group = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            ?: return null
+        val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return null
+        val format = group.getTrackFormat(index)
+        val codec = when (format.sampleMimeType) {
+            MimeTypes.AUDIO_OPUS -> "OPUS"
+            MimeTypes.AUDIO_AAC -> "M4A"
+            MimeTypes.AUDIO_VORBIS -> "VORBIS"
+            else -> return null
+        }
+        // WebM often lacks bitrate metadata. Use the actual file size and duration for VBR.
+        val kbps = when {
+            format.averageBitrate > 0 -> (format.averageBitrate / 1000.0).roundToInt()
+            details != null && details.bytes > 0 && duration > 0 -> (details.bytes * 8.0 / duration).roundToInt()
+            else -> details?.nominalKbps ?: 0
+        }
+        return if (kbps > 0) "$codec · $kbps kbps" else codec
     }
 
     fun attach(exo: ExoPlayer) {
@@ -106,16 +140,18 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         val exo = this.player ?: return
-        val current = exo.currentMediaItem?.track
+        val entry = exo.currentMediaItem?.entry
+        val current = entry?.track
         val ended = exo.playbackState == Player.STATE_ENDED
         mutableState.value = PlaybackState(
             current = current,
-            upcoming = exo.upcomingIndices().mapNotNull { i -> exo.getMediaItemAt(i).track?.let { QueueItem(i, it) } },
+            upcoming = exo.upcomingIndices().mapNotNull { i -> exo.getMediaItemAt(i).entry?.let { QueueItem(i, it.track) } },
             playing = exo.playWhenReady && !ended && exo.playbackState != Player.STATE_IDLE && exo.playerError == null,
             buffering = exo.playbackState == Player.STATE_BUFFERING,
             shuffle = exo.shuffleModeEnabled,
             repeat = exo.repeatMode,
             duration = exo.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0,
+            audioLabel = if (exo.playerError == null) exo.audioLabel(entry?.details) else null,
             failed = exo.playerError != null,
             hasNext = exo.hasNextMediaItem(),
         )

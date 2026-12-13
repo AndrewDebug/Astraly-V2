@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.andrewdebug.astraly.data.AudioQuality
 import kotlinx.coroutines.delay
 
 @Composable
@@ -21,8 +22,8 @@ fun SettingsScreen(model: MusicViewModel) {
     val version = remember(context) {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
-    val rates = mapOf(48 to "48 kbps", 70 to "70 kbps", 128 to "128 kbps", 0 to "Melhor disponível")
-    var quality by remember { mutableStateOf(false) }
+    val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
+    var showQuality by remember { mutableStateOf(false) }
     var timer by remember { mutableStateOf(false) }
     val remaining by produceState(0L, settings.sleepUntil) {
         do {
@@ -35,9 +36,9 @@ fun SettingsScreen(model: MusicViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Heading("Ajustes")
         ListItem(
-            modifier = Modifier.clickable { quality = true },
+            modifier = Modifier.clickable { showQuality = true },
             headlineContent = { Text("Qualidade de áudio") },
-            supportingContent = { Text("${rates[settings.bitrate]} • Streaming e novos downloads") }
+            supportingContent = { Text("${settings.quality.label} • Streaming e novos downloads") }
         )
         ListItem(
             headlineContent = { Text("Reprodução contínua") },
@@ -63,9 +64,9 @@ fun SettingsScreen(model: MusicViewModel) {
         )
         ListItem(headlineContent = { Text("Astraly") }, supportingContent = { Text("Versão $version") })
     }
-    if (quality) {
-        ChoiceDialog("Qualidade mais próxima", rates, settings.bitrate, { quality = false }) {
-            model.save { bitrate(it) }
+    if (showQuality) {
+        ChoiceDialog("Qualidade de áudio", rates, settings.quality.kbps, { showQuality = false }) {
+            model.save { quality(AudioQuality.fromPreference(it)) }
         }
     }
     if (timer) {

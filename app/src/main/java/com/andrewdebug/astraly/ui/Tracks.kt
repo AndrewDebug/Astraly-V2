@@ -11,17 +11,48 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.andrewdebug.astraly.data.Artwork
 import com.andrewdebug.astraly.data.Track
 
 @Composable
-fun Cover(url: String?, modifier: Modifier) {
-    if (url.isNullOrEmpty()) Icon(Icons.Default.MusicNote, null, modifier)
-    else AsyncImage(url, null, modifier, contentScale = ContentScale.Crop)
+fun Cover(track: Track, modifier: Modifier) = Cover(track.cover, modifier, track.id)
+
+@Composable
+fun Cover(url: String?, modifier: Modifier, trackId: String? = null) {
+    val context = LocalContext.current
+    val local = trackId?.let { LocalCovers.current[it] }
+    val candidates = remember(local, url, trackId) {
+        listOfNotNull(local) + Artwork.candidates(url, trackId)
+    }
+    var index by remember(candidates) { mutableIntStateOf(0) }
+    val data = candidates.getOrNull(index)
+    if (data == null) {
+        Icon(Icons.Default.MusicNote, null, modifier)
+        return
+    }
+    val request = remember(context, data) {
+        ImageRequest.Builder(context).data(data)
+            .precision(Precision.EXACT)
+            .allowRgb565(false)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.High,
+        onError = { if (candidates.getOrNull(index) == data) index++ }
+    )
 }
 
 @Composable
@@ -48,7 +79,7 @@ fun TrackRow(
         Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp)
             .heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(track.cover, Modifier.size(46.dp))
+        Cover(track, Modifier.size(46.dp))
         SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = 12.dp))
         FavoriteButton(model, track)
         DownloadButton(model, track)

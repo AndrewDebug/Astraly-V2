@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -12,6 +13,8 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.andrewdebug.astraly.Astraly
@@ -27,9 +30,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val sources = DefaultMediaSourceFactory(this).setDataSourceFactory(audioDataSources())
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(sources)
+            .setMediaSourceFactory(audioSources())
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true
@@ -45,8 +47,17 @@ class PlaybackService : MediaSessionService() {
         app.playback.attach(player)
     }
 
-    private fun audioDataSources(): DataSource.Factory {
+    private fun audioSources(): MediaSource.Factory {
         val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
+        return object : MediaSource.Factory by DefaultMediaSourceFactory(this) {
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val dataSources = audioDataSources(upstream, mediaItem.entry)
+                return ProgressiveMediaSource.Factory(dataSources).createMediaSource(mediaItem)
+            }
+        }
+    }
+
+    private fun audioDataSources(upstream: DataSource.Factory, entry: QueueEntry?): DataSource.Factory {
         val offline = app.offline
         val settings = app.settings
         return DataSource.Factory {
@@ -56,11 +67,13 @@ class PlaybackService : MediaSessionService() {
             ResolvingDataSource(upstream.createDataSource()) { spec ->
                 try {
                     val id = spec.uri.lastPathSegment ?: throw IOException("Faixa inválida")
-                    val file = offline.file(id)
-                    if (remote == null && file.isFile && file.length() > 0) {
+                    val file = if (remote == null) offline.audio(id) else null
+                    if (file != null) {
+                        entry?.details = AudioDetails(file.length())
                         spec.withUri(Uri.fromFile(file))
                     } else {
-                        val audio = remote ?: app.catalog.resolve(id, settings.value.bitrate).also { remote = it }
+                        val audio = remote ?: app.catalog.resolve(id, settings.value.quality).also { remote = it }
+                        entry?.details = AudioDetails(audio.size, audio.averageKbps)
                         // YouTube progressive requests use a request number and a short POST body.
                         // OkHttpDataSource supplies the byte Range for seeks from the original spec.
                         val url = Uri.parse(audio.url).buildUpon()

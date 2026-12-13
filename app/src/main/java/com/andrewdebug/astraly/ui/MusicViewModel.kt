@@ -50,6 +50,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
     private var controller: MediaController? = null
     val playback = app.playback
+    val covers = app.offline.covers
     val settings = app.settings
     val messages = app.messages
     val library = app.store.library.stateIn(viewModelScope, SharingStarted.Eagerly, Library())
@@ -194,9 +195,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (clear) loader.memoryCache?.clear()
             val sizes = withContext(Dispatchers.IO) {
                 if (clear) loader.diskCache?.clear()
-                val audio = app.offline.directory.listFiles().orEmpty()
-                    .filter { it.extension == "audio" }.sumOf { it.length() }
-                (loader.diskCache?.size ?: 0L) to audio
+                (loader.diskCache?.size ?: 0L) to app.offline.storageBytes()
             }
             cacheBytes = sizes.first
             audioBytes = sizes.second
