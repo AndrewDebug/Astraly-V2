@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -22,7 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -53,10 +54,11 @@ fun HomeScreen(
     var selected by remember { mutableStateOf<Track?>(null) }
     val play = model.playback::playNow
     val options: (Track) -> Unit = { selected = it }
+    val spacing = LocalSpacing.current
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section),
+        verticalArrangement = Arrangement.spacedBy(spacing.section)
     ) {
         item("header") { HomeHeader(search, settings, home::refresh) }
         item("recent") {
@@ -89,6 +91,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -106,22 +109,33 @@ private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> 
         in 12..17 -> "Boa tarde"
         else -> "Boa noite"
     }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val spacing = LocalSpacing.current
+    FlowRow(
+        Modifier.fillMaxWidth().padding(start = spacing.gutter, end = spacing.small),
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(greeting, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold)
-        IconButton(refresh) { Icon(Icons.Default.Refresh, "Atualizar início") }
-        IconButton(search) { Icon(Icons.Default.Search, "Buscar") }
-        IconButton(settings) { Icon(Icons.Default.Settings, "Ajustes") }
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            AstralyStar()
+            Text(
+                greeting, Modifier.padding(start = spacing.small).semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium
+            )
+        }
+        Row {
+            IconButton(refresh) { Icon(Icons.Default.Refresh, "Atualizar início") }
+            IconButton(search) { Icon(Icons.Default.Search, "Buscar") }
+            IconButton(settings) { Icon(Icons.Default.Settings, "Ajustes") }
+        }
     }
 }
 
 @Composable
 private fun SectionTitle(title: String, retry: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         if (retry != null) IconButton(retry) { Icon(Icons.Default.Refresh, "Atualizar $title") }
     }
 }
@@ -129,45 +143,56 @@ private fun SectionTitle(title: String, retry: (() -> Unit)? = null) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Track) -> Unit) {
+    val spacing = LocalSpacing.current
     SectionTitle("Tocados recentemente")
     if (tracks != null && tracks.isEmpty()) {
         Text(
             "As músicas que você ouvir aparecerão aqui.",
-            Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+            Modifier.padding(start = spacing.gutter, top = spacing.small, end = spacing.gutter),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
         )
         return
     }
     val count = tracks?.size ?: 6
-    Column(
-        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).pulseWhile(tracks == null),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        repeat((count + 1) / 2) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(2) { column ->
-                    val index = row * 2 + column
-                    val track = tracks?.getOrNull(index)
-                    val tile = Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(8.dp))
-                    when {
-                        index >= count -> Spacer(tile)
-                        track == null -> Row(tile.background(MaterialTheme.colorScheme.surfaceContainer),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Skeleton(Modifier.size(60.dp))
-                            Column(Modifier.weight(1f).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Skeleton(Modifier.fillMaxWidth().height(12.dp))
-                                Skeleton(Modifier.fillMaxWidth(.6f).height(12.dp))
+    BoxWithConstraints(Modifier.padding(start = spacing.gutter, end = spacing.gutter, top = spacing.medium)) {
+        val scale = LocalDensity.current.fontScale
+        val columns = when {
+            maxWidth >= 540.dp * scale -> 3
+            maxWidth >= 280.dp * scale -> 2
+            else -> 1
+        }
+        val size = if (maxWidth < 320.dp) 52.dp else 60.dp
+        Column(Modifier.pulseWhile(tracks == null), verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+            repeat((count + columns - 1) / columns) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.small)) {
+                    repeat(columns) { column ->
+                        val index = row * columns + column
+                        val track = tracks?.getOrNull(index)
+                        val tile = Modifier.weight(1f).heightIn(min = size).clip(MaterialTheme.shapes.small)
+                        when {
+                            index >= count -> Spacer(tile)
+                            track == null -> Row(
+                                tile.background(MaterialTheme.colorScheme.surfaceContainerLow),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Skeleton(Modifier.size(size))
+                                Column(Modifier.weight(1f).padding(spacing.small),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+                                    Skeleton(Modifier.fillMaxWidth().height(12.dp))
+                                    Skeleton(Modifier.fillMaxWidth(.6f).height(10.dp))
+                                }
                             }
-                        }
-                        else -> Row(
-                            tile.background(MaterialTheme.colorScheme.surfaceContainerHigh).combinedClickable(
-                                onClick = { play(track) }, onLongClick = { options(track) }, onLongClickLabel = "Mais ações"
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Cover(track, Modifier.size(60.dp))
-                            Text(track.title, Modifier.padding(horizontal = 8.dp), maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                            else -> Row(
+                                tile.background(MaterialTheme.colorScheme.surfaceContainer).combinedClickable(
+                                    onClick = { play(track) }, onLongClick = { options(track) },
+                                    onLongClickLabel = "Mais ações"
+                                ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Cover(track, Modifier.size(size))
+                                Text(track.title, Modifier.padding(horizontal = spacing.small), maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -199,13 +224,14 @@ private fun <T> Shelf(
         Empty("Não foi possível carregar esta seção.", shelf::refresh)
         return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        val width = if (round) (maxWidth * .32f).coerceIn(108.dp, 144.dp)
-            else (maxWidth * .39f).coerceIn(128.dp, 176.dp)
+    val spacing = LocalSpacing.current
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = spacing.medium)) {
+        val width = if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
+            else (maxWidth * .405f).coerceIn(128.dp, 192.dp)
         LazyRow(
             Modifier.fillMaxWidth().pulseWhile(empty),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = spacing.gutter),
+            horizontalArrangement = Arrangement.spacedBy(spacing.medium),
             userScrollEnabled = !empty
         ) {
             if (empty) {
@@ -224,15 +250,15 @@ private fun HomeCard(
     onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null,
 ) {
     val round = subtitle == null
-    val shape = if (round) CircleShape else RoundedCornerShape(10.dp)
+    val shape = if (round) CircleShape else MaterialTheme.shapes.medium
     val action = if (onClick == null) Modifier else Modifier.combinedClickable(
         onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Mais ações"
     )
     Column(Modifier.width(width).then(action),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-        val image = Modifier.size(width).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        if (title == null) Skeleton(image) else Cover(cover, image, trackId)
-        Spacer(Modifier.height(8.dp))
+        val image = Modifier.size(width)
+        if (title == null) Skeleton(image.clip(shape)) else Cover(cover, image, trackId, shape)
+        Spacer(Modifier.height(LocalSpacing.current.small))
         if (title == null) {
             Skeleton(Modifier.fillMaxWidth(.8f).height(14.dp))
             Spacer(Modifier.height(6.dp))
@@ -249,8 +275,23 @@ private fun HomeCard(
 }
 
 @Composable
+internal fun TrackSkeleton() {
+    val spacing = LocalSpacing.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).height(68.dp).pulseWhile(true),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.medium)
+    ) {
+        Skeleton(Modifier.size(48.dp).clip(MaterialTheme.shapes.small))
+        Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+            Skeleton(Modifier.fillMaxWidth(.65f).height(14.dp))
+            Skeleton(Modifier.fillMaxWidth(.4f).height(12.dp))
+        }
+    }
+}
+
+@Composable
 private fun Skeleton(modifier: Modifier) {
-    Spacer(modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)))
+    Spacer(modifier.background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall))
 }
 
 @Composable
@@ -258,8 +299,8 @@ private fun Modifier.pulseWhile(loading: Boolean): Modifier {
     if (!loading) return this
     val transition = rememberInfiniteTransition(label = "Carregamento")
     val opacity by transition.animateFloat(
-        initialValue = .45f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "Opacidade"
+        initialValue = .4f, targetValue = .84f,
+        animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "Opacidade"
     )
     return graphicsLayer { alpha = opacity }
 }
@@ -286,14 +327,12 @@ fun HomeCollectionScreen(model: MusicViewModel, collection: HomeCollection, back
             }
         }
         when {
-            tracks == null -> items(6) {
-                Skeleton(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).height(56.dp).pulseWhile(true))
-            }
+            tracks == null -> items(6) { TrackSkeleton() }
             songs.isEmpty() -> item { Empty("Não foi possível carregar as músicas.") { attempt++ } }
             else -> {
                 item {
-                    TextButton({ model.playback.playAll(songs) }, Modifier.padding(start = 12.dp)) {
-                        Text("Tocar tudo")
+                    Heading(trackCount(songs.size)) {
+                        PlayAllButton { model.playback.playAll(songs) }
                     }
                 }
                 itemsIndexed(songs, key = { _, track -> track.id }) { index, track ->

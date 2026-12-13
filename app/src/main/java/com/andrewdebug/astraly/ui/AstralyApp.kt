@@ -1,31 +1,29 @@
 package com.andrewdebug.astraly.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -36,11 +34,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 
 private enum class Page(val label: String, val icon: ImageVector) {
-    HOME("Início", Icons.Default.Home),
-    SEARCH("Busca", Icons.Default.Search),
-    LIBRARY("Biblioteca", Icons.Default.LibraryMusic),
-    QUEUE("Fila", Icons.AutoMirrored.Filled.QueueMusic),
-    SETTINGS("Ajustes", Icons.Default.Settings),
+    HOME("Início", Icons.Rounded.Home),
+    SEARCH("Busca", Icons.Rounded.Search),
+    LIBRARY("Biblioteca", Icons.Rounded.LibraryMusic),
+    QUEUE("Fila", Icons.AutoMirrored.Rounded.QueueMusic),
+    SETTINGS("Ajustes", Icons.Rounded.Settings),
 }
 
 internal val LocalCovers = compositionLocalOf<Map<String, String>> { emptyMap() }
@@ -48,7 +46,10 @@ internal val LocalCovers = compositionLocalOf<Map<String, String>> { emptyMap() 
 @Composable
 fun AstralyApp(model: MusicViewModel) {
     val covers by model.covers.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalCovers provides covers) { AppNavigation(model) }
+    val settings by model.settings.collectAsStateWithLifecycle()
+    NebulaTheme(settings.amoled) {
+        CompositionLocalProvider(LocalCovers provides covers) { AppNavigation(model) }
+    }
 }
 
 @Composable
@@ -73,29 +74,30 @@ private fun AppNavigation(model: MusicViewModel) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (route != "player") {
-                Column {
+                Column(
+                    Modifier.fillMaxWidth().windowInsetsPadding(
+                        WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     if (state.current != null) {
                         MiniPlayer(model.playback, state) {
                             nav.navigate("player") { launchSingleTop = true }
                         }
                     }
-                    NavigationBar {
-                        Page.entries.forEach { page ->
-                            NavigationBarItem(
-                                selected = route == page.name ||
-                                    (page == Page.HOME && entry?.destination?.hasRoute<HomeCollection>() == true),
-                                onClick = { navigate(page) },
-                                icon = { Icon(page.icon, page.label) },
-                                label = { Text(page.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                        }
-                    }
+                    val active = if (entry?.destination?.hasRoute<HomeCollection>() == true) Page.HOME.name else route
+                    BottomNavigation(active, ::navigate)
                 }
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NavHost(nav, startDestination = Page.HOME.name) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+            NavHost(
+                nav, startDestination = Page.HOME.name,
+                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
+                enterTransition = { fadeIn(tween(180)) }, exitTransition = { fadeOut(tween(120)) }
+            ) {
                 composable(Page.HOME.name) {
                     HomeScreen(
                         model,
@@ -113,6 +115,38 @@ private fun AppNavigation(model: MusicViewModel) {
                 composable(Page.SETTINGS.name) { SettingsScreen(model) }
                 composable("player") {
                     PlayerScreen(model, state, { nav.popBackStack() }, { navigate(Page.QUEUE) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavigation(active: String?, navigate: (Page) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+        val labels = maxWidth >= 320.dp * LocalDensity.current.fontScale && maxHeight >= 480.dp
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            Page.entries.forEach { page ->
+                val selected = page.name == active
+                val tint by animateColorAsState(
+                    if (selected) colors.primary else colors.onSurfaceVariant, label = "Ícone"
+                )
+                val indicator by animateColorAsState(
+                    if (selected) colors.surfaceContainerHigh else Color.Transparent, label = "Aba"
+                )
+                Column(
+                    Modifier.weight(1f).selectable(
+                        selected = selected, role = Role.Tab, onClick = { navigate(page) }
+                    ).heightIn(min = 48.dp).padding(vertical = LocalSpacing.current.small),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(Modifier.size(52.dp, 32.dp).background(indicator, CircleShape), Alignment.Center) {
+                        Icon(page.icon, if (labels) null else page.label, tint = tint)
+                    }
+                    if (labels) {
+                        Text(page.label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+                    }
                 }
             }
         }

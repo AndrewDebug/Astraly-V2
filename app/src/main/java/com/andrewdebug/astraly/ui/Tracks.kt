@@ -1,5 +1,8 @@
 package com.andrewdebug.astraly.ui
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,9 +14,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,7 +35,13 @@ import com.andrewdebug.astraly.data.Track
 fun Cover(track: Track, modifier: Modifier) = Cover(track.cover, modifier, track.id)
 
 @Composable
-fun Cover(url: String?, modifier: Modifier, trackId: String? = null) {
+fun Cover(
+    url: String?,
+    modifier: Modifier,
+    trackId: String? = null,
+    shape: Shape = MaterialTheme.shapes.small,
+    onBitmap: ((Bitmap) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val local = trackId?.let { LocalCovers.current[it] }
     val candidates = remember(local, url, trackId) {
@@ -35,24 +49,32 @@ fun Cover(url: String?, modifier: Modifier, trackId: String? = null) {
     }
     var index by remember(candidates) { mutableIntStateOf(0) }
     val data = candidates.getOrNull(index)
-    if (data == null) {
-        Icon(Icons.Default.MusicNote, null, modifier)
-        return
+    val sampleColor = onBitmap != null
+    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
+        if (data == null) {
+            AstralyStar(Modifier.fillMaxSize(.48f))
+            return@Box
+        }
+        val request = remember(context, data, sampleColor) {
+            ImageRequest.Builder(context).data(data)
+                .precision(Precision.EXACT)
+                .allowRgb565(false)
+                .apply { if (sampleColor) allowHardware(false) }
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            modifier = Modifier.matchParentSize(),
+            contentScale = ContentScale.Crop,
+            filterQuality = FilterQuality.High,
+            onSuccess = { state ->
+                val bitmap = (state.result.drawable as? BitmapDrawable)?.bitmap
+                if (bitmap != null) onBitmap?.invoke(bitmap)
+            },
+            onError = { if (candidates.getOrNull(index) == data) index++ }
+        )
     }
-    val request = remember(context, data) {
-        ImageRequest.Builder(context).data(data)
-            .precision(Precision.EXACT)
-            .allowRgb565(false)
-            .build()
-    }
-    AsyncImage(
-        model = request,
-        contentDescription = null,
-        modifier = modifier,
-        contentScale = ContentScale.Crop,
-        filterQuality = FilterQuality.High,
-        onError = { if (candidates.getOrNull(index) == data) index++ }
-    )
 }
 
 @Composable
@@ -76,11 +98,12 @@ fun TrackRow(
     var menu by remember(track.id) { mutableStateOf(false) }
     var addPlaylist by remember(track.id) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp)
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Reproduzir", onClick = onPlay)
+            .padding(start = LocalSpacing.current.gutter, end = LocalSpacing.current.tiny)
             .heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(track, Modifier.size(46.dp))
-        SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = 12.dp))
+        Cover(track, Modifier.size(48.dp))
+        SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = LocalSpacing.current.medium))
         FavoriteButton(model, track)
         DownloadButton(model, track)
         Box {
@@ -183,21 +206,37 @@ fun PlaylistDialog(model: MusicViewModel, track: Track? = null, dismiss: () -> U
 }
 
 @Composable
-fun Heading(title: String, action: @Composable () -> Unit = {}) {
+internal fun PlayAllButton(onClick: () -> Unit) {
+    FilledTonalButton(onClick) {
+        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(LocalSpacing.current.tiny))
+        Text("Tocar tudo")
+    }
+}
+
+@Composable
+fun Heading(title: String, page: Boolean = false, action: @Composable () -> Unit = {}) {
+    val spacing = LocalSpacing.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 60.dp),
+        Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).heightIn(min = if (page) 72.dp else 56.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleLarge)
+        Text(
+            title, Modifier.weight(1f).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = if (page) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge
+        )
         action()
     }
 }
 
 @Composable
 fun Empty(message: String, retry: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(message)
-        if (retry != null) TextButton(retry) { Text("Tentar novamente") }
+    Column(
+        Modifier.fillMaxWidth().padding(LocalSpacing.current.section),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.small)
+    ) {
+        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (retry != null) FilledTonalButton(retry) { Text("Tentar novamente") }
     }
 }

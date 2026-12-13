@@ -4,12 +4,19 @@ import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.AudioQuality
@@ -33,36 +40,44 @@ fun SettingsScreen(model: MusicViewModel) {
     }
     LaunchedEffect(Unit) { model.storage() }
 
+    val spacing = LocalSpacing.current
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Heading("Ajustes")
-        ListItem(
-            modifier = Modifier.clickable { showQuality = true },
-            headlineContent = { Text("Qualidade de áudio") },
-            supportingContent = { Text("${settings.quality.label} • Streaming e novos downloads") }
-        )
-        ListItem(
-            headlineContent = { Text("Reprodução contínua") },
-            supportingContent = { Text("Tocar recomendações ao terminar a fila") },
-            trailingContent = {
-                Switch(settings.autoplay, { enabled -> model.save { autoplay(enabled) } })
-            }
-        )
-        ListItem(
-            modifier = Modifier.clickable { timer = true },
-            headlineContent = { Text("Temporizador para dormir") },
-            supportingContent = { Text(if (remaining == 0L) "Desativado" else "Pausar em ${time(remaining)}") }
-        )
-        HorizontalDivider()
-        ListItem(
-            headlineContent = { Text("Músicas baixadas") },
-            supportingContent = { Text(Formatter.formatFileSize(context, model.audioBytes)) }
-        )
-        ListItem(
-            headlineContent = { Text("Cache de capas") },
-            supportingContent = { Text(Formatter.formatFileSize(context, model.cacheBytes)) },
-            trailingContent = { TextButton({ model.storage(clear = true) }) { Text("Limpar cache") } }
-        )
-        ListItem(headlineContent = { Text("Astraly") }, supportingContent = { Text("Versão $version") })
+        Heading("Ajustes", page = true)
+        SettingsSection("Aparência")
+        Setting(
+            Icons.Rounded.DarkMode, "Preto AMOLED", "Usar preto puro no fundo",
+            Modifier.toggleable(settings.amoled, role = Role.Switch) { enabled -> model.save { amoled(enabled) } }
+        ) { Switch(settings.amoled, onCheckedChange = null) }
+        SettingsSection("Reprodução")
+        Setting(
+            Icons.Rounded.GraphicEq, "Qualidade de áudio",
+            "${settings.quality.label} • Streaming e novos downloads",
+            Modifier.clickable { showQuality = true }
+        ) { Icon(Icons.Rounded.ChevronRight, null) }
+        Setting(
+            Icons.Rounded.AllInclusive, "Reprodução contínua", "Tocar recomendações ao terminar a fila",
+            Modifier.toggleable(settings.autoplay, role = Role.Switch) { enabled -> model.save { autoplay(enabled) } }
+        ) { Switch(settings.autoplay, onCheckedChange = null) }
+        Setting(
+            Icons.Rounded.Bedtime, "Temporizador para dormir",
+            if (remaining == 0L) "Desativado" else "Pausar em ${time(remaining)}",
+            Modifier.clickable { timer = true }
+        ) { Icon(Icons.Rounded.ChevronRight, null) }
+        SettingsSection("Armazenamento")
+        Setting(Icons.Rounded.Download, "Músicas baixadas", Formatter.formatFileSize(context, model.audioBytes))
+        Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
+            TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = spacing.section),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(spacing.tiny)
+        ) {
+            AstralyStar()
+            Text("Astraly $version Nebula", style = MaterialTheme.typography.titleMedium)
+            Text("Your music, your universe.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
     }
     if (showQuality) {
         ChoiceDialog("Qualidade de áudio", rates, settings.quality.kbps, { showQuality = false }) {
@@ -78,6 +93,30 @@ fun SettingsScreen(model: MusicViewModel) {
             model.save { sleepUntil(if (minutes == 0) 0 else System.currentTimeMillis() + minutes * 60000L) }
         }
     }
+}
+
+@Composable
+private fun SettingsSection(title: String) {
+    val spacing = LocalSpacing.current
+    Text(
+        title, Modifier.padding(start = spacing.gutter, top = spacing.large, bottom = spacing.tiny)
+            .semantics { heading() },
+        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun Setting(
+    icon: ImageVector, title: String, value: String, modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    ListItem(
+        modifier = modifier,
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(value) },
+        trailingContent = action
+    )
 }
 
 @Composable

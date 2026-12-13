@@ -39,6 +39,7 @@ data class Settings(
     val quality: AudioQuality = AudioQuality.MAXIMUM,
     val autoplay: Boolean = true,
     val sleepUntil: Long = 0L,
+    val amoled: Boolean = false,
 )
 
 enum class Category(val label: String) {

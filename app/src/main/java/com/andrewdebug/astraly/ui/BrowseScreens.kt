@@ -1,11 +1,14 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -16,13 +19,36 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
+
+@Composable
+private fun Filters(labels: List<String>, selected: Int, select: (Int) -> Unit) {
+    val spacing = LocalSpacing.current
+    val colors = MaterialTheme.colorScheme
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = spacing.gutter),
+        horizontalArrangement = Arrangement.spacedBy(spacing.small)
+    ) {
+        itemsIndexed(labels) { index, label ->
+            FilterChip(
+                selected = selected == index, onClick = { select(index) }, label = { Text(label) },
+                shape = CircleShape, border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = colors.surfaceContainer, labelColor = colors.onSurfaceVariant,
+                    selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary
+                )
+            )
+        }
+    }
+}
 
 @Composable
 fun SearchScreen(model: MusicViewModel) {
@@ -34,14 +60,22 @@ fun SearchScreen(model: MusicViewModel) {
         focus.clearFocus()
         model.submit()
     }
-    Column(Modifier.fillMaxSize()) {
+    val colors = MaterialTheme.colorScheme
+    val spacing = LocalSpacing.current
+    Column(Modifier.fillMaxSize().imePadding()) {
         if (state.collection == null) {
-            OutlinedTextField(
+            TextField(
                 value = state.query,
                 onValueChange = model::editQuery,
-                label = { Text("Buscar no YouTube Music") },
+                placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainerHigh,
+                    unfocusedContainerColor = colors.surfaceContainer,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                ),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.medium),
                 leadingIcon = { IconButton(::submit) { Icon(Icons.Default.Search, "Buscar") } },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
@@ -51,14 +85,9 @@ fun SearchScreen(model: MusicViewModel) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() })
             )
-            TabRow(state.category.ordinal) {
-                Category.entries.forEach { category ->
-                    Tab(
-                        selected = category == state.category,
-                        onClick = { focus.clearFocus(); model.submit(category = category) },
-                        text = { Text(category.label) }
-                    )
-                }
+            Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
+                focus.clearFocus()
+                model.submit(category = Category.entries[index])
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -69,12 +98,14 @@ fun SearchScreen(model: MusicViewModel) {
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
         key(state.query, state.category, state.collection) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = spacing.small)) {
                 when {
                     state.error -> item { Empty("Não foi possível consultar o YouTube Music.", model::retry) }
-                    state.loading -> Unit
+                    state.loading -> items(5) { TrackSkeleton() }
                     results == null -> {
-                        if (library.searches.isNotEmpty()) {
+                        if (library.searches.isEmpty()) {
+                            item { Empty("Busque músicas, álbuns e artistas.") }
+                        } else {
                             item {
                                 Heading("Buscas recentes") {
                                     TextButton({ model.save { clearSearches() } }) { Text("Limpar") }
@@ -92,8 +123,8 @@ fun SearchScreen(model: MusicViewModel) {
                     results.tracks.isNotEmpty() -> {
                         if (state.collection != null) {
                             item {
-                                TextButton({ model.playback.playAll(results.tracks) }, Modifier.padding(start = 12.dp)) {
-                                    Text("Tocar tudo")
+                                Heading(trackCount(results.tracks.size)) {
+                                    PlayAllButton { model.playback.playAll(results.tracks) }
                                 }
                             }
                         }
@@ -108,7 +139,10 @@ fun SearchScreen(model: MusicViewModel) {
                         ListItem(
                             headlineContent = { Text(item.title) },
                             supportingContent = { Text(item.subtitle) },
-                            leadingContent = { Cover(item.cover, Modifier.size(48.dp)) },
+                            leadingContent = {
+                                val shape = if (state.category == Category.ARTISTS) CircleShape else MaterialTheme.shapes.small
+                                Cover(item.cover, Modifier.size(52.dp), shape = shape)
+                            },
                             modifier = Modifier.clickable { model.openCollection(item) }
                         )
                     }
@@ -136,39 +170,48 @@ fun LibraryScreen(model: MusicViewModel) {
         else -> library.history
     }
     Column(Modifier.fillMaxSize()) {
-        ScrollableTabRow(tab, edgePadding = 0.dp) {
-            tabs.forEachIndexed { index, title ->
-                Tab(tab == index, { tab = index; playlist = null }, text = { Text(title) })
-            }
+        Heading("Biblioteca", page = true)
+        Filters(tabs, tab) { index ->
+            tab = index
+            playlist = null
         }
         key(tab, playlist) {
             LazyColumn(Modifier.fillMaxSize()) {
                 if (tab == 2 && playlist == null) {
                     item {
                         Heading("Playlists") {
-                            IconButton({ creating = true }) { Icon(Icons.Default.Add, "Criar playlist") }
+                            FilledTonalIconButton({ creating = true }) { Icon(Icons.Default.Add, "Criar playlist") }
                         }
                     }
+                    if (library.playlists.isEmpty()) item { Empty("Crie uma playlist para reunir suas músicas.") }
                     items(library.playlists.keys.toList()) { title ->
                         ListItem(
                             headlineContent = { Text(title) },
-                            supportingContent = { Text("${library.playlists[title]?.size ?: 0} faixas") },
+                            supportingContent = { Text(trackCount(library.playlists[title].orEmpty().size)) },
+                            leadingContent = {
+                                val first = library.playlists[title]?.firstOrNull()
+                                if (first != null) Cover(first, Modifier.size(52.dp))
+                                else Box(
+                                    Modifier.size(52.dp).background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small),
+                                    Alignment.Center
+                                ) { Icon(Icons.Default.LibraryMusic, null, tint = MaterialTheme.colorScheme.primary) }
+                            },
                             modifier = Modifier.clickable { playlist = title }
                         )
                     }
                 } else {
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (playlist != null) {
+                        playlist?.let { name ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton({ playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
-                            }
-                            Heading(playlist ?: tabs[tab]) {
-                                if (songs.isNotEmpty()) {
-                                    TextButton({ model.playback.playAll(songs) }) { Text("Tocar tudo") }
-                                }
-                                if (playlist != null) {
+                                Heading(name) {
                                     IconButton({ deleting = true }) { Icon(Icons.Default.Delete, "Excluir playlist") }
                                 }
+                            }
+                        }
+                        if (songs.isNotEmpty()) {
+                            Heading(trackCount(songs.size)) {
+                                PlayAllButton { model.playback.playAll(songs) }
                             }
                         }
                     }
@@ -212,11 +255,15 @@ fun LibraryScreen(model: MusicViewModel) {
     }
 }
 
+internal fun trackCount(count: Int) = if (count == 1) "1 faixa" else "$count faixas"
+
 @Composable
 fun QueueScreen(player: Playback, state: PlaybackState) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    val spacing = LocalSpacing.current
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = spacing.large)) {
         item {
-            Heading("Fila") {
+            Heading("Fila", page = true) {
                 TextButton(player::clear, enabled = state.current != null) { Text("Limpar fila") }
             }
         }
@@ -224,26 +271,36 @@ fun QueueScreen(player: Playback, state: PlaybackState) {
         if (current == null) item { Empty("A fila está vazia.") }
         else {
             item {
-                ListItem(
-                    overlineContent = { Text("Faixa atual") },
-                    headlineContent = { Text(current.title) },
-                    supportingContent = { Text(current.artist) },
-                    leadingContent = { Cover(current, Modifier.size(52.dp)) },
-                    trailingContent = { PlayButton(player, state) }
-                )
-                Heading("A seguir")
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = spacing.gutter)
+                        .background(colors.surfaceContainerHigh, MaterialTheme.shapes.large).padding(spacing.medium),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Cover(current, Modifier.size(64.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
+                        Text("Faixa atual", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                        SongLabel(current.title, current.artist, Modifier.fillMaxWidth())
+                    }
+                    PlayButton(player, state)
+                }
+                Heading("A seguir") {
+                    if (state.upcoming.isNotEmpty()) {
+                        Text(trackCount(state.upcoming.size), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
             if (state.upcoming.isEmpty()) item { Empty("Nenhuma música na sequência.") }
             items(state.upcoming) { (index, track) ->
-                ListItem(
-                    modifier = Modifier.clickable { player.playIndex(index) },
-                    leadingContent = { Cover(track, Modifier.size(44.dp)) },
-                    headlineContent = { Text(track.title) },
-                    supportingContent = { Text(track.artist) },
-                    trailingContent = {
-                        IconButton({ player.remove(index) }) { Icon(Icons.Default.Close, "Remover da fila") }
-                    }
-                )
+                Row(
+                    Modifier.fillMaxWidth().clickable { player.playIndex(index) }
+                        .padding(start = spacing.gutter, end = spacing.small).heightIn(min = 68.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Cover(track, Modifier.size(48.dp))
+                    SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = spacing.medium))
+                    IconButton({ player.remove(index) }) { Icon(Icons.Default.Close, "Remover da fila") }
+                }
             }
         }
     }
