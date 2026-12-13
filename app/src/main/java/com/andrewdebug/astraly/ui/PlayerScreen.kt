@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -36,24 +37,23 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val spacing = LocalSpacing.current
     val motion = playerMotionEnabled()
     val tick = playerTick()
-    Surface(
-        onClick = expand,
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    GlassPanel(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
+        MaterialTheme.shapes.large
     ) {
-        Column {
+        Column(Modifier.clickable(onClickLabel = "Abrir player", onClick = expand)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Crossfade(track, Modifier.weight(1f), tween(if (motion) 260 else 0), label = "Faixa") { song ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cover(song, Modifier.size(44.dp))
+                        Cover(song, Modifier.size(44.dp).artistLink(song))
                         Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
                             PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
                             Text(
                                 if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
+                                modifier = if (state.failed) Modifier else Modifier.artistLink(song),
                                 style = MaterialTheme.typography.bodyMedium, maxLines = 1,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
                             )
@@ -135,7 +135,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                             },
                             previous = { if (model.previousFromArtwork(track.id)) tick() },
                             minimize = back
-                        )
+                        ).artistLink(track)
                     )
                 }
             }
@@ -220,6 +220,7 @@ private fun PlayerControls(
                         state.buffering -> "Carregando • ${track.artist}"
                         else -> track.artist
                     },
+                    modifier = if (state.failed) Modifier else Modifier.artistLink(track),
                     style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (state.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )

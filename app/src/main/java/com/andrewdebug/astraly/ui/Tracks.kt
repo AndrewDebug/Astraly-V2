@@ -5,6 +5,8 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -86,11 +88,11 @@ fun Cover(
 }
 
 @Composable
-fun SongLabel(title: String, artist: String, modifier: Modifier) {
+fun SongLabel(title: String, artist: String, modifier: Modifier, track: Track? = null) {
     Column(modifier) {
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            artist, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+            artist, if (track != null) Modifier.artistLink(track) else Modifier, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
         )
     }
@@ -104,41 +106,60 @@ fun TrackRow(
     onPlay: () -> Unit = { model.playback.playNow(track) },
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
-    var addPlaylist by remember(track.id) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "Reproduzir", onClick = onPlay)
             .padding(start = LocalSpacing.current.gutter, end = LocalSpacing.current.tiny)
             .heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(track, Modifier.size(48.dp))
-        SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = LocalSpacing.current.medium))
+        Cover(track, Modifier.size(48.dp).artistLink(track))
+        SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = LocalSpacing.current.medium), track)
         FavoriteButton(model, track)
         DownloadButton(model, track)
-        Box {
-            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem({ Text("Tocar a seguir") }, {
-                    menu = false
-                    model.playback.enqueue(track, next = true)
+        IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
+    }
+    if (menu) TrackActions(model, track, playlist, { menu = false }, onPlay)
+}
+
+@Composable
+internal fun TrackActions(
+    model: MusicViewModel, track: Track, playlist: String?, dismiss: () -> Unit, play: () -> Unit
+) {
+    val open = LocalCatalog.current
+    var picker by remember(track.id) { mutableStateOf(false) }
+    if (picker) {
+        PlaylistDialog(model, track, dismiss)
+        return
+    }
+    GlassSheet(onDismissRequest = dismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalSpacing.current.large)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { dismiss(); play() }.padding(horizontal = LocalSpacing.current.large),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Cover(track, Modifier.size(52.dp))
+                SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = LocalSpacing.current.medium))
+                FavoriteButton(model, track)
+                DownloadButton(model, track)
+            }
+            Spacer(Modifier.height(LocalSpacing.current.medium))
+            DropdownMenuItem({ Text("Abrir artista") }, { dismiss(); open(track.artistRoute()) })
+            track.albumId?.let { id ->
+                DropdownMenuItem({ Text("Abrir álbum") }, {
+                    dismiss()
+                    open(CatalogRoute(id, "Álbum", true, track.cover, track.artist, track.artistId))
                 })
-                DropdownMenuItem({ Text("Adicionar à fila") }, {
-                    menu = false
-                    model.playback.enqueue(track)
+            }
+            DropdownMenuItem({ Text("Tocar a seguir") }, { dismiss(); model.playback.enqueue(track, next = true) })
+            DropdownMenuItem({ Text("Adicionar à fila") }, { dismiss(); model.playback.enqueue(track) })
+            DropdownMenuItem({ Text("Adicionar à playlist") }, { picker = true })
+            if (playlist != null) {
+                DropdownMenuItem({ Text("Remover da playlist") }, {
+                    dismiss()
+                    model.save { removeFromPlaylist(playlist, track.id) }
                 })
-                DropdownMenuItem({ Text("Adicionar à playlist") }, {
-                    menu = false
-                    addPlaylist = true
-                })
-                if (playlist != null) {
-                    DropdownMenuItem({ Text("Remover da playlist") }, {
-                        menu = false
-                        model.save { removeFromPlaylist(playlist, track.id) }
-                    })
-                }
             }
         }
     }
-    if (addPlaylist) PlaylistDialog(model, track) { addPlaylist = false }
 }
 
 @Composable
@@ -171,7 +192,7 @@ fun DownloadButton(model: MusicViewModel, track: Track) {
         }
     }
     if (confirm) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Excluir download?") },
             text = { Text(track.title) },
@@ -189,7 +210,7 @@ fun PlaylistDialog(model: MusicViewModel, track: Track? = null, dismiss: () -> U
         model.save { playlist(title, track) }
         dismiss()
     }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = dismiss,
         title = { Text(if (track == null) "Nova playlist" else "Adicionar à playlist") },
         text = {

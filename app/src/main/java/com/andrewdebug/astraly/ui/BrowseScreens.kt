@@ -55,7 +55,7 @@ fun SearchScreen(model: MusicViewModel) {
     val state = model.search
     val library by model.library.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
-    BackHandler(state.collection != null) { model.closeCollection() }
+    val open = LocalCatalog.current
     fun submit() {
         focus.clearFocus()
         model.submit()
@@ -63,42 +63,35 @@ fun SearchScreen(model: MusicViewModel) {
     val colors = MaterialTheme.colorScheme
     val spacing = LocalSpacing.current
     Column(Modifier.fillMaxSize().imePadding()) {
-        if (state.collection == null) {
-            TextField(
-                value = state.query,
-                onValueChange = model::editQuery,
-                placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shape = CircleShape,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = colors.surfaceContainerHigh,
-                    unfocusedContainerColor = colors.surfaceContainer,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
-                ),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.medium),
-                leadingIcon = { IconButton(::submit) { Icon(Icons.Default.Search, "Buscar") } },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton({ model.editQuery("") }) { Icon(Icons.Default.Close, "Limpar") }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submit() })
-            )
-            Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
-                focus.clearFocus()
-                model.submit(category = Category.entries[index])
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(model::closeCollection) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
-                Heading(state.collection.title)
-            }
+        TextField(
+            value = state.query,
+            onValueChange = model::editQuery,
+            placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceContainerHigh,
+                unfocusedContainerColor = colors.surfaceContainer,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+            ),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.medium),
+            leadingIcon = { IconButton(::submit) { Icon(Icons.Default.Search, "Buscar") } },
+            trailingIcon = {
+                if (state.query.isNotEmpty()) {
+                    IconButton({ model.editQuery("") }) { Icon(Icons.Default.Close, "Limpar") }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submit() })
+        )
+        Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
+            focus.clearFocus()
+            model.submit(category = Category.entries[index])
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
-        key(state.query, state.category, state.collection) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = spacing.small)) {
+        key(state.query, state.category) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = spacing.small, bottom = LocalBottomSpace.current + spacing.small)) {
                 when {
                     state.error -> item { Empty("Não foi possível consultar o YouTube Music.", model::retry) }
                     state.loading -> items(5) { TrackSkeleton() }
@@ -121,29 +114,23 @@ fun SearchScreen(model: MusicViewModel) {
                         }
                     }
                     results.tracks.isNotEmpty() -> {
-                        if (state.collection != null) {
-                            item {
-                                Heading(trackCount(results.tracks.size)) {
-                                    PlayAllButton { model.playback.playAll(results.tracks) }
-                                }
-                            }
-                        }
-                        itemsIndexed(results.tracks, key = { _, track -> track.id }) { index, track ->
-                            TrackRow(model, track) {
-                                if (state.collection != null) model.playback.playAll(results.tracks, index)
-                                else model.playback.playNow(track)
-                            }
-                        }
+                        items(results.tracks, key = { it.id }) { track -> TrackRow(model, track) }
                     }
                     results.collections.isNotEmpty() -> items(results.collections) { item ->
+                        val destination = item.route(state.category == Category.ALBUMS)
                         ListItem(
                             headlineContent = { Text(item.title) },
-                            supportingContent = { Text(item.subtitle) },
+                            supportingContent = {
+                                val link = item.artistId?.let { id ->
+                                    Modifier.clickable { open(CatalogRoute(id, item.subtitle)) }
+                                } ?: Modifier
+                                Text(item.subtitle, link)
+                            },
                             leadingContent = {
                                 val shape = if (state.category == Category.ARTISTS) CircleShape else MaterialTheme.shapes.small
-                                Cover(item.cover, Modifier.size(52.dp), shape = shape)
+                                Cover(item.cover, Modifier.size(52.dp).sharedCover(destination.id), shape = shape)
                             },
-                            modifier = Modifier.clickable { model.openCollection(item) }
+                            modifier = Modifier.clickable { open(destination) }
                         )
                     }
                     else -> item { Empty("Nenhum resultado encontrado.") }
@@ -176,7 +163,7 @@ fun LibraryScreen(model: MusicViewModel) {
             playlist = null
         }
         key(tab, playlist) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current)) {
                 if (tab == 2 && playlist == null) {
                     item {
                         Heading("Playlists") {
@@ -239,7 +226,7 @@ fun LibraryScreen(model: MusicViewModel) {
     }
     if (creating) PlaylistDialog(model) { creating = false }
     if (deleting) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { deleting = false },
             title = { Text("Excluir playlist?") },
             text = { Text(playlist.orEmpty()) },
@@ -261,7 +248,7 @@ internal fun trackCount(count: Int) = if (count == 1) "1 faixa" else "$count fai
 fun QueueScreen(player: Playback, state: PlaybackState) {
     val spacing = LocalSpacing.current
     val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = spacing.large)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = spacing.large + LocalBottomSpace.current)) {
         item {
             Heading("Fila", page = true) {
                 TextButton(player::clear, enabled = state.current != null) { Text("Limpar fila") }

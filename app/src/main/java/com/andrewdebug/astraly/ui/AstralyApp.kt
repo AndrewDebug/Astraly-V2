@@ -1,6 +1,10 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -58,6 +63,7 @@ fun AstralyApp(model: MusicViewModel) {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppNavigation(model: MusicViewModel) {
     val nav = rememberNavController()
@@ -76,74 +82,94 @@ private fun AppNavigation(model: MusicViewModel) {
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = route != "player",
-                enter = fadeIn(tween(150, delayMillis = 65)) + slideInVertically(tween(230)) { it / 3 },
-                exit = fadeOut(tween(100)) + slideOutVertically(tween(150)) { it / 4 }
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().windowInsetsPadding(
-                        WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-                    ),
-                    horizontalAlignment = Alignment.CenterHorizontally
+    val source = if (route == "player") null else rememberGlassSource()
+    val openCatalog: (CatalogRoute) -> Unit = { target ->
+        val current = nav.currentBackStackEntry
+        if (current?.destination?.hasRoute<CatalogRoute>() != true || current.toRoute<CatalogRoute>().id != target.id) {
+            nav.navigate(target)
+        }
+    }
+    CompositionLocalProvider(LocalGlassSource provides source, LocalCatalog provides openCatalog) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = route != "player",
+                    enter = fadeIn(tween(150, delayMillis = 65)) + slideInVertically(tween(230)) { it / 3 },
+                    exit = fadeOut(tween(100)) + slideOutVertically(tween(150)) { it / 4 }
                 ) {
-                    if (state.current != null) {
-                        MiniPlayer(model.playback, state) {
-                            if (route != "player") nav.navigate("player") { launchSingleTop = true }
+                    Column(
+                        Modifier.fillMaxWidth().windowInsetsPadding(
+                            WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        ).padding(bottom = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (state.current != null) {
+                            MiniPlayer(model.playback, state) {
+                                if (route != "player") nav.navigate("player") { launchSingleTop = true }
+                            }
                         }
+                        BottomNavigation(route, ::navigate)
                     }
-                    val active = if (entry?.destination?.hasRoute<HomeCollection>() == true) Page.HOME.name else route
-                    BottomNavigation(active, ::navigate)
                 }
             }
-        }
-    ) { padding ->
-        // Keep the player's bounds stable while the bottom bar enters or leaves.
-        val pageModifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            NavHost(
-                nav, startDestination = Page.HOME.name,
-                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
-                enterTransition = { fadeIn(tween(180)) }, exitTransition = { fadeOut(tween(120)) }
-            ) {
-                composable(Page.HOME.name) {
-                    Box(pageModifier) {
-                        HomeScreen(
-                            model,
-                            search = { navigate(Page.SEARCH) },
-                            settings = { navigate(Page.SETTINGS) },
-                            open = { nav.navigate(it) { launchSingleTop = true } }
-                        )
+        ) { padding ->
+            val pageModifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+            val bottom = padding.calculateBottomPadding()
+            Box(Modifier.fillMaxSize().glassSource(source, MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.TopCenter) {
+                SharedTransitionLayout(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
+                    CompositionLocalProvider(LocalSharedCovers provides this, LocalBottomSpace provides bottom) {
+                        NavHost(
+                            nav, startDestination = Page.HOME.name, modifier = Modifier.fillMaxSize(),
+                            enterTransition = { fadeIn(tween(210)) + slideInVertically(tween(245)) { it / 38 } },
+                            exitTransition = { fadeOut(tween(135)) },
+                            popEnterTransition = { fadeIn(tween(185)) },
+                            popExitTransition = { fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 } }
+                        ) {
+                            composable(Page.HOME.name) {
+                                CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                    Box(pageModifier) {
+                                        HomeScreen(model, search = { navigate(Page.SEARCH) }, settings = { navigate(Page.SETTINGS) })
+                                    }
+                                }
+                            }
+                            composable<CatalogRoute> { destination ->
+                                val detail = destination.toRoute<CatalogRoute>()
+                                CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                    Box(pageModifier) { CatalogScreen(model, detail) { nav.popBackStack() } }
+                                }
+                            }
+                            composable(Page.SEARCH.name) {
+                                CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                    Box(pageModifier) { SearchScreen(model) }
+                                }
+                            }
+                            composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
+                            composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model.playback, state) } }
+                            composable(Page.SETTINGS.name) { Box(pageModifier) { SettingsScreen(model) } }
+                            composable(
+                                "player",
+                                enterTransition = {
+                                    slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } + fadeIn(tween(180)) +
+                                        scaleIn(tween(330), initialScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
+                                },
+                                popExitTransition = {
+                                    slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
+                                        scaleOut(tween(245), targetScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
+                                }
+                            ) { playerEntry ->
+                                PlayerScreen(
+                                    model, state,
+                                    back = { if (nav.currentBackStackEntry == playerEntry) nav.popBackStack() },
+                                    queue = { if (nav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE) }
+                                )
+                            }
+                        }
                     }
-                }
-                composable<HomeCollection> {
-                    val collection = it.toRoute<HomeCollection>()
-                    Box(pageModifier) { HomeCollectionScreen(model, collection) { nav.popBackStack() } }
-                }
-                composable(Page.SEARCH.name) { Box(pageModifier) { SearchScreen(model) } }
-                composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
-                composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model.playback, state) } }
-                composable(Page.SETTINGS.name) { Box(pageModifier) { SettingsScreen(model) } }
-                composable(
-                    "player",
-                    enterTransition = {
-                        slideInVertically(tween(330)) { it / 3 } + fadeIn(tween(180)) +
-                            scaleIn(tween(330), initialScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
-                    },
-                    popExitTransition = {
-                        slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
-                            scaleOut(tween(245), targetScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
-                    }
-                ) { playerEntry ->
-                    PlayerScreen(
-                        model, state,
-                        back = { if (nav.currentBackStackEntry == playerEntry) nav.popBackStack() },
-                        queue = { if (nav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE) }
-                    )
                 }
             }
         }
@@ -153,28 +179,36 @@ private fun AppNavigation(model: MusicViewModel) {
 @Composable
 private fun BottomNavigation(active: String?, navigate: (Page) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-        val labels = maxWidth >= 320.dp * LocalDensity.current.fontScale && maxHeight >= 480.dp
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            Page.entries.forEach { page ->
-                val selected = page.name == active
-                val tint by animateColorAsState(
-                    if (selected) colors.primary else colors.onSurfaceVariant, label = "Ícone"
-                )
-                val indicator by animateColorAsState(
-                    if (selected) colors.surfaceContainerHigh else Color.Transparent, label = "Aba"
-                )
-                Column(
-                    Modifier.weight(1f).selectable(
-                        selected = selected, role = Role.Tab, onClick = { navigate(page) }
-                    ).heightIn(min = 48.dp).padding(vertical = LocalSpacing.current.small),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(Modifier.size(52.dp, 32.dp).background(indicator, CircleShape), Alignment.Center) {
-                        Icon(page.icon, if (labels) null else page.label, tint = tint)
-                    }
-                    if (labels) {
-                        Text(page.label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+    GlassPanel(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = LocalSpacing.current.medium, vertical = 4.dp),
+        MaterialTheme.shapes.extraLarge
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val labels = maxWidth >= 320.dp * LocalDensity.current.fontScale && maxHeight >= 480.dp
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                Page.entries.forEach { page ->
+                    val selected = page.name == active
+                    val tint by animateColorAsState(
+                        if (selected) colors.primary else colors.onSurfaceVariant, label = "Ícone"
+                    )
+                    val indicator by animateColorAsState(
+                        if (selected) colors.primary.copy(alpha = .15f) else Color.Transparent, label = "Aba"
+                    )
+                    val scale by animateFloatAsState(
+                        if (selected) 1f else .9f, spring(dampingRatio = .75f, stiffness = 520f), label = "Seleção"
+                    )
+                    Column(
+                        Modifier.weight(1f).selectable(
+                            selected = selected, role = Role.Tab, onClick = { navigate(page) }
+                        ).heightIn(min = 48.dp).padding(vertical = LocalSpacing.current.small),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(Modifier.size(52.dp, 32.dp).graphicsLayer { scaleX = scale; scaleY = scale }.background(indicator, CircleShape), Alignment.Center) {
+                            Icon(page.icon, if (labels) null else page.label, tint = tint)
+                        }
+                        if (labels) {
+                            Text(page.label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+                        }
                     }
                 }
             }

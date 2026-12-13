@@ -9,6 +9,8 @@ data class Track(
     val artist: String,
     val cover: String? = null,
     val durationMs: Long = 0,
+    val artistId: String? = null,
+    val albumId: String? = null,
 )
 
 @Serializable
@@ -47,7 +49,10 @@ enum class Category(val label: String) {
 }
 
 @Serializable
-data class CollectionItem(val title: String, val subtitle: String, val cover: String?, val url: String)
+data class CollectionItem(
+    val title: String, val subtitle: String, val cover: String?, val url: String,
+    val artistId: String? = null,
+)
 
 data class Results(
     val tracks: List<Track> = emptyList(),

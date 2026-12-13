@@ -14,7 +14,7 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Category
-import com.andrewdebug.astraly.data.CollectionItem
+import com.andrewdebug.astraly.data.CatalogRepository
 import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
 import com.andrewdebug.astraly.data.LibraryStore
@@ -35,7 +35,6 @@ data class SearchState(
     val query: String = "",
     val category: Category = Category.SONGS,
     val results: Results? = null,
-    val collection: CollectionItem? = null,
     val loading: Boolean = false,
     val error: Boolean = false,
 )
@@ -58,7 +57,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var audioBytes by mutableStateOf(0L)
         private set
-    private var lastResults: SearchState? = null
+    internal val metadata = CatalogRepository(app.http, app.catalog)
     private var searchJob: Job? = null
 
     init {
@@ -100,13 +99,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editQuery(query: String) {
         searchJob?.cancel()
-        lastResults = null
         search = SearchState(query, search.category)
     }
 
     fun submit(query: String = search.query, category: Category = search.category) {
         val text = query.trim()
-        lastResults = null
         searchJob?.cancel()
         search = SearchState(text, category)
         if (text.isBlank()) return
@@ -114,33 +111,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         loadResults { app.catalog.search(text, category) }
     }
 
-    fun openCollection(item: CollectionItem) {
-        lastResults = search
-        search = search.copy(collection = item)
-        loadCollection(item)
-    }
-
-    fun closeCollection() {
-        searchJob?.cancel()
-        search = lastResults ?: SearchState()
-        lastResults = null
-    }
-
-    fun retry() {
-        val item = search.collection
-        if (item == null) submit() else loadCollection(item)
-    }
-
-    private fun loadCollection(item: CollectionItem) {
-        val album = search.category == Category.ALBUMS
-        loadResults { Results(collectionTracks(item.title, item.url, album)) }
-    }
-
-    suspend fun collectionTracks(title: String, url: String, album: Boolean): List<Track> {
-        if (album) return app.catalog.album(url)
-        val songs = app.catalog.search(title).tracks
-        return songs.filter { it.artist.contains(title, ignoreCase = true) }.ifEmpty { songs }
-    }
+    fun retry() = submit()
 
     private fun loadResults(block: suspend () -> Results) {
         searchJob?.cancel()

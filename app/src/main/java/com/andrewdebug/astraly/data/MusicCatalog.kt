@@ -46,7 +46,7 @@ class MusicCatalog {
             val items = extractor.initialPage.items
             Results(items.toTracks(), items.mapNotNull {
                 when (it) {
-                    is PlaylistInfoItem -> CollectionItem(it.name, it.uploaderName.orEmpty(), it.cover(), it.url)
+                    is PlaylistInfoItem -> CollectionItem(it.name, it.uploaderName.orEmpty(), it.cover(), it.url, channelId(it.uploaderUrl))
                     is ChannelInfoItem -> CollectionItem(it.name, "Artista", it.cover(), it.url)
                     else -> null
                 }
@@ -56,7 +56,17 @@ class MusicCatalog {
     suspend fun album(url: String): List<Track> = runInterruptible(Dispatchers.IO) {
         val playlist = YouTube.getPlaylistExtractor(url.replace("music.youtube.com", "www.youtube.com"))
         playlist.fetchPage()
-        playlist.initialPage.items.toTracks()
+        val songs = mutableListOf<Track>()
+        var page = playlist.initialPage
+        val seen = mutableSetOf<String>()
+        while (true) {
+            songs += page.items.toTracks()
+            val next = page.nextPage ?: break
+            if (!page.hasNextPage() || !seen.add(next.url + next.id + next.body.contentHashCode())) break
+            if (Thread.interrupted()) throw InterruptedException()
+            page = playlist.getPage(next)
+        }
+        songs.distinctBy { it.id }
     }
 
     private fun InfoItem.cover() = Artwork.largest(thumbnails)
@@ -67,7 +77,7 @@ class MusicCatalog {
         Track(
             id, item.name, item.uploaderName.orEmpty().removeSuffix(" - Topic"),
             item.cover() ?: Artwork.maximum(id),
-            item.duration.coerceAtLeast(0) * 1000
+            item.duration.coerceAtLeast(0) * 1000, channelId(item.uploaderUrl)
         )
     }.distinctBy { it.id }
 

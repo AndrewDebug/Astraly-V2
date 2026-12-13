@@ -1,0 +1,300 @@
+package com.andrewdebug.astraly.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.andrewdebug.astraly.data.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private enum class Load { LOADING, FAILED, MISSING }
+
+@Composable
+internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () -> Unit) {
+    val repo = model.metadata
+    val scope = rememberCoroutineScope()
+    var detail by remember(route) { mutableStateOf(repo.cached(route.id)) }
+    var initial by remember(route) { mutableStateOf(Load.LOADING) }
+    var attempt by remember(route) { mutableIntStateOf(0) }
+    val loads = remember(route) { mutableStateMapOf<Int, Load>() }
+    val open = LocalCatalog.current
+    val spacing = LocalSpacing.current
+
+    LaunchedEffect(route, attempt) {
+        initial = Load.LOADING
+        try {
+            val credit = route.artistId?.let { Credit(route.artist ?: return@let null, it) }
+            detail = repo.load(route.id, route.album, route.name, credit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: CatalogRepository.MissingArtist) {
+            initial = Load.MISSING
+        } catch (_: Exception) {
+            initial = Load.FAILED
+        }
+    }
+
+    fun loadMore(index: Int) {
+        val current = detail ?: return
+        if (loads[index] == Load.LOADING) return
+        loads[index] = Load.LOADING
+        scope.launch {
+            try {
+                detail = repo.more(route.id, current, index)
+                loads.remove(index)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                loads[index] = Load.FAILED
+            }
+        }
+    }
+
+    val page = detail
+    LaunchedEffect(page?.canonicalAlbum) {
+        val canonical = page?.canonicalAlbum ?: return@LaunchedEffect
+        try {
+            repo.enrichAlbum(route.id, canonical)?.let { detail = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Optional header failed. Keep the already playable edition.
+        }
+    }
+    val sections = page?.sections.orEmpty()
+    val main = sections.firstOrNull { it.kind in listOf(SectionKind.TRACKS, SectionKind.TOP, SectionKind.SONGS) }
+    val tracks = main?.tracks.orEmpty()
+    val complete = !route.album || main?.next == null
+    // Album playback must include all pages. Discography pages load on demand.
+    LaunchedEffect(main?.next, page != null) {
+        if (main?.next != null && (route.album || tracks.isEmpty())) loadMore(sections.indexOf(main))
+    }
+    val list = rememberLazyListState()
+    var expanded by rememberSaveable(route.id) { mutableIntStateOf(-1) }
+    val selected = sections.getOrNull(expanded)
+    fun selectCard(card: CatalogCard, related: Boolean) {
+        open(CatalogRoute(card.id, card.name, !related, card.cover,
+            page?.name.takeUnless { related }, page?.artists?.firstOrNull()?.id.takeUnless { related }))
+    }
+    if (selected != null) {
+        val sectionIndex = expanded
+        BackHandler { expanded = -1 }
+        LaunchedEffect(sectionIndex) {
+            if (selected.visited.isEmpty() && selected.next != null) loadMore(sectionIndex)
+        }
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ expanded = -1 }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+                Heading(selected.kind.title)
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(132.dp),
+                contentPadding = PaddingValues(start = spacing.gutter, end = spacing.gutter,
+                    bottom = LocalBottomSpace.current + spacing.section),
+                horizontalArrangement = Arrangement.spacedBy(spacing.medium),
+                verticalArrangement = Arrangement.spacedBy(spacing.large)
+            ) {
+                items(selected.cards, key = { it.id }) { card ->
+                    CatalogTile(card, false) { selectCard(card, false) }
+                }
+                if (selected.next != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        MoreButton(loads[sectionIndex]) { loadMore(sectionIndex) }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = LocalBottomSpace.current + spacing.section)
+    ) {
+        item("header") {
+            CatalogHeader(route, page, tracks, complete, back)
+            if (page != null && tracks.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = spacing.medium),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.small, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button({ model.playback.playAll(tracks) }, enabled = complete) {
+                        Icon(Icons.Rounded.PlayArrow, null)
+                        Text("Tocar")
+                    }
+                    FilledTonalIconButton({ model.playback.playAll(tracks.shuffled()) }, enabled = complete) {
+                        Icon(Icons.Rounded.Shuffle, "Reprodução aleatória")
+                    }
+                    if (route.album) {
+                        FilledTonalIconButton({
+                            tracks.forEach { model.playback.enqueue(it) }
+                            model.messages.tryEmit("Álbum adicionado à fila")
+                        }, enabled = complete) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar álbum à fila")
+                        }
+                    }
+                }
+            }
+        }
+        if (page == null) {
+            when (initial) {
+                Load.LOADING -> items(5) { TrackSkeleton() }
+                Load.FAILED -> item { Empty("Não foi possível carregar esta página.") { attempt++ } }
+                Load.MISSING -> item { Empty("O catálogo não informou um identificador para este artista.") }
+            }
+        } else if (sections.isEmpty()) {
+            item { Empty("O catálogo não disponibilizou lançamentos ou músicas deste artista.") }
+        } else {
+            sections.forEachIndexed { index, section ->
+                val kind = section.kind
+                val status = loads[index]
+                val songs = section.tracks
+                if (kind != SectionKind.TRACKS) {
+                    item("title:$index") {
+                        Heading(kind.title) {
+                            if (kind != SectionKind.RELATED && section.cards.isNotEmpty()) {
+                                TextButton({ expanded = index }) { Text("Ver tudo") }
+                            }
+                        }
+                    }
+                }
+                if (section.cards.isNotEmpty()) {
+                    item("cards:$index") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = spacing.gutter),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.medium)
+                        ) {
+                            items(section.cards, key = { it.id }) { card ->
+                                val related = kind == SectionKind.RELATED
+                                CatalogTile(card, related) { selectCard(card, related) }
+                            }
+                            if (section.next != null) {
+                                item { MoreButton(status) { loadMore(index) } }
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(songs, key = { _, song -> "$index:${song.id}" }) { position, track ->
+                    TrackRow(model, track) {
+                        if (route.album && !complete) model.playback.playNow(track)
+                        else model.playback.playAll(songs, position)
+                    }
+                }
+                if (section.cards.isEmpty() && section.next != null) {
+                    item("more:$index") {
+                        Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                            MoreButton(status) { loadMore(index) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreButton(status: Load?, more: () -> Unit) {
+    Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+        if (status == Load.LOADING) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+        else FilledTonalButton(more) { Text(if (status == Load.FAILED) "Tentar novamente" else "Ver mais") }
+    }
+}
+
+@Composable
+private fun CatalogTile(card: CatalogCard, related: Boolean, open: () -> Unit) {
+    val size = if (related) 128.dp else 152.dp
+    Column(
+        Modifier.width(size).clickable(onClick = open),
+        horizontalAlignment = if (related) Alignment.CenterHorizontally else Alignment.Start
+    ) {
+        Cover(card.cover, Modifier.fillMaxWidth().aspectRatio(1f).sharedCover(card.id),
+            shape = if (related) CircleShape else MaterialTheme.shapes.medium)
+        Spacer(Modifier.height(LocalSpacing.current.small))
+        Text(card.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = if (related) TextAlign.Center else TextAlign.Start)
+        card.year?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CatalogHeader(
+    route: CatalogRoute, detail: CatalogDetail?, tracks: List<Track>, complete: Boolean, back: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val spacing = LocalSpacing.current
+    val open = LocalCatalog.current
+    val art = remember(route) { PlayerArtworkState() }
+    val black = colors.background == Color.Black
+    val url = detail?.cover ?: route.cover
+    val name = detail?.name ?: route.name
+    Box(Modifier.fillMaxWidth().playerBackground(art, black, playerMotionEnabled())) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).padding(top = spacing.section),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(spacing.small)
+        ) {
+            val shape = if (route.album) MaterialTheme.shapes.large else CircleShape
+            val side = if (route.album) 190.dp else 152.dp
+            Cover(url, Modifier.size(side).sharedCover(route.id), shape = shape,
+                onBitmap = if (black || url == null) null else { bitmap, _ ->
+                    art.tint = cachedArtworkTint(url, bitmap, colors.primary)
+                })
+            Text(name, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            if (route.album) {
+                val artists = detail?.artists.orEmpty()
+                artists.forEach { artist ->
+                    Text(artist.name, Modifier.clickable { open(CatalogRoute(artist.id, artist.name)) },
+                        style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                }
+                if (artists.isEmpty()) {
+                    val artist = route.artist ?: tracks.firstOrNull()?.artist
+                    if (!artist.isNullOrBlank()) {
+                        val link = when {
+                            route.artistId != null -> Modifier.clickable { open(CatalogRoute(route.artistId, artist)) }
+                            tracks.isNotEmpty() -> Modifier.artistLink(tracks.first())
+                            else -> Modifier
+                        }
+                        Text(artist, link, color = colors.primary)
+                    }
+                }
+                if (detail != null) {
+                    val count = detail.expectedTracks ?: tracks.size.takeIf { complete }
+                    val duration = if (complete && count == tracks.size && tracks.isNotEmpty() && tracks.all { it.durationMs > 0 })
+                        time(tracks.sumOf { it.durationMs }) else null
+                    Text(listOfNotNull(detail.year, count?.let(::trackCount), duration).joinToString("  •  "),
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    if (complete && count != null && count > tracks.size) {
+                        Text("O catálogo disponibilizou ${trackCount(tracks.size)}.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        IconButton(back, Modifier.padding(spacing.small)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+    }
+}

@@ -20,6 +20,9 @@ import com.andrewdebug.astraly.data.Track
 // Store only color values. Coil remains the sole owner of image memory.
 private val tints = LruCache<String, Color>(48)
 
+internal fun cachedArtworkTint(key: String, bitmap: Bitmap, fallback: Color): Color =
+    tints.get(key) ?: (artworkTint(bitmap) ?: fallback).also { tints.put(key, it) }
+
 internal class PlayerArtworkState {
     var tint by mutableStateOf<Color?>(null)
     var lastImage: MemoryCache.Key? = null
@@ -68,7 +71,7 @@ internal fun PlayerArtwork(
             if (song == current) {
                 artwork.lastImage = memoryKey
                 if (!black) {
-                    artwork.tint = tints.get(key) ?: (artworkTint(bitmap) ?: fallback).also { tints.put(key, it) }
+                    artwork.tint = cachedArtworkTint(key, bitmap, fallback)
                 }
             }
         }

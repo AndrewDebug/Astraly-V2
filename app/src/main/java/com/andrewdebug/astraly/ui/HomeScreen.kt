@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -35,21 +33,15 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.andrewdebug.astraly.data.HomeShelf
 import com.andrewdebug.astraly.data.Track
 import java.time.LocalTime
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.serialization.Serializable
 
-@Serializable
-data class HomeCollection(val title: String, val url: String, val album: Boolean)
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     model: MusicViewModel,
     search: () -> Unit,
     settings: () -> Unit,
-    open: (HomeCollection) -> Unit,
 ) {
+    val open = LocalCatalog.current
     val home = model.home
     var selected by remember { mutableStateOf<Track?>(null) }
     val play = model.playback::playNow
@@ -57,7 +49,7 @@ fun HomeScreen(
     val spacing = LocalSpacing.current
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section),
+        contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section + LocalBottomSpace.current),
         verticalArrangement = Arrangement.spacedBy(spacing.section)
     ) {
         item("header") { HomeHeader(search, settings, home::refresh) }
@@ -74,20 +66,19 @@ fun HomeScreen(
         item("albums") {
             Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
                 HomeCard(width, album.title, album.subtitle, album.cover,
-                    onClick = { open(HomeCollection(album.title, album.url, true)) })
+                    sharedId = album.route(true).id, onClick = { open(album.route(true)) },
+                    subtitleClick = album.artistId?.let { id -> { open(CatalogRoute(id, album.subtitle)) } })
             }
         }
         item("artists") {
             Shelf("Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
                 HomeCard(width, artist.title, null, artist.cover,
-                    onClick = { open(HomeCollection(artist.title, artist.url, false)) })
+                    sharedId = artist.route(false).id, onClick = { open(artist.route(false)) })
             }
         }
     }
     selected?.let { track ->
-        ModalBottomSheet(onDismissRequest = { selected = null }) {
-            TrackRow(model, track) { selected = null; play(track) }
-        }
+        TrackActions(model, track, null, { selected = null }) { play(track) }
     }
 }
 
@@ -189,7 +180,7 @@ private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Tr
                                 ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Cover(track, Modifier.size(size))
+                                Cover(track, Modifier.size(size).artistLink(track))
                                 Text(track.title, Modifier.padding(horizontal = spacing.small), maxLines = 2,
                                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                             }
@@ -203,9 +194,11 @@ private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Tr
 
 @Composable
 private fun SongShelf(title: String, shelf: HomeShelf<Track>, play: (Track) -> Unit, options: (Track) -> Unit) {
+    val open = LocalCatalog.current
     Shelf(title, shelf, { it.id }) { track, width ->
         HomeCard(width, track.title, track.artist, track.cover, track.id,
-            onClick = { play(track) }, onLongClick = { options(track) })
+            onClick = { play(track) }, onLongClick = { options(track) },
+            subtitleClick = { open(track.artistRoute()) })
     }
 }
 
@@ -248,6 +241,7 @@ private fun <T> Shelf(
 private fun HomeCard(
     width: Dp, title: String?, subtitle: String?, cover: String?, trackId: String? = null,
     onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null,
+    sharedId: String? = null, subtitleClick: (() -> Unit)? = null,
 ) {
     val round = subtitle == null
     val shape = if (round) CircleShape else MaterialTheme.shapes.medium
@@ -257,7 +251,7 @@ private fun HomeCard(
     Column(Modifier.width(width).then(action),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
         val image = Modifier.size(width)
-        if (title == null) Skeleton(image.clip(shape)) else Cover(cover, image, trackId, shape)
+        if (title == null) Skeleton(image.clip(shape)) else Cover(cover, image.sharedCover(sharedId), trackId, shape)
         Spacer(Modifier.height(LocalSpacing.current.small))
         if (title == null) {
             Skeleton(Modifier.fillMaxWidth(.8f).height(14.dp))
@@ -267,7 +261,7 @@ private fun HomeCard(
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
                 textAlign = if (round) TextAlign.Center else TextAlign.Start)
             if (subtitle != null) {
-                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(subtitle, if (subtitleClick == null) Modifier else Modifier.combinedClickable(onClick = subtitleClick, onLongClick = onLongClick), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -296,49 +290,11 @@ private fun Skeleton(modifier: Modifier) {
 
 @Composable
 private fun Modifier.pulseWhile(loading: Boolean): Modifier {
-    if (!loading) return this
+    if (!loading || !playerMotionEnabled()) return this
     val transition = rememberInfiniteTransition(label = "Carregamento")
     val opacity by transition.animateFloat(
         initialValue = .4f, targetValue = .84f,
         animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "Opacidade"
     )
     return graphicsLayer { alpha = opacity }
-}
-
-@Composable
-fun HomeCollectionScreen(model: MusicViewModel, collection: HomeCollection, back: () -> Unit) {
-    var attempt by remember { mutableIntStateOf(0) }
-    val tracks by produceState<List<Track>?>(null, collection, attempt) {
-        value = null
-        value = try {
-            model.collectionTracks(collection.title, collection.url, collection.album)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-    val songs = tracks.orEmpty()
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
-                Heading(collection.title)
-            }
-        }
-        when {
-            tracks == null -> items(6) { TrackSkeleton() }
-            songs.isEmpty() -> item { Empty("Não foi possível carregar as músicas.") { attempt++ } }
-            else -> {
-                item {
-                    Heading(trackCount(songs.size)) {
-                        PlayAllButton { model.playback.playAll(songs) }
-                    }
-                }
-                itemsIndexed(songs, key = { _, track -> track.id }) { index, track ->
-                    TrackRow(model, track) { model.playback.playAll(songs, index) }
-                }
-            }
-        }
-    }
 }

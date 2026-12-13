@@ -42,7 +42,7 @@ fun SettingsScreen(model: MusicViewModel) {
 
     val spacing = LocalSpacing.current
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
         SettingsSection("Aparência")
         Setting(
@@ -123,7 +123,7 @@ private fun Setting(
 private fun ChoiceDialog(
     title: String, choices: Map<Int, String>, selected: Int?, dismiss: () -> Unit, select: (Int) -> Unit,
 ) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = dismiss,
         title = { Text(title) },
         text = {
