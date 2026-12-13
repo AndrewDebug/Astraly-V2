@@ -1,0 +1,90 @@
+package com.andrewdebug.astraly.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.store by preferencesDataStore("astraly")
+
+class LibraryStore(context: Context) {
+    private val store = context.store
+    private val libraryKey = stringPreferencesKey("library")
+    private val bitrateKey = intPreferencesKey("bitrate")
+    private val autoplayKey = booleanPreferencesKey("autoplay")
+    private val sleepKey = longPreferencesKey("sleep_until")
+    private val json = Json { ignoreUnknownKeys = true }
+    private val data = store.data.catch {
+        if (it is IOException) emit(emptyPreferences()) else throw it
+    }
+
+    val library = data.map { it[libraryKey] }.distinctUntilChanged()
+        .map { decode(it) }.flowOn(Dispatchers.Default)
+
+    val settings = data.map {
+        Settings(it[bitrateKey] ?: 128, it[autoplayKey] ?: true, it[sleepKey] ?: 0L)
+    }.distinctUntilChanged()
+
+    private fun decode(value: String?): Library =
+        value?.let { json.decodeFromString<Library>(it) } ?: Library()
+
+    private suspend fun update(transform: Library.() -> Library) {
+        withContext(Dispatchers.Default) {
+            store.edit { prefs ->
+                prefs[libraryKey] = json.encodeToString(decode(prefs[libraryKey]).transform())
+            }
+        }
+    }
+
+    suspend fun favorite(track: Track) = update {
+        val others = favorites.filterNot { it.id == track.id }
+        copy(favorites = if (others.size == favorites.size) listOf(track) + others else others)
+    }
+
+    suspend fun played(track: Track) = update {
+        copy(history = (listOf(track) + history.filterNot { it.id == track.id }).take(100))
+    }
+
+    suspend fun searched(query: String) = update {
+        copy(searches = (listOf(query) + searches.filterNot { it.equals(query, true) }).take(15))
+    }
+
+    suspend fun clearSearches() = update { copy(searches = emptyList()) }
+
+    suspend fun playlist(name: String, track: Track? = null) = update {
+        val songs = playlists[name].orEmpty() + listOfNotNull(track)
+        copy(playlists = playlists + (name to songs.distinctBy { it.id }))
+    }
+
+    suspend fun removeFromPlaylist(name: String, id: String) = update {
+        val songs = playlists[name] ?: return@update this
+        copy(playlists = playlists + (name to songs.filterNot { it.id == id }))
+    }
+
+    suspend fun deletePlaylist(name: String) = update { copy(playlists = playlists - name) }
+
+    suspend fun downloaded(track: Track) = update {
+        copy(downloads = listOf(track) + downloads.filterNot { it.id == track.id })
+    }
+
+    suspend fun removeDownload(id: String) = update {
+        copy(downloads = downloads.filterNot { it.id == id })
+    }
+
+    suspend fun bitrate(value: Int) { store.edit { it[bitrateKey] = value } }
+    suspend fun autoplay(enabled: Boolean) { store.edit { it[autoplayKey] = enabled } }
+    suspend fun sleepUntil(deadline: Long) { store.edit { it[sleepKey] = deadline } }
+}
