@@ -1,9 +1,14 @@
 package com.andrewdebug.astraly.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -20,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -73,7 +79,11 @@ private fun AppNavigation(model: MusicViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (route != "player") {
+            AnimatedVisibility(
+                visible = route != "player",
+                enter = fadeIn(tween(150, delayMillis = 65)) + slideInVertically(tween(230)) { it / 3 },
+                exit = fadeOut(tween(100)) + slideOutVertically(tween(150)) { it / 4 }
+            ) {
                 Column(
                     Modifier.fillMaxWidth().windowInsetsPadding(
                         WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -83,7 +93,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 ) {
                     if (state.current != null) {
                         MiniPlayer(model.playback, state) {
-                            nav.navigate("player") { launchSingleTop = true }
+                            if (route != "player") nav.navigate("player") { launchSingleTop = true }
                         }
                     }
                     val active = if (entry?.destination?.hasRoute<HomeCollection>() == true) Page.HOME.name else route
@@ -92,29 +102,48 @@ private fun AppNavigation(model: MusicViewModel) {
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+        // Keep the player's bounds stable while the bottom bar enters or leaves.
+        val pageModifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             NavHost(
                 nav, startDestination = Page.HOME.name,
                 modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
                 enterTransition = { fadeIn(tween(180)) }, exitTransition = { fadeOut(tween(120)) }
             ) {
                 composable(Page.HOME.name) {
-                    HomeScreen(
-                        model,
-                        search = { navigate(Page.SEARCH) },
-                        settings = { navigate(Page.SETTINGS) },
-                        open = { nav.navigate(it) { launchSingleTop = true } }
-                    )
+                    Box(pageModifier) {
+                        HomeScreen(
+                            model,
+                            search = { navigate(Page.SEARCH) },
+                            settings = { navigate(Page.SETTINGS) },
+                            open = { nav.navigate(it) { launchSingleTop = true } }
+                        )
+                    }
                 }
                 composable<HomeCollection> {
-                    HomeCollectionScreen(model, it.toRoute<HomeCollection>()) { nav.popBackStack() }
+                    val collection = it.toRoute<HomeCollection>()
+                    Box(pageModifier) { HomeCollectionScreen(model, collection) { nav.popBackStack() } }
                 }
-                composable(Page.SEARCH.name) { SearchScreen(model) }
-                composable(Page.LIBRARY.name) { LibraryScreen(model) }
-                composable(Page.QUEUE.name) { QueueScreen(model.playback, state) }
-                composable(Page.SETTINGS.name) { SettingsScreen(model) }
-                composable("player") {
-                    PlayerScreen(model, state, { nav.popBackStack() }, { navigate(Page.QUEUE) })
+                composable(Page.SEARCH.name) { Box(pageModifier) { SearchScreen(model) } }
+                composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
+                composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model.playback, state) } }
+                composable(Page.SETTINGS.name) { Box(pageModifier) { SettingsScreen(model) } }
+                composable(
+                    "player",
+                    enterTransition = {
+                        slideInVertically(tween(330)) { it / 3 } + fadeIn(tween(180)) +
+                            scaleIn(tween(330), initialScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
+                    },
+                    popExitTransition = {
+                        slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
+                            scaleOut(tween(245), targetScale = .88f, transformOrigin = TransformOrigin(.5f, 1f))
+                    }
+                ) { playerEntry ->
+                    PlayerScreen(
+                        model, state,
+                        back = { if (nav.currentBackStackEntry == playerEntry) nav.popBackStack() },
+                        queue = { if (nav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE) }
+                    )
                 }
             }
         }

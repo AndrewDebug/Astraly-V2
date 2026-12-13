@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.andrewdebug.astraly.data.Artwork
@@ -40,7 +41,8 @@ fun Cover(
     modifier: Modifier,
     trackId: String? = null,
     shape: Shape = MaterialTheme.shapes.small,
-    onBitmap: ((Bitmap) -> Unit)? = null,
+    previousArtwork: MemoryCache.Key? = null,
+    onBitmap: ((Bitmap, MemoryCache.Key?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val local = trackId?.let { LocalCovers.current[it] }
@@ -55,11 +57,17 @@ fun Cover(
             AstralyStar(Modifier.fillMaxSize(.48f))
             return@Box
         }
-        val request = remember(context, data, sampleColor) {
+        val request = remember(context, data, sampleColor, previousArtwork) {
             ImageRequest.Builder(context).data(data)
                 .precision(Precision.EXACT)
                 .allowRgb565(false)
-                .apply { if (sampleColor) allowHardware(false) }
+                .apply {
+                    if (sampleColor) allowHardware(false)
+                    if (previousArtwork != null) {
+                        placeholderMemoryCacheKey(previousArtwork)
+                        crossfade(200)
+                    }
+                }
                 .build()
         }
         AsyncImage(
@@ -70,7 +78,7 @@ fun Cover(
             filterQuality = FilterQuality.High,
             onSuccess = { state ->
                 val bitmap = (state.result.drawable as? BitmapDrawable)?.bitmap
-                if (bitmap != null) onBitmap?.invoke(bitmap)
+                if (bitmap != null) onBitmap?.invoke(bitmap, state.result.memoryCacheKey)
             },
             onError = { if (candidates.getOrNull(index) == data) index++ }
         )

@@ -1,13 +1,15 @@
 package com.andrewdebug.astraly.ui
 
-import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
@@ -15,15 +17,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.Playback
@@ -34,6 +34,8 @@ import java.util.Locale
 fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val track = state.current ?: return
     val spacing = LocalSpacing.current
+    val motion = playerMotionEnabled()
+    val tick = playerTick()
     Surface(
         onClick = expand,
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
@@ -45,41 +47,52 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Crossfade(track, Modifier.weight(1f), tween(200), label = "Faixa") { song ->
+                Crossfade(track, Modifier.weight(1f), tween(if (motion) 260 else 0), label = "Faixa") { song ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Cover(song, Modifier.size(44.dp))
-                        SongLabel(
-                            song.title, if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
-                            Modifier.weight(1f).padding(horizontal = spacing.medium)
-                        )
+                        Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
+                            PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
+                            Text(
+                                if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
+                                style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                PlayButton(player, state)
-                IconButton(player::next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                PlayButton(player, state, motion = motion)
+                IconButton({ tick(); player.next() }, enabled = state.hasNext) {
+                    Icon(Icons.Rounded.SkipNext, "Próxima")
+                }
             }
-            val bar = Modifier.fillMaxWidth().padding(horizontal = spacing.large).height(3.dp)
-            if (state.buffering) LinearProgressIndicator(bar)
-            else key(track.id) {
-                val position by player.position.collectAsStateWithLifecycle(0L)
-                LinearProgressIndicator(
-                    progress = { if (state.duration > 0) (position.toFloat() / state.duration).coerceIn(0f, 1f) else 0f },
-                    modifier = bar, trackColor = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
+            key(track.id) { MiniProgress(player, state, motion) }
         }
     }
 }
 
 @Composable
-fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp) {
+fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = true) {
     val icon = when {
         state.failed -> Icons.Rounded.Refresh
         state.playing -> Icons.Rounded.Pause
         else -> Icons.Rounded.PlayArrow
     }
     val label = if (state.failed) "Tentar novamente" else if (state.playing) "Pausar" else "Reproduzir"
-    val radius by animateDpAsState(if (state.playing) size * .3f else size / 2, label = "Reprodução")
-    FilledIconButton(player::toggle, Modifier.size(size), shape = RoundedCornerShape(radius)) {
+    val tick = playerTick()
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(
+        if (motion && pressed) .93f else 1f, tween(if (pressed) 85 else 170), label = "Pressão"
+    )
+    val radius by animateDpAsState(
+        if (state.playing) size * .31f else size / 2,
+        tween(if (motion) 240 else 0), label = "Reprodução"
+    )
+    FilledIconButton(
+        onClick = { tick(); player.toggle() },
+        modifier = Modifier.size(size).graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+        shape = RoundedCornerShape(radius), interactionSource = source
+    ) {
         Icon(icon, label, Modifier.size(size * .56f))
     }
 }
@@ -91,18 +104,13 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         LaunchedEffect(Unit) { back() }
         return
     }
-    val colors = MaterialTheme.colorScheme
-    val black = colors.background == Color.Black
-    var accent by remember(track.id, track.cover) { mutableStateOf<Color?>(null) }
-    val tint by animateColorAsState(
-        if (black) colors.background else accent?.copy(alpha = .32f)?.compositeOver(colors.background)
-            ?: colors.surfaceContainerHigh,
-        animationSpec = tween(480), label = "Cor da capa"
-    )
+    val black = MaterialTheme.colorScheme.background == Color.Black
+    val artwork = remember { PlayerArtworkState() }
+    val motion = playerMotionEnabled()
+    val tick = playerTick()
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(colors.background, tint, colors.background, colors.background))
-        ),
+        Modifier.fillMaxSize().playerBackground(artwork, black, motion)
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
         contentAlignment = Alignment.Center
     ) {
         val spacing = LocalSpacing.current
@@ -110,18 +118,25 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         val landscape = maxWidth >= 420.dp && maxWidth > maxHeight
         val compact = maxHeight < 560.dp || maxWidth < 350.dp || fontScale > 1.4f
         val inset = if (compact) spacing.medium else spacing.section
-        val artwork: @Composable () -> Unit = {
+        val cover: @Composable () -> Unit = {
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val side = minOf(maxWidth, maxHeight)
                 if (side > 0.dp) {
-                    Crossfade(track, Modifier.size(side), tween(280), label = "Capa") { song ->
-                        Cover(
-                            song.cover, Modifier.fillMaxSize(), song.id, MaterialTheme.shapes.large,
-                            onBitmap = if (black) null else { bitmap ->
-                                if (song == track) accent = artworkTint(bitmap)
-                            }
+                    PlayerArtwork(
+                        track, artwork, black, motion,
+                        Modifier.size(side).artworkGestures(
+                            track.id, motion,
+                            next = {
+                                val latest = model.playback.state.value
+                                if (latest.current?.id == track.id && latest.hasNext) {
+                                    tick()
+                                    model.playback.next()
+                                }
+                            },
+                            previous = { if (model.previousFromArtwork(track.id)) tick() },
+                            minimize = back
                         )
-                    }
+                    )
                 }
             }
         }
@@ -136,52 +151,38 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
             ) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     PlayerHeader(back, queue, showTitle)
-                    Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { artwork() }
+                    Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { cover() }
                 }
-                PlayerControls(model, state, track, Modifier.width(controlsWidth), compactControls)
+                PlayerControls(model, state, track, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
+                    compactControls, motion, if (compactControls) spacing.tiny else spacing.large)
             }
         } else if (maxHeight < 320.dp + 64.dp * (fontScale - 1f)) {
-            // Short split-screen windows share the header with the artwork.
-            Column(Modifier.padding(horizontal = spacing.small), horizontalAlignment = Alignment.CenterHorizontally) {
+            // A short split-screen window can scroll if accessibility text outgrows it.
+            Column(Modifier.padding(horizontal = spacing.small).verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar") }
-                    Box(Modifier.weight(1f).height(48.dp), Alignment.Center) { artwork() }
+                    Box(Modifier.weight(1f).height(48.dp), Alignment.Center) { cover() }
                     IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
                 }
-                PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact = true)
+                PlayerControls(model, state, track, Modifier.fillMaxWidth(), true, motion, spacing.tiny)
             }
         } else {
+            val gap = when {
+                compact -> spacing.tiny
+                maxHeight >= 740.dp -> spacing.section
+                maxHeight >= 630.dp -> spacing.large
+                else -> spacing.small
+            }
             Column(
                 Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = inset, vertical = spacing.small),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 PlayerHeader(back, queue)
-                Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { artwork() }
-                PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact)
+                Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { cover() }
+                PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact, motion, gap)
             }
         }
     }
-}
-
-// A fixed grid keeps sampling independent of the decoded image resolution.
-private fun artworkTint(bitmap: Bitmap): Color? {
-    if (bitmap.isRecycled || bitmap.config == Bitmap.Config.HARDWARE) return null
-    var red = 0f
-    var green = 0f
-    var blue = 0f
-    var total = 0f
-    for (y in 1 until 16 step 2) {
-        for (x in 1 until 16 step 2) {
-            val pixel = Color(bitmap.getPixel(bitmap.width * x / 16, bitmap.height * y / 16))
-            val chroma = maxOf(pixel.red, pixel.green, pixel.blue) - minOf(pixel.red, pixel.green, pixel.blue)
-            val weight = pixel.alpha * chroma
-            red += pixel.red * weight
-            green += pixel.green * weight
-            blue += pixel.blue * weight
-            total += weight
-        }
-    }
-    return if (total > 1f) Color(red / total, green / total, blue / total) else null
 }
 
 @Composable
@@ -198,19 +199,21 @@ private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, showTitle: Boolean
 
 @Composable
 private fun PlayerControls(
-    model: MusicViewModel, state: PlaybackState, track: Track, modifier: Modifier, compact: Boolean,
+    model: MusicViewModel, state: PlaybackState, track: Track, modifier: Modifier,
+    compact: Boolean, motion: Boolean, gap: Dp,
 ) {
     val player = model.playback
-    val spacing = LocalSpacing.current
-    val gap = if (compact) spacing.tiny else spacing.large
+    val tick = playerTick()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         Row(Modifier.fillMaxWidth().padding(top = gap), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    track.title,
-                    style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                key(track.id) {
+                    PlayerTitle(
+                        track.title,
+                        if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                        motion
+                    )
+                }
                 Text(
                     when {
                         state.failed -> "Falha ao reproduzir. Tente novamente."
@@ -224,7 +227,7 @@ private fun PlayerControls(
             FavoriteButton(model, track)
             DownloadButton(model, track)
         }
-        key(track.id) { SeekBar(player, state.duration, state.audioLabel) }
+        key(track.id) { SeekBar(player, state, motion) }
         BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = gap)) {
             val size = when {
                 maxWidth < 256.dp || (compact && LocalDensity.current.fontScale > 1.4f) -> 48.dp
@@ -235,46 +238,21 @@ private fun PlayerControls(
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconToggleButton(state.shuffle, { player.shuffle() }) {
+                IconToggleButton(state.shuffle, { tick(); player.shuffle() }) {
                     Icon(Icons.Rounded.Shuffle, "Aleatório")
                 }
-                IconButton(player::previous) { Icon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(32.dp)) }
-                PlayButton(player, state, size)
-                IconButton(player::next, enabled = state.hasNext) {
+                IconButton({ tick(); player.previous() }) {
+                    Icon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(32.dp))
+                }
+                PlayButton(player, state, size, motion)
+                IconButton({ tick(); player.next() }, enabled = state.hasNext) {
                     Icon(Icons.Rounded.SkipNext, "Próxima", Modifier.size(32.dp))
                 }
-                IconToggleButton(state.repeat != Player.REPEAT_MODE_OFF, { player.repeat() }) {
+                IconToggleButton(state.repeat != Player.REPEAT_MODE_OFF, { tick(); player.repeat() }) {
                     if (state.repeat == Player.REPEAT_MODE_ONE) Icon(Icons.Rounded.RepeatOne, "Repetir uma")
                     else Icon(Icons.Rounded.Repeat, "Repetir fila")
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SeekBar(player: Playback, duration: Long, audioLabel: String?) {
-    val position by player.position.collectAsStateWithLifecycle(0L)
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val current = (drag ?: position.toFloat()).coerceIn(0f, duration.coerceAtLeast(0L).toFloat())
-    val colors = MaterialTheme.colorScheme
-    Column {
-        Slider(
-            value = current,
-            onValueChange = { drag = it },
-            onValueChangeFinished = { drag?.let { player.seek(it.toLong()) }; drag = null },
-            valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-            enabled = duration > 0,
-            colors = SliderDefaults.colors(inactiveTrackColor = colors.outlineVariant)
-        )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
-            Text(
-                audioLabel.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Text(time(duration), style = MaterialTheme.typography.labelMedium)
         }
     }
 }

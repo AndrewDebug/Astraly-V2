@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.annotation.ExperimentalCoilApi
@@ -74,6 +75,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 messages.tryEmit("Não foi possível iniciar o serviço de áudio")
             }
         }
+    }
+
+    // Unlike the Previous button, a swipe should never restart the current song.
+    internal fun previousFromArtwork(trackId: String): Boolean {
+        val session = controller ?: return false
+        if (session.currentMediaItem?.mediaId != trackId ||
+            !session.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) ||
+            !session.hasPreviousMediaItem()
+        ) return false
+        session.seekToPreviousMediaItem()
+        return true
     }
 
     override fun onCleared() {
