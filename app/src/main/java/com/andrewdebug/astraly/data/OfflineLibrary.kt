@@ -115,7 +115,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // A retry after a process death can reuse an already validated audio file.
             val existing = app.offline.audio(track.id)
             val source = if (existing == null) {
-                app.catalog.resolve(track.id, app.store.settings.first().quality)
+                app.catalog.sources(track.id, app.store.settings.first().quality).first()
             } else null
             if (source != null) download(source, temp)
             val urls = Artwork.candidates(track.cover, track.id, source?.cover)
@@ -166,7 +166,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun download(source: AudioSource, temp: File) {
-        val request = Request.Builder().url(source.url).header("User-Agent", source.userAgent).build()
+        val request = Request.Builder().url(source.url).header("User-Agent", PipeDownloader.USER_AGENT).build()
         app.http.newCall(request).execute().use { response ->
             val body = response.body ?: throw IOException("Resposta vazia")
             if (!response.isSuccessful || body.contentType()?.type == "text") {

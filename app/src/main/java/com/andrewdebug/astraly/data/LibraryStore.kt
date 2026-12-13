@@ -55,7 +55,10 @@ class LibraryStore(context: Context) {
     }
 
     suspend fun played(track: Track) = update {
-        copy(history = (listOf(track) + history.filterNot { it.id == track.id }).take(100))
+        val recent = (listOf(track) + history.filterNot { it.id == track.id }).take(100)
+        val previous = playCounts[track.id] ?: if (history.any { it.id == track.id }) 1 else 0
+        val counts = recent.associate { it.id to (playCounts[it.id] ?: 1) } + (track.id to previous + 1)
+        copy(history = recent, playCounts = counts)
     }
 
     suspend fun searched(query: String) = update {

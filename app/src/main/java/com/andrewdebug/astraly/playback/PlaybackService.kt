@@ -2,25 +2,23 @@ package com.andrewdebug.astraly.playback
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.MainActivity
-import com.andrewdebug.astraly.data.AudioSource
-import java.io.IOException
+import com.andrewdebug.astraly.data.PipeDownloader
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -48,45 +46,24 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun audioSources(): MediaSource.Factory {
-        val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
+        val http = OkHttpDataSource.Factory(app.http)
+            .setUserAgent(PipeDownloader.USER_AGENT)
+            .setContentTypePredicate { type ->
+                !type.startsWith("text/", ignoreCase = true) && !type.startsWith("application/json")
+            }
+        val upstream = DefaultDataSource.Factory(this, http)
+        // StreamDataSource owns the retry budget. Retrying the same expired URL here adds delay.
+        val policy = object : DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
+        }
         return object : MediaSource.Factory by DefaultMediaSourceFactory(this) {
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-                val dataSources = audioDataSources(upstream, mediaItem.entry)
-                return ProgressiveMediaSource.Factory(dataSources).createMediaSource(mediaItem)
-            }
-        }
-    }
-
-    private fun audioDataSources(upstream: DataSource.Factory, entry: QueueEntry?): DataSource.Factory {
-        val offline = app.offline
-        val settings = app.settings
-        return DataSource.Factory {
-            // A progressive source may reopen at a byte offset. Keep the same encoding on seek.
-            var remote: AudioSource? = null
-            var requestNumber = 0L
-            ResolvingDataSource(upstream.createDataSource()) { spec ->
-                try {
-                    val id = spec.uri.lastPathSegment ?: throw IOException("Faixa inválida")
-                    val file = if (remote == null) offline.audio(id) else null
-                    if (file != null) {
-                        entry?.details = AudioDetails(file.length())
-                        spec.withUri(Uri.fromFile(file))
-                    } else {
-                        val audio = remote ?: app.catalog.resolve(id, settings.value.quality).also { remote = it }
-                        entry?.details = AudioDetails(audio.size, audio.averageKbps)
-                        // YouTube progressive requests use a request number and a short POST body.
-                        // OkHttpDataSource supplies the byte Range for seeks from the original spec.
-                        val url = Uri.parse(audio.url).buildUpon()
-                            .appendQueryParameter("rn", (requestNumber++).toString()).build()
-                        spec.buildUpon()
-                            .setUri(url)
-                            .setHttpMethod(DataSpec.HTTP_METHOD_POST)
-                            .setHttpBody(byteArrayOf(0x78, 0))
-                            .build().withAdditionalHeaders(mapOf("User-Agent" to audio.userAgent))
-                    }
-                } catch (e: Exception) {
-                    throw IOException("Não foi possível abrir o áudio", e)
+                val dataSources = DataSource.Factory {
+                    StreamDataSource(app, upstream.createDataSource(), mediaItem.entry)
                 }
+                return ProgressiveMediaSource.Factory(dataSources)
+                    .setLoadErrorHandlingPolicy(policy)
+                    .createMediaSource(mediaItem)
             }
         }
     }

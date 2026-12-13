@@ -17,6 +17,7 @@ data class Library(
     val downloads: List<Track> = emptyList(),
     val playlists: Map<String, List<Track>> = emptyMap(),
     val history: List<Track> = emptyList(),
+    val playCounts: Map<String, Int> = emptyMap(),
     val searches: List<String> = emptyList(),
 )
 
@@ -44,6 +45,7 @@ enum class Category(val label: String) {
     SONGS("Músicas"), ALBUMS("Álbuns"), ARTISTS("Artistas")
 }
 
+@Serializable
 data class CollectionItem(val title: String, val subtitle: String, val cover: String?, val url: String)
 
 data class Results(

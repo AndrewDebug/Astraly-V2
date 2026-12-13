@@ -11,11 +11,10 @@ class PipeDownloader(private val client: OkHttpClient) : Downloader() {
     override fun execute(request: Request): Response {
         val builder = okhttp3.Request.Builder().url(request.url())
             .method(request.httpMethod(), request.dataToSend()?.toRequestBody())
-            .header("User-Agent", USER_AGENT)
         request.headers().forEach { (name, values) ->
-            builder.removeHeader(name)
             values.forEach { builder.addHeader(name, it) }
         }
+        builder.header("User-Agent", USER_AGENT)
         return client.newCall(builder.build()).execute().use { response ->
             if (response.code == 429) throw ReCaptchaException("Limite de consultas", request.url())
             Response(

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.toRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -80,7 +82,8 @@ private fun AppNavigation(model: MusicViewModel) {
                     NavigationBar {
                         Page.entries.forEach { page ->
                             NavigationBarItem(
-                                selected = route == page.name,
+                                selected = route == page.name ||
+                                    (page == Page.HOME && entry?.destination?.hasRoute<HomeCollection>() == true),
                                 onClick = { navigate(page) },
                                 icon = { Icon(page.icon, page.label) },
                                 label = { Text(page.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -93,7 +96,17 @@ private fun AppNavigation(model: MusicViewModel) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             NavHost(nav, startDestination = Page.HOME.name) {
-                composable(Page.HOME.name) { HomeScreen(model) }
+                composable(Page.HOME.name) {
+                    HomeScreen(
+                        model,
+                        search = { navigate(Page.SEARCH) },
+                        settings = { navigate(Page.SETTINGS) },
+                        open = { nav.navigate(it) { launchSingleTop = true } }
+                    )
+                }
+                composable<HomeCollection> {
+                    HomeCollectionScreen(model, it.toRoute<HomeCollection>()) { nav.popBackStack() }
+                }
                 composable(Page.SEARCH.name) { SearchScreen(model) }
                 composable(Page.LIBRARY.name) { LibraryScreen(model) }
                 composable(Page.QUEUE.name) { QueueScreen(model.playback, state) }

@@ -25,27 +25,6 @@ import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
 
 @Composable
-fun HomeScreen(model: MusicViewModel) {
-    val feed = model.feed
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Heading("Em alta no Brasil") {
-                IconButton(model::refresh, enabled = !feed.loading) { Icon(Icons.Default.Refresh, "Atualizar") }
-            }
-        }
-        if (feed.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (!feed.loading && feed.trending.isEmpty()) {
-            item { Empty("Não foi possível carregar as faixas em alta.", model::refresh) }
-        }
-        items(feed.trending, key = { "top:${it.id}" }) { TrackRow(model, it) }
-        if (feed.recommendations.isNotEmpty()) {
-            item { Heading("Recomendações") }
-            items(feed.recommendations, key = { "rec:${it.id}" }) { TrackRow(model, it) }
-        }
-    }
-}
-
-@Composable
 fun SearchScreen(model: MusicViewModel) {
     val state = model.search
     val library by model.library.collectAsStateWithLifecycle()

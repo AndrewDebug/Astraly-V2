@@ -10,7 +10,6 @@ import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.ServiceList.YouTube
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
-import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory as Filters
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeTrendingMusicLinkHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -21,7 +20,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 data class AudioSource(
     val url: String,
-    val userAgent: String,
+    val itag: Int,
     val size: Long,
     val extension: String,
     val averageKbps: Int,
@@ -73,7 +72,7 @@ class MusicCatalog {
     }.distinctBy { it.id }
 
     // Called only from the Media3 loader thread or the offline worker. Signed URLs expire.
-    fun resolve(id: String, quality: AudioQuality): AudioSource {
+    fun sources(id: String, quality: AudioQuality): List<AudioSource> {
         require(videoId.matches(id))
         val info = StreamInfo.getInfo(YouTube, "https://www.youtube.com/watch?v=$id")
         val streams = info.audioStreams.orEmpty().filter {
@@ -83,7 +82,7 @@ class MusicCatalog {
         }
         val originals = streams.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
         val choices = originals.ifEmpty { streams }.sortedByDescending { it.kbps }
-        val audio = when (quality) {
+        val preferred = when (quality) {
             AudioQuality.MAXIMUM -> choices.firstOrNull { it.itag == 251 }
                 ?: choices.firstOrNull { it.isOpus }
                 ?: choices.firstOrNull { it.format == MediaFormat.M4A }
@@ -91,13 +90,15 @@ class MusicCatalog {
             AudioQuality.HIGH -> choices.firstOrNull { it.format == MediaFormat.M4A } ?: choices.firstOrNull()
             AudioQuality.ECONOMY -> choices.firstOrNull()
         } ?: throw IOException("Áudio indisponível até ${quality.kbps} kbps")
-        val agent = if (YoutubeParsingHelper.isVisionOsStreamingUrl(audio.content)) {
-            YoutubeParsingHelper.getVisionOsUserAgent(null)
-        } else PipeDownloader.USER_AGENT
-        return AudioSource(
-            audio.content, agent, audio.itagItem?.contentLength ?: -1L,
-            requireNotNull(audio.extension), audio.kbps, Artwork.largest(info.thumbnails.orEmpty())
-        )
+        val cover = Artwork.largest(info.thumbnails.orEmpty())
+        // After the preferred Opus stream, try a different container before lower Opus rates.
+        val alternate = choices.firstOrNull { it.format == MediaFormat.M4A && preferred.isOpus }
+        return (listOfNotNull(preferred, alternate) + choices).distinctBy { it.itag }.map { audio ->
+            AudioSource(
+                audio.content, audio.itag, audio.itagItem?.contentLength ?: -1L,
+                requireNotNull(audio.extension), audio.kbps, cover
+            )
+        }
     }
 
     // NewPipe's averageBitrate is in kbps; bitrate is in bits/s and can be a VBR peak.

@@ -14,6 +14,7 @@ import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.CollectionItem
+import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
 import com.andrewdebug.astraly.data.LibraryStore
 import com.andrewdebug.astraly.data.Results
@@ -24,17 +25,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-data class Feed(
-    val loading: Boolean = true,
-    val trending: List<Track> = emptyList(),
-    val recommendations: List<Track> = emptyList(),
-)
 
 data class SearchState(
     val query: String = "",
@@ -56,8 +50,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val library = app.store.library.stateIn(viewModelScope, SharingStarted.Eagerly, Library())
     val transfers = app.offline.transfers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    var feed by mutableStateOf(Feed())
-        private set
+    val home = HomeFeed(app, viewModelScope, app.store, app.catalog)
     var search by mutableStateOf(SearchState())
         private set
     var cacheBytes by mutableStateOf(0L)
@@ -66,11 +59,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     private var lastResults: SearchState? = null
     private var searchJob: Job? = null
-    private var feedJob: Job? = null
 
     init {
         connect()
-        refresh()
     }
 
     private fun connect() {
@@ -92,31 +83,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun save(action: suspend LibraryStore.() -> Unit) {
         viewModelScope.launch {
             try { app.store.action() } catch (_: IOException) { messages.tryEmit("Erro ao salvar alterações") }
-        }
-    }
-
-    private suspend fun tracksOrEmpty(block: suspend () -> List<Track>) = try {
-        block()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        emptyList()
-    }
-
-    fun refresh() {
-        feedJob?.cancel()
-        feedJob = viewModelScope.launch {
-            feed = feed.copy(loading = true)
-            val stored = app.store.library.first()
-            val artist = (stored.history + stored.favorites).firstOrNull()?.artist
-            val trending = tracksOrEmpty { app.catalog.trending() }.ifEmpty {
-                tracksOrEmpty { app.catalog.search("Top Brasil").tracks }
-            }
-            feed = Feed(trending = trending)
-            val query = artist?.takeIf { it.isNotBlank() } ?: trending.firstOrNull()?.artist ?: "MPB"
-            val recommended = tracksOrEmpty { app.catalog.search(query).tracks }
-                .filterNot { song -> trending.any { it.id == song.id } }.take(15)
-            feed = Feed(false, trending, recommended)
         }
     }
 
@@ -155,13 +121,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadCollection(item: CollectionItem) {
         val album = search.category == Category.ALBUMS
-        loadResults {
-            val tracks = if (album) app.catalog.album(item.url) else {
-                val songs = app.catalog.search(item.title).tracks
-                songs.filter { it.artist.contains(item.title, ignoreCase = true) }.ifEmpty { songs }
-            }
-            Results(tracks)
-        }
+        loadResults { Results(collectionTracks(item.title, item.url, album)) }
+    }
+
+    suspend fun collectionTracks(title: String, url: String, album: Boolean): List<Track> {
+        if (album) return app.catalog.album(url)
+        val songs = app.catalog.search(title).tracks
+        return songs.filter { it.artist.contains(title, ignoreCase = true) }.ifEmpty { songs }
     }
 
     private fun loadResults(block: suspend () -> Results) {
