@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.datastore.preferences.core.*
@@ -43,7 +44,9 @@ internal data class Ticket(
     val track: Track, val quality: Int, val token: String,
     val paused: Boolean = false, val failed: Boolean = false,
     val bytes: Long = 0, val total: Long = -1,
-    val admitted: Boolean = false, val reason: String? = null
+    val admitted: Boolean = false, val reason: String? = null,
+    val attempts: Int = 0, val diagnostic: String? = null,
+    val lastPayload: String? = null, val interruption: String? = null
 )
 
 enum class DownloadAction { PAUSE, RESUME, CANCEL }
@@ -51,7 +54,7 @@ enum class DownloadAction { PAUSE, RESUME, CANCEL }
 data class Transfer(
     val track: Track, val stage: String = "Na fila", val bytes: Long = 0, val total: Long = -1,
     val rate: Long = 0, val paused: Boolean = false, val failed: Boolean = false,
-    val active: Boolean = true, val reason: String? = null
+    val active: Boolean = true, val reason: String? = null, val diagnostic: String? = null
 ) {
     val percent get() = if (total > 0) (bytes * 100L / total).toInt().coerceIn(0, 100) else -1
 }
@@ -102,7 +105,7 @@ class OfflineLibrary(private val app: Astraly) {
             }
             id to (live[id]?.takeUnless { job.paused || job.failed } ?:
                 Transfer(job.track, waiting, job.bytes, job.total, paused = job.paused, failed = job.failed,
-                    active = false, reason = job.reason))
+                    active = false, reason = job.reason, diagnostic = job.diagnostic))
         }
     }.flowOn(Dispatchers.Default)
 
@@ -157,7 +160,8 @@ class OfflineLibrary(private val app: Astraly) {
                 currentCoroutineContext().ensureActive()
                 Log.w("AstralyDownload", "track=$id scheduling=${e.javaClass.simpleName}")
                 try {
-                    recordError(job.copy(admitted = true), "Agendamento • WorkManager recusou a tarefa", false, job.total)
+                    recordAttempt(job.copy(admitted = true), DownloadStats(phase = "Agendamento"),
+                        job.attempts, e, DownloadFailure("Agendamento • WorkManager recusou a tarefa"))
                     refill()
                 } catch (io: IOException) {
                     Log.w("AstralyDownload", "track=$id storage=${io.javaClass.simpleName}")
@@ -210,6 +214,7 @@ class OfflineLibrary(private val app: Astraly) {
             val paused = action == DownloadAction.PAUSE
             if (action == DownloadAction.RESUME && !job.paused && !job.failed) return@withLock
             val next = job.copy(paused = paused, failed = false, admitted = false, reason = null,
+                interruption = if (paused) "Pausa solicitada no aplicativo" else job.interruption,
                 bytes = part(job).length().takeIf { it > 0 } ?: live?.bytes ?: job.bytes,
                 total = live?.total ?: job.total)
             plans.edit { p ->
@@ -233,16 +238,39 @@ class OfflineLibrary(private val app: Astraly) {
         }
     }
 
-    internal suspend fun recordError(job: Ticket, reason: String, retry: Boolean, total: Long) =
-        operations.withLock {
-            val id = job.track.id
-            plans.edit { p ->
-                if (p.ticket(id) == job) p[key(id)] = json.encodeToString(job.copy(
-                    failed = !retry, admitted = retry, reason = reason,
-                    bytes = part(job).length(), total = total.takeIf { it > 0 } ?: job.total
-                ))
+    // Keep one bounded snapshot of the last attempt that wrote audio. A later HTTP
+    // rejection may leave the same partial on disk while transferring zero bytes.
+    internal suspend fun recordAttempt(
+        job: Ticket, stats: DownloadStats, attempts: Int, exception: Exception,
+        error: DownloadFailure, retry: Boolean = false, stopped: Boolean = false
+    ) = operations.withLock {
+        val id = job.track.id
+        plans.edit { p ->
+            if (p.ticket(id) != job) return@edit
+            val saved = part(job).length()
+            val total = stats.expected.takeIf { it > 0 } ?: job.total
+            val payload = when {
+                saved == 0L -> null
+                stats.written > 0 -> "Tentativa $attempts • ${error.reason}\n${stats.phase}\n${stats.metrics()}"
+                saved == job.bytes -> job.lastPayload
+                else -> null
             }
+            val updated = job.copy(bytes = saved, total = total, attempts = attempts, lastPayload = payload)
+            val next = if (stopped) {
+                // WorkManager owns rescheduling. Never turn a suspension into a failure.
+                updated.copy(interruption = error.reason)
+            } else {
+                val report = buildString {
+                    append(stats.diagnostic(error, exception, attempts, saved, total))
+                    job.interruption?.let { append("\nInterrupção anterior • $it") }
+                    if (stats.written == 0L && payload != null)
+                        append("\n\nÚltima transferência com dados\n$payload")
+                }
+                updated.copy(failed = !retry, admitted = retry, reason = error.reason, diagnostic = report)
+            }
+            p[key(id)] = json.encodeToString(next)
         }
+    }
 
     internal fun scheduleCover(track: Track, url: String?) {
         if (file(track.id, "jpg").isFile) return
@@ -310,11 +338,26 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    private fun interruptionReason(): String {
+        if (Build.VERSION.SDK_INT < 31) return "Cancelamento sem motivo informado"
+        return when (val code = stopReason) {
+            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "Conexão indisponível"
+            WorkInfo.STOP_REASON_TIMEOUT -> "Tempo limite do WorkManager"
+            WorkInfo.STOP_REASON_QUOTA -> "Cota de execução esgotada"
+            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> "Cancelamento pelo aplicativo"
+            WorkInfo.STOP_REASON_USER -> "Cancelamento pelo usuário"
+            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "Restrição de segundo plano"
+            WorkInfo.STOP_REASON_UNKNOWN, WorkInfo.STOP_REASON_NOT_STOPPED -> "Cancelamento sem motivo informado"
+            else -> "Interrupção pelo sistema (WorkManager $code)"
+        }
+    }
+
     private suspend fun transfer(job: Ticket): Result {
         val track = job.track
         val temp = offline.part(job)
         val audio = AudioTransfer(offline.http, temp)
         val stats = DownloadStats()
+        val attempts = maxOf(job.attempts + 1, runAttemptCount + 1)
         var stage = "Preparando"
         var status = "interrompido"
         try {
@@ -322,6 +365,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 throw DownloadFailure("Armazenamento • diretório indisponível")
             report(Transfer(track, stage, temp.length(), job.total))
             val start = nowMs()
+            stats.phase = "Resolução da fonte de áudio"
             val source = try {
                 if (offline.audio(track.id) == null) runInterruptible {
                     app.catalog.sources(track.id, AudioQuality.fromPreference(job.quality)).first()
@@ -338,11 +382,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             currentCoroutineContext().ensureActive()
             stage = "Salvando"
+            stats.phase = "Publicação do arquivo"
             val persistStart = nowMs()
             withContext(NonCancellable) {
                 offline.publish(job) {
                     if (source != null && !temp.renameTo(offline.file(track.id, source.extension)))
                         throw DownloadFailure("Armazenamento • falha ao salvar o arquivo")
+                    stats.phase = "Persistência dos metadados"
                     app.store.downloaded(track.copy(cover = track.cover ?: source?.cover))
                     audio.discard()
                     status = "concluído"
@@ -355,13 +401,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             return Result.success()
         } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                try {
+                    offline.recordAttempt(job, stats, attempts, e, DownloadFailure(interruptionReason()), stopped = true)
+                } catch (io: IOException) {
+                    Log.w("AstralyDownload", "interruption storage=${io.javaClass.simpleName}")
+                }
+            }
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             val error = failureOf(e, stage)
             val retry = error.retry && runAttemptCount < 2
             status = "${error.reason} cause=${e.javaClass.simpleName} retry=$retry"
-            offline.recordError(job, error.reason, retry, stats.expected)
+            offline.recordAttempt(job, stats, attempts, e, error, retry)
             if (retry) return Result.retry()
             app.messages.tryEmit("${track.title} • ${error.reason}")
             return Result.failure()

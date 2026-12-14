@@ -16,8 +16,46 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 internal data class DownloadStats(
     var resolutionMs: Long = 0, var firstByteMs: Long = 0, var transferMs: Long = 0,
     var written: Long = 0, var writeNs: Long = 0, var metadataMs: Long = 0,
-    var httpCode: Int = 0, var offset: Long = 0, var expected: Long = -1
+    var httpCode: Int = 0, var offset: Long = 0, var expected: Long = -1,
+    var phase: String = "Preparação do armazenamento",
+    var format: String? = null, var requestedOffset: Long? = null,
+    var expiryPassed: Boolean? = null
 ) {
+    // Persist only app-defined descriptions and measurements, never exception messages,
+    // headers, URLs, response bodies or track identifiers.
+    fun metrics(): String {
+        val average = if (written > 0 && transferMs > 0)
+            "%.1f KB/s".format(written * 1000.0 / transferMs / 1024) else "indisponível"
+        return "Dados nesta tentativa • $written bytes\nVelocidade média • $average\n" +
+            "Tempo de transferência • $transferMs ms"
+    }
+
+    fun diagnostic(error: DownloadFailure, exception: Exception, attempts: Int, saved: Long, total: Long) = buildString {
+        appendLine(error.reason)
+        if (httpCode > 0 && !error.reason.contains("HTTP $httpCode")) appendLine("Resposta HTTP $httpCode")
+        if (httpCode == 403) {
+            appendLine("O servidor recusou o acesso. O código 403 por si só não identifica a causa.")
+            appendLine(when (expiryPassed) {
+                true -> "O prazo indicado no link já havia passado pelo relógio do dispositivo."
+                false -> "O prazo indicado no link ainda não havia passado pelo relógio do dispositivo."
+                null -> "Validade do link desconhecida."
+            })
+        }
+        appendLine("Etapa • $phase")
+        appendLine("Exceção • ${(exception.cause ?: exception).javaClass.simpleName}")
+        appendLine("Tentativas • $attempts")
+        appendLine("Áudio • ${format ?: "formato não selecionado"}")
+        val mode = when (val start = requestedOffset) {
+            null -> "não iniciada"
+            0L -> "inicial, sem intervalo"
+            else -> "retomada solicitada a partir do byte $start" +
+                if (httpCode == 200) " (servidor respondeu com o arquivo inteiro)" else ""
+        }
+        appendLine("Requisição • $mode")
+        appendLine("Parcial salvo • $saved" + (if (total > 0) " de $total" else "") + " bytes")
+        append(metrics())
+    }
+
     fun summary() = "resolve=${resolutionMs}ms firstByte=${firstByteMs}ms transfer=${transferMs}ms " +
         "http=$httpCode offset=$offset bytes=$written expected=$expected " +
         "fileWriteUs=${writeNs / 1000} metadata=${metadataMs}ms"
@@ -59,7 +97,10 @@ private inline fun <T> disk(block: () -> T): T = try {
 }
 
 private fun httpFailure(code: Int): DownloadFailure = when (code) {
-    401, 403, 407, 451 -> DownloadFailure("Autorização • HTTP $code")
+    401 -> DownloadFailure("Autorização • autenticação necessária (HTTP 401)")
+    403 -> DownloadFailure("Autorização • acesso recusado (HTTP 403)")
+    407 -> DownloadFailure("Autorização • autenticação de proxy necessária (HTTP 407)")
+    451 -> DownloadFailure("Acesso • restrição legal (HTTP 451)")
     429 -> DownloadFailure("Servidor • limite de requisições (HTTP 429)")
     else -> DownloadFailure("Servidor • HTTP $code", code == 408 || code in 500..599)
 }
@@ -77,11 +118,26 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
         source: AudioSource, stats: DownloadStats,
         progress: (bytes: Long, total: Long, rate: Long) -> Unit
     ) {
+        val codec = when (source.itag) {
+            249, 250, 251, 600 -> "Opus"
+            139, 140, 141, 599 -> "AAC"
+            171, 172 -> "Vorbis"
+            else -> if (source.extension == "opus") "Opus" else "codec desconhecido"
+        }
+        val container = when (source.extension) {
+            "webm" -> "WebM"
+            "m4a" -> "M4A"
+            "opus" -> "OPUS"
+            else -> "formato desconhecido"
+        }
+        stats.format = "$codec / $container (itag ${source.itag})"
+        stats.phase = "Verificação do arquivo parcial"
         val prefix = "${source.itag}:${source.size}:"
         val tag = disk { validator.takeIf { it.isFile && it.length() in 1..512 }?.readText() }
             ?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.takeIf { it.strongTag() }
         val saved = part.length()
         val resume = saved > 0 && tag != null && (source.size <= 0 || saved < source.size)
+        stats.phase = "Preparação da requisição"
         val request = Request.Builder().url(source.url)
             .header("User-Agent", PipeDownloader.USER_AGENT).header("Accept-Encoding", "identity")
         if (resume) request.header("Range", "bytes=$saved-").header("If-Range", requireNotNull(tag))
@@ -92,8 +148,17 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                 try { awaitCancellation() } finally { call.cancel() }
             }
             try {
+                stats.requestedOffset = if (resume) saved else 0L
+                stats.phase = "Conexão e espera da resposta HTTP"
                 call.execute().use { response ->
+                    stats.phase = "Resposta HTTP do áudio"
                     stats.httpCode = response.code
+                    if (response.code == 403) {
+                        // A hint only. Never retain the URL, parameters or timestamp.
+                        stats.expiryPassed = response.request.url.queryParameter("expire")?.toLongOrNull()
+                            ?.takeIf { it in 1_000_000_000L..9_999_999_999L }
+                            ?.let { it <= response.sentRequestAtMillis / 1000 }
+                    }
                     if (response.code == 416 && resume) {
                         // Keep the file until a replacement response has passed validation.
                         validator.delete()
@@ -101,6 +166,7 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                     }
                     val partial = response.code == 206
                     if (!partial && response.code != 200) throw httpFailure(response.code)
+                    stats.phase = "Validação da resposta de áudio"
                     val body = response.body ?: throw DownloadFailure("Servidor • resposta vazia", true)
                     val mime = body.contentType()
                     if (mime?.type == "text" || mime?.subtype == "json" ||
@@ -131,10 +197,12 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                     val input = body.byteStream()
                     val buffer = ByteArray(64 * 1024)
                     // A timeout or error before the first byte must not truncate an existing partial.
+                    stats.phase = "Espera do primeiro byte"
                     var n = input.read(buffer)
                     if (n < 0) throw DownloadFailure("Integridade • áudio vazio", true)
                     stats.firstByteMs = nowMs() - start
                     ensureActive()
+                    stats.phase = "Abertura do arquivo parcial"
                     if (offset == 0L) disk {
                         if (validator.exists() && !validator.delete()) throw IOException()
                         FileOutputStream(part).close()
@@ -148,9 +216,11 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                     try {
                         while (n >= 0) {
                             ensureActive()
+                            stats.phase = "Validação do tamanho"
                             if (expected > 0 && bytes + n > expected)
                                 throw DownloadFailure("Integridade • áudio maior que o esperado")
                             val tick = System.nanoTime()
+                            stats.phase = "Gravação do áudio"
                             disk { output.write(buffer, 0, n) }
                             stats.writeNs += System.nanoTime() - tick
                             bytes += n
@@ -161,13 +231,18 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                                 last = now
                                 previous = bytes
                             }
+                            stats.phase = "Leitura do áudio"
                             n = input.read(buffer)
                         }
                     } finally {
                         val tick = System.nanoTime()
+                        val previousPhase = stats.phase
+                        stats.phase = "Fechamento do arquivo"
                         disk { output.close() }
+                        stats.phase = previousPhase
                         stats.writeNs += System.nanoTime() - tick
                     }
+                    stats.phase = "Validação do tamanho final"
                     if (expected > 0 && expected != bytes)
                         throw DownloadFailure("Integridade • áudio incompleto ($bytes de $expected bytes)", true)
                     progress(bytes, expected, 0)
@@ -177,7 +252,7 @@ internal class AudioTransfer(private val client: OkHttpClient, private val part:
                 ensureActive()
                 throw e
             } finally {
-                stats.transferMs = (nowMs() - start - stats.firstByteMs).coerceAtLeast(0)
+                stats.transferMs = if (stats.written == 0L) 0L else (nowMs() - start - stats.firstByteMs).coerceAtLeast(0)
                 cancel.cancel()
             }
         }

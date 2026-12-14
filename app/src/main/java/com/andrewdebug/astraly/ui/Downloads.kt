@@ -1,12 +1,17 @@
 package com.andrewdebug.astraly.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,6 +80,8 @@ private fun sizeLabel(bytes: Long): String = when {
 @Composable
 internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
     val song = transfer.track
+    var details by remember(song.id, transfer.failed) { mutableStateOf(false) }
+    if (details) DownloadErrorDialog(transfer) { details = false }
     val resume = transfer.failed || transfer.paused
     val colors = MaterialTheme.colorScheme
     val tint = when {
@@ -83,7 +90,10 @@ internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
         transfer.active -> colors.primary
         else -> colors.onSurfaceVariant
     }
-    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter, vertical = 10.dp)) {
+    val row = if (transfer.failed) Modifier.clickable(onClickLabel = "Detalhes do erro") {
+        details = true
+    } else Modifier
+    Column(row.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Cover(song, Modifier.size(44.dp))
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -112,5 +122,37 @@ internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
                 if (transfer.total > transfer.bytes) append(" • ~${time((transfer.total - transfer.bytes) * 1000 / transfer.rate)} restantes")
             }
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (transfer.failed) {
+            Text("Detalhes do erro", color = colors.primary, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 6.dp))
+        }
     }
+}
+
+@Composable
+private fun DownloadErrorDialog(transfer: Transfer, dismiss: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val report = transfer.diagnostic ?: buildString {
+        // Legacy tickets have no measurements. Do not copy arbitrary stored text.
+        val code = Regex("""HTTP (\d{3})\b""").find(transfer.reason.orEmpty())?.groupValues?.get(1)
+        if (code != null) appendLine("HTTP $code")
+        appendLine("Parcial salvo • ${transfer.bytes} bytes")
+        append("Esta falha foi registrada antes do diagnóstico detalhado.")
+    }
+    var copied by remember(report) { mutableStateOf(false) }
+    GlassDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Detalhes do erro") },
+        text = {
+            Text(report, modifier = Modifier.verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodyMedium)
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(report))
+                copied = true
+            }) { Text(if (copied) "Copiado" else "Copiar relatório") }
+        },
+        dismissButton = { TextButton(dismiss) { Text("Fechar") } }
+    )
 }
