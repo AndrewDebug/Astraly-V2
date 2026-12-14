@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc">
+<title id="title">Astraly</title><desc id="desc">Your music, your universe. Fundo roxo estrelado com ondas de áudio.</desc>
+<defs>
+ <linearGradient id="bg" x2="1" y2=".8"><stop stop-color="#101023"/><stop offset=".62" stop-color="#241940"/><stop offset="1" stop-color="#0e1025"/></linearGradient>
+ <radialGradient id="glow"><stop stop-color="#a963fb" stop-opacity=".37"/><stop offset="1" stop-color="#a963fb" stop-opacity="0"/></radialGradient>
+ <linearGradient id="wave"><stop stop-color="#7152bf" stop-opacity=".06"/><stop offset=".6" stop-color="#c6a1ff"/><stop offset="1" stop-color="#bd93ff" stop-opacity=".06"/></linearGradient>
+</defs>
+<rect x="1" y="1" width="1198" height="378" rx="34" fill="url(#bg)" stroke="#7455a4" stroke-opacity=".6"/>
+<ellipse cx="794" cy="185" rx="384" ry="185" fill="url(#glow)"/>
+<g fill="none" stroke="#ae8efb" stroke-opacity=".23"><ellipse cx="957" cy="181" rx="170" ry="73" transform="rotate(-24 957 181)"/><ellipse cx="957" cy="181" rx="124" ry="54" transform="rotate(-24 957 181)"/></g>
+<g fill="#ccaaff"><circle cx="955" cy="98" r="3"/><circle cx="779" cy="119" r="3"/><circle cx="1119" cy="78" r="4"/><circle cx="1023" cy="63" r="2"/><circle cx="887" cy="259" r="4"/><circle cx="1084" cy="243" r="3"/><path d="M969 137q4 34 36 39-32 5-36 36-4-31-36-36 32-5 36-39Z"/></g>
+<path d="M34 320h152l13-11 12 21 16-37 13 47 18-30 14 10h201l13-9 13 17 18-31 15 34 12-11h100l12-9 14 17 19-25 14 22 12-5h376" fill="none" stroke="url(#wave)" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="72" y="101" fill="#c3a7ef" font-family="sans-serif" font-size="18" letter-spacing="5">PLAYER ANDROID</text>
+<text x="66" y="204" fill="#f7efff" font-family="sans-serif" font-size="102" font-weight="700" letter-spacing="-4">Astraly</text>
+<text x="74" y="255" fill="#dccef2" font-family="sans-serif" font-size="28">Your music, your universe.</text>
+</svg>
