@@ -25,6 +25,8 @@ data class AudioSource(
     val extension: String,
     val averageKbps: Int,
     val cover: String?,
+    val revision: Long = -1,
+    val audioTrackId: String? = null,
 )
 
 class MusicCatalog {
@@ -127,6 +129,17 @@ class MusicCatalog {
         )
     }.distinctBy { it.id }
 
+    // Keep playback ordering independent of the offline fallback policy. NewPipe 0.27.1
+    // fetches visionOS streams internally and exposes no iOS client toggle.
+    internal fun downloadSources(id: String, quality: AudioQuality): List<AudioSource> =
+        sources(id, quality).sortedBy { source ->
+            when (source.itag) {
+                251 -> 0
+                140 -> 1
+                else -> 2
+            }
+        }
+
     // Called only from the Media3 loader thread or the offline worker. Signed URLs expire.
     fun sources(id: String, quality: AudioQuality): List<AudioSource> {
         require(videoId.matches(id))
@@ -150,7 +163,8 @@ class MusicCatalog {
         return (listOfNotNull(preferred, alternate) + choices).distinctBy { it.itag }.map { audio ->
             AudioSource(
                 audio.content, audio.itag, audio.itagItem?.contentLength ?: -1L,
-                requireNotNull(audio.extension), audio.kbps, cover
+                requireNotNull(audio.extension), audio.kbps, cover,
+                audio.itagItem?.lastModified ?: -1L, audio.audioTrackId
             )
         }
     }

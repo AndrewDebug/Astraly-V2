@@ -1,10 +1,12 @@
 package com.andrewdebug.astraly.data
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -66,6 +68,15 @@ class OfflineLibrary(private val app: Astraly) {
     private val operations = Mutex()
     internal val http = app.http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
     internal val coverSlot = Semaphore(1)
+
+    // Also serialize workers admitted by a previous version, or still unwinding after pause.
+    private val audioSlot = Mutex()
+    private var nextStart = 0L
+    internal suspend fun <T> withDownload(block: suspend () -> T): T = audioSlot.withLock {
+        delay((nextStart - nowMs()).coerceAtLeast(0))
+        try { block() } finally { nextStart = nowMs() + 350L }
+    }
+
     // Locks protect only jobs for the exact same recording, including a rapid pause/resume.
     private class Guard(val mutex: Mutex = Mutex(), var users: Int = 0)
     private val locks = mutableMapOf<String, Guard>()
@@ -170,18 +181,16 @@ class OfflineLibrary(private val app: Astraly) {
         }
     }
 
-    // Persist the backlog, but start only two workers. Waiting inside a worker
-    // consumes its execution window even before the first HTTP request.
+    // Each ticket is independent WorkManager work. A failed track cannot cancel its
+    // siblings. Scheduling observers run in the application's SupervisorJob scope.
     private suspend fun refillLocked(recover: Boolean = false) {
         val eligible = tickets.first().filterNot { it.paused || it.failed }
         val active = eligible.filter { it.admitted }
         if (recover) active.forEach { schedule(it, replace = false) }
-        val next = eligible.filterNot { it.admitted }.take((2 - active.size).coerceAtLeast(0))
-        if (next.isEmpty()) return
-        plans.edit { p ->
-            for (job in next) p[key(job.track.id)] = json.encodeToString(job.copy(admitted = true))
-        }
-        next.forEach { schedule(it, replace = true) }
+        if (active.isNotEmpty()) return
+        val next = eligible.firstOrNull() ?: return
+        plans.edit { p -> p[key(next.track.id)] = json.encodeToString(next.copy(admitted = true)) }
+        schedule(next, replace = true)
     }
 
     internal suspend fun refill() = operations.withLock { refillLocked() }
@@ -301,11 +310,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // Old queued work has no authorization record. Do not start it automatically.
         val key = inputData.getString("id") ?: return@withContext Result.failure()
         try {
-            offline.withTrack(key) {
-                val job = offline.ticket(key)
-                if (job == null || job.paused || job.failed || !job.admitted ||
-                    job.token != inputData.getString("token")) Result.success()
-                else transfer(job)
+            offline.withDownload {
+                offline.withTrack(key) {
+                    val job = offline.ticket(key)
+                    if (job == null || job.paused || job.failed || !job.admitted ||
+                        job.token != inputData.getString("token")) Result.success()
+                    else transfer(job)
+                }
             }
         } catch (e: IOException) {
             Log.w("AstralyDownload", "track=$key storage=${e.javaClass.simpleName}")
@@ -319,20 +330,42 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    private val notificationId = (id.hashCode() and 0x3fffffff) or 0x40000000
+    private var foreground = false
+
+    private fun notification(value: Transfer): Notification {
+        val launch = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val label = if (value.percent < 0) value.stage else "${value.stage} • ${value.percent}%"
+        return NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download).setOnlyAlertOnce(true).setOngoing(true)
+            .setContentIntent(launch).setContentTitle(value.track.title).setContentText(label)
+            .setProgress(100, value.percent.coerceAtLeast(0), value.percent < 0).build()
+    }
+
+    private suspend fun startForeground(value: Transfer) {
+        try {
+            notices?.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
+            )
+            val notice = notification(value)
+            val info = if (Build.VERSION.SDK_INT >= 29)
+                ForegroundInfo(notificationId, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else ForegroundInfo(notificationId, notice)
+            setForeground(info)
+            foreground = true
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // Background-start restrictions may still require ordinary WorkManager execution.
+            Log.w("AstralyDownload", "foreground=${e.javaClass.simpleName}")
+        }
+    }
+
     private fun report(value: Transfer) {
         offline.progress(value.track.id, value)
         try {
             val manager = notices ?: return
-            if (!manager.areNotificationsEnabled()) return
-            if (manager.getNotificationChannel(CHANNEL) == null)
-                manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
-            val launch = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val label = if (value.percent < 0) value.stage else "${value.stage} • ${value.percent}%"
-            manager.notify(id.toString(), 1, NotificationCompat.Builder(app, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download).setOnlyAlertOnce(true)
-                .setContentIntent(launch).setContentTitle(value.track.title).setContentText(label)
-                .setProgress(100, value.percent.coerceAtLeast(0), value.percent < 0).build())
+            if (manager.areNotificationsEnabled()) manager.notify(notificationId, notification(value))
         } catch (e: RuntimeException) {
             Log.w("AstralyDownload", "notification=${e.javaClass.simpleName}")
         }
@@ -356,30 +389,84 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val track = job.track
         val temp = offline.part(job)
         val audio = AudioTransfer(offline.http, temp)
-        val stats = DownloadStats()
+        var stats = DownloadStats()
         val attempts = maxOf(job.attempts + 1, runAttemptCount + 1)
         var stage = "Preparando"
         var status = "interrompido"
         try {
+            val initial = Transfer(track, stage, temp.length(), job.total)
+            offline.progress(track.id, initial)
+            startForeground(initial)
             if (!offline.directory.isDirectory && !offline.directory.mkdirs() && !offline.directory.isDirectory)
                 throw DownloadFailure("Armazenamento • diretório indisponível")
-            report(Transfer(track, stage, temp.length(), job.total))
-            val start = nowMs()
-            stats.phase = "Resolução da fonte de áudio"
-            val source = try {
-                if (offline.audio(track.id) == null) runInterruptible {
-                    app.catalog.sources(track.id, AudioQuality.fromPreference(job.quality)).first()
-                } else null
-            } finally { stats.resolutionMs = nowMs() - start }
-            if (source != null) {
-                stage = "Conectando"
-                stats.expected = source.size
-                report(Transfer(track, stage, temp.length(), source.size))
-                audio.copy(source, stats) { bytes, total, rate ->
-                    stage = "Baixando"
-                    report(Transfer(track, stage, bytes, total, rate))
+
+            suspend fun resolve(): List<AudioSource> {
+                stage = "Preparando"
+                stats.phase = "Resolução da fonte de áudio"
+                val start = nowMs()
+                return try {
+                    runInterruptible {
+                        app.catalog.downloadSources(track.id, AudioQuality.fromPreference(job.quality))
+                    }
+                } finally { stats.resolutionMs += nowMs() - start }
+            }
+
+            suspend fun download(): AudioSource {
+                var candidates = resolve()
+                val denied = mutableSetOf<String>()
+                var refreshed = false
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    // Prefer an existing compatible partial, even if it belongs to a fallback.
+                    val candidate = candidates.firstOrNull(audio::canResume) ?: candidates.first()
+                    stage = "Conectando"
+                    stats.expected = candidate.size
+                    try {
+                        audio.copy(candidate, stats) { bytes, total, rate ->
+                            stage = when {
+                                total > 0 && bytes == total -> "Finalizando"
+                                denied.isNotEmpty() -> "Alternativa após 403"
+                                stats.offset > 0 -> "Retomando"
+                                else -> "Baixando"
+                            }
+                            val block = if (stage == "Finalizando") "" else " • bloco ${stats.chunks + 1}"
+                            report(Transfer(track, "$stage • ${candidate.extension.uppercase()}$block", bytes, total, rate))
+                        }
+                        return candidate
+                    } catch (e: DownloadFailure) {
+                        if (stats.httpCode != 403) throw e
+                        currentCoroutineContext().ensureActive()
+                        denied += candidate.url
+                        candidates = candidates.filterNot { it.url in denied }
+                        val rejected = "itag ${candidate.itag} (403, bloco ${stats.chunks + 1})"
+                        val history = listOf(stats.fallback, rejected).filter { it.isNotEmpty() }.joinToString(" → ")
+                        val last = stats
+                        val payload = if (last.written > 0) "${last.format}\n${last.metrics()}" else last.previousPayload
+                        stats = DownloadStats(resolutionMs = last.resolutionMs, fallback = history,
+                            previousPayload = payload)
+                        // Renew once when the list is exhausted or a compatible partial can
+                        // be saved. Never retry a URL already refused during this execution.
+                        if (!refreshed && (candidates.isEmpty() || audio.canResume(candidate))) {
+                            refreshed = true
+                            report(Transfer(track, "Atualizando fonte • HTTP 403", temp.length(), last.expected))
+                            val fresh = try {
+                                resolve()
+                            } catch (io: IOException) {
+                                currentCoroutineContext().ensureActive()
+                                if (candidates.isEmpty()) throw io
+                                emptyList()
+                            }
+                            candidates = (fresh + candidates).distinctBy { it.url }.filterNot { it.url in denied }
+                        }
+                        if (candidates.isEmpty()) {
+                            stats = last
+                            throw e
+                        }
+                    }
                 }
             }
+
+            val source = if (offline.audio(track.id) == null) download() else null
             currentCoroutineContext().ensureActive()
             stage = "Salvando"
             stats.phase = "Publicação do arquivo"
@@ -421,7 +508,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } finally {
             Log.i("AstralyDownload", "track=${track.id} attempt=${runAttemptCount + 1} stage=$stage status=$status ${stats.summary()}")
             offline.progress(track.id, null)
-            try { notices?.cancel(id.toString(), 1) }
+            try { if (!foreground) notices?.cancel(notificationId) }
             catch (e: RuntimeException) { Log.w("AstralyDownload", "notification=${e.javaClass.simpleName}") }
             withContext(NonCancellable) {
                 if (offline.ticket(track.id)?.token != job.token) audio.discard()
