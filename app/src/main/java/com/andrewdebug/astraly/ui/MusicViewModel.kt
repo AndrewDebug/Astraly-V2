@@ -14,19 +14,27 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Appearance
-import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.CatalogRepository
+import com.andrewdebug.astraly.data.Category
+import com.andrewdebug.astraly.data.DownloadAction
 import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
+import com.andrewdebug.astraly.data.LibraryOrder
 import com.andrewdebug.astraly.data.LibraryStore
+import com.andrewdebug.astraly.data.MusicCatalog
+import com.andrewdebug.astraly.data.OfflineAlbum
 import com.andrewdebug.astraly.data.Results
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.PlaybackService
+import com.andrewdebug.astraly.playback.QueueItem
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
@@ -38,6 +46,7 @@ data class SearchState(
     val results: Results? = null,
     val loading: Boolean = false,
     val error: Boolean = false,
+    val more: Boolean = false,
 )
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -50,7 +59,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages
-    val library = app.store.library.stateIn(viewModelScope, SharingStarted.Eagerly, Library())
+    internal val historyRevision = app.store.events.revision
+    internal suspend fun history(filter: String, order: LibraryOrder, limit: Int) =
+        app.store.events.list(app.store.library.first().history, filter, order, limit)
+    val library = combine(app.store.library, app.offline.available) { stored, available ->
+        // Only count existing, completed files. Never delete metadata on a failed storage lookup.
+        stored.copy(downloads = stored.downloads.filter { it.id in available })
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, Library())
+    val albums = app.offline.albums.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transfers = app.offline.transfers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val home = HomeFeed(app, viewModelScope, app.store, app.catalog)
@@ -61,10 +77,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     var audioBytes by mutableStateOf(0L)
         private set
     internal val metadata = CatalogRepository(app.http, app.catalog)
+    private var pages: MusicCatalog.SearchPages? = null
     private var searchJob: Job? = null
 
     init {
         connect()
+        save { app.offline.recover() }
     }
 
     private fun connect() {
@@ -90,6 +108,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    internal fun moveUpcoming(from: Int, to: Int, expected: List<QueueItem>) {
+        val state = playback.state.value
+        if (from == to || state.upcoming != expected) return
+        val first = expected.getOrNull(from) ?: return
+        val last = expected.getOrNull(to) ?: return
+        val session = controller ?: return
+        if (maxOf(first.index, last.index) >= session.mediaItemCount) return
+        if (session.getMediaItemAt(first.index).mediaId != first.track.id ||
+            session.getMediaItemAt(last.index).mediaId != last.track.id) return
+        if (state.shuffle) playback.moveShuffled(first.index, last.index)
+        else if (session.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+            session.moveMediaItem(first.index, last.index)
+        }
+    }
+
     override fun onCleared() {
         controller?.release()
     }
@@ -102,6 +135,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editQuery(query: String) {
         searchJob?.cancel()
+        pages = null
         search = SearchState(query, search.category)
     }
 
@@ -109,36 +143,45 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val text = query.trim()
         searchJob?.cancel()
         search = SearchState(text, category)
+        pages = null
         if (text.isBlank()) return
         save { searched(text) }
-        loadResults { app.catalog.search(text, category) }
+        val source = app.catalog.SearchPages(text, category)
+        pages = source
+        moreResults(source.firstPages)
     }
 
-    fun retry() = submit()
+    fun retry() = moreResults(1)
 
-    private fun loadResults(block: suspend () -> Results) {
-        searchJob?.cancel()
-        search = search.copy(results = null, loading = true, error = false)
+    private fun moreResults(count: Int) {
+        val source = pages ?: return
+        if (search.loading || !source.hasMore) return
+        search = search.copy(loading = true, error = false)
         searchJob = viewModelScope.launch {
-            try {
-                val result = block()
-                search = search.copy(loading = false, results = result)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                search = search.copy(loading = false, error = true)
+            var failed = false
+            repeat(count) {
+                try {
+                    val result = source.next()
+                    if (pages !== source) return@launch
+                    search = search.copy(results = result)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (pages !== source) return@launch
+                    failed = true
+                    source.deferFailedPage()
+                }
             }
+            search = search.copy(loading = false, error = failed, more = source.hasMore)
         }
     }
 
-    fun download(track: Track) {
-        val transfer = transfers.value[track.id]
-        if (transfer != null && !transfer.failed) app.offline.cancel(track.id)
-        else app.offline.enqueue(track)
+    fun download(tracks: List<Track>, album: OfflineAlbum? = null) = save {
+        app.offline.enqueue(tracks, album)
     }
 
     fun removeDownload(track: Track) = save { app.offline.remove(track.id) }
-    fun cancelDownload(id: String) = app.offline.cancel(id)
+    fun controlDownload(id: String, action: DownloadAction) = save { app.offline.control(id, action) }
 
     @OptIn(ExperimentalCoilApi::class)
     fun storage(clear: Boolean = false) {

@@ -42,7 +42,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val tick = playerTick()
     GlassPanel(
         Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
-        MaterialTheme.shapes.large
+        MaterialTheme.shapes.large, raised = true
     ) {
         Column(Modifier.clickable(onClickLabel = "Abrir player", onClick = expand)) {
             Row(

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -58,11 +59,27 @@ class LibraryStore(context: Context) {
         copy(favorites = if (others.size == favorites.size) listOf(track) + others else others)
     }
 
-    suspend fun played(track: Track) = update {
-        val recent = (listOf(track) + history.filterNot { it.id == track.id }).take(100)
-        val previous = playCounts[track.id] ?: if (history.any { it.id == track.id }) 1 else 0
-        val counts = recent.associate { it.id to (playCounts[it.id] ?: 1) } + (track.id to previous + 1)
-        copy(history = recent, playCounts = counts)
+    internal val events = ListeningHistory(context)
+
+    internal suspend fun removeHistory(event: PlayEvent?) {
+        val last = events.remove(event, library.first().history)
+        update {
+            when {
+                event == null -> copy(history = emptyList(), playCounts = emptyMap())
+                last -> copy(history = history.filterNot { it.id == event.track.id }, playCounts = playCounts - event.track.id)
+                else -> copy(playCounts = playCounts + (event.track.id to ((playCounts[event.track.id] ?: 2) - 1).coerceAtLeast(1)))
+            }
+        }
+    }
+
+    suspend fun played(track: Track) {
+        events.record(track, library.first().history)
+        update {
+            val recent = (listOf(track) + history.filterNot { it.id == track.id }).take(100)
+            val previous = playCounts[track.id] ?: if (history.any { it.id == track.id }) 1 else 0
+            val counts = recent.associate { it.id to (playCounts[it.id] ?: 1) } + (track.id to previous + 1)
+            copy(history = recent, playCounts = counts)
+        }
     }
 
     suspend fun searched(query: String) = update {

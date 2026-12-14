@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -70,15 +71,32 @@ internal fun Modifier.glassSource(source: GraphicsLayer?, base: Color): Modifier
         drawLayer(source)
     }
 
+private val Glass.strength: Float get() = when (mode) {
+    GlassMode.OFF -> 0f
+    GlassMode.SOFT -> .25f
+    GlassMode.BALANCED -> .6f
+    GlassMode.INTENSE -> 1f
+}
+
 @Composable
-private fun Modifier.rim(shape: Shape) = if (LocalGlass.current.mode == GlassMode.OFF) this else border(
-    .75.dp, Brush.linearGradient(listOf(Color.White.copy(.19f), Color.White.copy(.035f),
-        Color.White.copy(.10f))), shape
-)
+private fun Modifier.rim(shape: Shape): Modifier {
+    val glass = LocalGlass.current
+    if (glass.mode == GlassMode.OFF) return this
+    val colors = MaterialTheme.colorScheme
+    val light = colors.background.luminance() > .5f
+    val rim = remember(glass.mode, light, colors.primary) {
+        val edge = if (light) colors.primary else Color.White
+        Brush.linearGradient(listOf(
+            edge.copy(.17f + glass.strength * .23f), colors.primary.copy(.09f),
+            edge.copy(.025f), edge.copy(.08f + glass.strength * .13f)
+        ))
+    }
+    return border(.75.dp, rim, shape)
+}
 
 @Composable
 internal fun GlassPanel(
-    modifier: Modifier, shape: Shape, content: @Composable BoxScope.() -> Unit
+    modifier: Modifier, shape: Shape, raised: Boolean = false, content: @Composable BoxScope.() -> Unit
 ) {
     val layer = LocalGlassSource.current
     val colors = MaterialTheme.colorScheme
@@ -86,32 +104,40 @@ internal fun GlassPanel(
     val surface = if (black) Color.Black else colors.surfaceContainerHigh
     val glass = LocalGlassPreview.current.value ?: LocalGlass.current
     val light = colors.background.luminance() > .5f
-    Box(modifier.clip(shape).rim(shape).background(if (light) Color.White else Color.Black)) {
+    val base = if (light) Color.White else Color.Black
+    val depth = if (layer == null) Modifier else Modifier.shadow(if (raised) 7.dp else 3.dp, shape)
+    Box(modifier.then(depth).clip(shape).rim(shape).background(base)) {
         if (layer != null) {
             var origin by remember { mutableStateOf(Offset.Zero) }
-            val blur = with(LocalDensity.current) { glass.blur.dp.toPx().coerceAtMost((glass.blur * 3f).coerceAtMost(52f)) }
+            val blur = with(LocalDensity.current) { glass.blur.dp.toPx().coerceAtMost(glass.blur * 2.8f) }
             val effect = remember(blur) { BlurEffect(blur, blur, TileMode.Clamp) }
-            // Blur just this crop of the page, never the text/icons drawn above it.
+            val strength = glass.strength
+            val magnification = 1f + strength * .032f + if (raised) .01f else 0f
             Spacer(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }
                 .graphicsLayer {
-                    // Limit highlights even when a white album cover passes beneath the labels.
-                    alpha = minOf(.43f, .10f + 9.9f / glass.transparency)
                     renderEffect = effect
                     clip = true
+                    alpha = .66f + strength * .22f
                 }
                 .drawBehind {
-                    scale(1f + .022f * glass.blur / 12f) {
-                        translate(-origin.x, -origin.y) { drawLayer(layer) }
-                    }
+                    scale(magnification) { translate(-origin.x, -origin.y) { drawLayer(layer) } }
                 })
-        }
-        val alpha = if (layer == null) 1f else 1f - glass.transparency / 100f
-        Spacer(Modifier.matchParentSize().background(surface.copy(alpha = alpha)))
-        if (glass.mode != GlassMode.OFF) {
-            val shine = if (black) .015f else .03f
-            Spacer(Modifier.matchParentSize().background(
-                Brush.verticalGradient(listOf(Color.White.copy(shine), Color.Transparent))
-            ))
+            // Keep the edges clearer. Protect the middle band occupied by labels and controls.
+            val transmission = glass.transparency / 100f
+            val shade = remember(glass, light, raised) {
+                val center = .08f + strength * .11f + transmission * .40f +
+                    (transmission - .30f).coerceAtLeast(0f) * .52f +
+                    (if (raised) .025f else 0f) + (if (light) .04f else 0f)
+                Brush.verticalGradient(
+                    0f to Color.White.copy(.04f + .04f * strength),
+                    .15f to base.copy(center),
+                    .85f to base.copy(center),
+                    1f to base.copy(center * .3f)
+                )
+            }
+            Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)).background(shade))
+        } else {
+            Spacer(Modifier.matchParentSize().background(surface))
         }
         content()
     }
@@ -123,8 +149,8 @@ internal fun GlassPanel(
 private fun WindowBlur() {
     if (Build.VERSION.SDK_INT < 31 || LocalGlassSource.current == null) return
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val blur = LocalGlass.current.blur
-    val radius = with(LocalDensity.current) { (blur * 5f / 6f).dp.roundToPx().coerceAtMost(42) }
+    val glass = LocalGlass.current
+    val radius = with(LocalDensity.current) { (glass.blur * .85f).dp.roundToPx().coerceAtMost((glass.blur * 2.4f).toInt()) }
     DisposableEffect(window, radius) {
         val enabled = window.windowManager.isCrossWindowBlurEnabled
         if (enabled) {
@@ -141,7 +167,8 @@ private fun modalColor(): Color {
     val surface = if (colors.background == Color.Black) Color.Black else colors.surfaceContainerHigh
     val supported = Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null &&
         LocalContext.current.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
-    return if (supported) surface.copy(alpha = 1f - LocalGlass.current.transparency * .003f) else surface
+    val glass = LocalGlass.current
+    return if (supported) surface.copy(alpha = 1f - glass.transparency * (.004f + .002f * glass.strength)) else surface
 }
 
 @Composable

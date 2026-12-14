@@ -11,6 +11,7 @@ data class Track(
     val durationMs: Long = 0,
     val artistId: String? = null,
     val albumId: String? = null,
+    val album: String? = null,
 )
 
 @Serializable
@@ -44,7 +45,8 @@ data class Settings(
 )
 
 enum class Category(val label: String) {
-    SONGS("Músicas"), ALBUMS("Álbuns"), ARTISTS("Artistas")
+    ALL("Todos"), SONGS("Músicas"), LIVE("Ao vivo"), ALBUMS("Álbuns"), ARTISTS("Artistas"),
+    ACOUSTIC("Acústicas"), REMASTER("Remasterizadas")
 }
 
 @Serializable

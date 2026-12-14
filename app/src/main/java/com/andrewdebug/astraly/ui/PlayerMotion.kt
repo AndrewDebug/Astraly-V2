@@ -30,7 +30,7 @@ internal fun playerMotionEnabled(): Boolean {
     val state by lifecycle.currentStateFlow.collectAsState()
     val focused = LocalWindowInfo.current.isWindowFocused
     val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    return LocalMotion.current != Motion.OFF && focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
+    return LocalTabVisible.current && LocalMotion.current != Motion.OFF && focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
         (durationScale?.scaleFactor ?: 1f) > 0f && ValueAnimator.areAnimatorsEnabled()
 }
 

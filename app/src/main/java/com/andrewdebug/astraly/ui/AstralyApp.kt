@@ -1,6 +1,7 @@
 package com.andrewdebug.astraly.ui
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -18,6 +19,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -31,19 +36,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -52,6 +62,8 @@ import androidx.navigation.toRoute
 import com.andrewdebug.astraly.data.Glass
 import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.data.PlayerBackdrop
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 
 private enum class Page(val label: String, val icon: ImageVector) {
     HOME("Início", Icons.Rounded.Home),
@@ -75,6 +87,37 @@ private inline fun Motion.exit(normal: () -> ExitTransition) = when (this) {
     Motion.NORMAL -> normal()
 }
 
+private val LocalReselect = compositionLocalOf<MutableSharedFlow<Unit>?> { null }
+internal val LocalVersions = compositionLocalOf<(String) -> Unit> { error("Missing search") }
+internal val LocalTabVisible = compositionLocalOf { true }
+
+@Composable
+internal fun OnReselect(action: suspend () -> Unit) {
+    val events = LocalReselect.current
+    val latest by rememberUpdatedState(action)
+    LaunchedEffect(events) { events?.collect { latest() } }
+}
+
+@Composable
+internal fun rootListState(onTop: () -> Unit = {}): LazyListState {
+    val list = rememberLazyListState()
+    OnReselect { onTop(); list.scrollToItem(0) }
+    return list
+}
+
+// Consume only residual horizontal scroll from nested carousels, including at their ends.
+private object CarouselBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(available.x, 0f)
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(available.x, 0f)
+}
+
+private fun NavHostController.openDetail(target: CatalogRoute) {
+    val current = currentBackStackEntry ?: return
+    if (!current.destination.hasRoute<CatalogRoute>() || current.toRoute<CatalogRoute>().id != target.id)
+        navigate(target)
+}
+
 @Composable
 fun AstralyApp(model: MusicViewModel) {
     val covers by model.covers.collectAsStateWithLifecycle()
@@ -87,7 +130,13 @@ fun AstralyApp(model: MusicViewModel) {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppNavigation(model: MusicViewModel) {
-    val nav = rememberNavController()
+    val pager = rememberPagerState { Page.entries.size }
+    val controllers = Page.entries.map { key(it) { rememberNavController() } }
+    val reselections = remember { Page.entries.map { MutableSharedFlow<Unit>(extraBufferCapacity = 1) } }
+    val active = Page.entries[pager.currentPage]
+    val nav = controllers[active.ordinal]
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val motion = LocalMotion.current
@@ -108,24 +157,30 @@ private fun AppNavigation(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(it) } }
 
-    fun navigate(page: Page) {
+    fun navigate(page: Page, root: Boolean = false) {
+        focus.clearFocus()
+        val same = active == page
         if (route == "player") nav.popBackStack()
-        nav.navigate(page.name) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+        scope.launch {
+            if (!same || pager.isScrollInProgress) {
+                if (motion == Motion.OFF) pager.scrollToPage(page.ordinal)
+                else pager.animateScrollToPage(page.ordinal, animationSpec = tween(if (full) 265 else 140))
+            }
+            if (same || root) {
+                val target = controllers[page.ordinal]
+                if (target.currentDestination?.route == page.name) reselections[page.ordinal].tryEmit(Unit)
+                else if (target.currentDestination != null) target.popBackStack(page.name, false)
+            }
         }
     }
 
     val source = if (route == "player") null else rememberGlassSource()
-    val openCatalog: (CatalogRoute) -> Unit = { target ->
-        val current = nav.currentBackStackEntry
-        if (current?.destination?.hasRoute<CatalogRoute>() != true || current.toRoute<CatalogRoute>().id != target.id) {
-            nav.navigate(target)
-        }
-    }
     CompositionLocalProvider(
-        LocalGlassSource provides source, LocalCatalog provides openCatalog,
+        LocalGlassSource provides source, LocalCatalog provides { nav.openDetail(it) },
+        LocalVersions provides { query ->
+            model.submit(query, com.andrewdebug.astraly.data.Category.ALL)
+            navigate(Page.SEARCH, root = true)
+        },
         LocalGlassPreview provides preview
     ) {
         Scaffold(
@@ -151,7 +206,7 @@ private fun AppNavigation(model: MusicViewModel) {
                                 if (route != "player") nav.navigate("player") { launchSingleTop = true }
                             }
                         }
-                        BottomNavigation(if (route == "appearance") Page.SETTINGS.name else route, ::navigate)
+                        BottomNavigation(active.name) { navigate(it) }
                     }
                 }
             }
@@ -162,76 +217,93 @@ private fun AppNavigation(model: MusicViewModel) {
             val bottom = padding.calculateBottomPadding()
             Box(Modifier.fillMaxSize().glassSource(source, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {
-                SharedTransitionLayout(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
-                    CompositionLocalProvider(LocalSharedCovers provides (if (full) this else null), LocalBottomSpace provides bottom) {
-                        NavHost(
-                            nav, startDestination = Page.HOME.name, modifier = Modifier.fillMaxSize(),
-                            enterTransition = {
-                                motion.enter { fadeIn(tween(210)) + slideInVertically(tween(245)) { it / 38 } }
-                            },
-                            exitTransition = { motion.exit { fadeOut(tween(135)) } },
-                            popEnterTransition = { motion.enter { fadeIn(tween(185)) } },
-                            popExitTransition = {
-                                motion.exit { fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 } }
-                            }
-                        ) {
-                            composable(Page.HOME.name) {
-                                CompositionLocalProvider(LocalCoverVisibility provides this) {
-                                    Box(pageModifier) {
-                                        HomeScreen(model, search = { navigate(Page.SEARCH) }, settings = { navigate(Page.SETTINGS) })
+                BackHandler(active != Page.HOME && route == active.name) { navigate(Page.HOME) }
+                HorizontalPager(
+                    state = pager, modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = route != "player", pageNestedScrollConnection = CarouselBoundary
+                ) { index ->
+                    val page = Page.entries[index]
+                    val tabNav = controllers[index]
+                    CompositionLocalProvider(
+                        LocalTabVisible provides (page == active),
+                        LocalCatalog provides { tabNav.openDetail(it) },
+                        LocalReselect provides reselections[index]
+                    ) {
+                        SharedTransitionLayout(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
+                            CompositionLocalProvider(LocalSharedCovers provides (if (full) this else null), LocalBottomSpace provides bottom) {
+                                NavHost(
+                                    tabNav, startDestination = page.name, modifier = Modifier.fillMaxSize(),
+                                    enterTransition = {
+                                        motion.enter { fadeIn(tween(210)) + slideInVertically(tween(245)) { it / 38 } }
+                                    },
+                                    exitTransition = { motion.exit { fadeOut(tween(135)) } },
+                                    popEnterTransition = { motion.enter { fadeIn(tween(185)) } },
+                                    popExitTransition = {
+                                        motion.exit { fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 } }
                                     }
-                                }
-                            }
-                            composable<CatalogRoute> { destination ->
-                                val detail = destination.toRoute<CatalogRoute>()
-                                CompositionLocalProvider(LocalCoverVisibility provides this) {
-                                    Box(pageModifier) { CatalogScreen(model, detail) { nav.popBackStack() } }
-                                }
-                            }
-                            composable(Page.SEARCH.name) {
-                                CompositionLocalProvider(LocalCoverVisibility provides this) {
-                                    Box(pageModifier) { SearchScreen(model) }
-                                }
-                            }
-                            composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
-                            composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model.playback, state) } }
-                            composable(Page.SETTINGS.name) {
-                                Box(pageModifier) {
-                                    SettingsScreen(model) { nav.navigate("appearance") { launchSingleTop = true } }
-                                }
-                            }
-                            composable("appearance") {
-                                Box(pageModifier) {
-                                    AppearanceScreen(model) { nav.popBackStack() }
-                                }
-                            }
-                            composable(
-                                "player",
-                                enterTransition = {
-                                    motion.enter {
-                                        slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } +
-                                            fadeIn(tween(180)) + scaleIn(tween(330), initialScale = .88f,
-                                                transformOrigin = TransformOrigin(.5f, 1f))
+                                ) {
+                                    composable(Page.HOME.name) {
+                                        CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                            Box(pageModifier) {
+                                                HomeScreen(model, search = { navigate(Page.SEARCH, root = true) }, settings = { navigate(Page.SETTINGS, root = true) })
+                                            }
+                                        }
                                     }
-                                },
-                                popExitTransition = {
-                                    motion.exit {
-                                        slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
-                                            scaleOut(tween(245), targetScale = .88f,
-                                                transformOrigin = TransformOrigin(.5f, 1f))
+                                    composable<CatalogRoute> { destination ->
+                                        val detail = destination.toRoute<CatalogRoute>()
+                                        CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                            Box(pageModifier) { CatalogScreen(model, detail) { tabNav.popBackStack() } }
+                                        }
                                     }
-                                }
-                            ) { playerEntry ->
-                                val appearance = LocalAppearance.current
-                                val colors = if (appearance.backdrop == PlayerBackdrop.BLACK)
-                                    appearanceScheme(appearance, forceBlack = true) else MaterialTheme.colorScheme
-                                MaterialTheme(colorScheme = colors) {
-                                    Surface(color = colors.background) {
-                                        PlayerScreen(
-                                            model, state,
-                                            back = { if (nav.currentBackStackEntry == playerEntry) nav.popBackStack() },
-                                            queue = { if (nav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE) }
-                                        )
+                                    composable(Page.SEARCH.name) {
+                                        CompositionLocalProvider(LocalCoverVisibility provides this) {
+                                            Box(pageModifier) { SearchScreen(model) }
+                                        }
+                                    }
+                                    composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
+                                    composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model, state) } }
+                                    composable(Page.SETTINGS.name) {
+                                        Box(pageModifier) {
+                                            SettingsScreen(model, about = { tabNav.navigate("about") { launchSingleTop = true } }) {
+                                                tabNav.navigate("appearance") { launchSingleTop = true }
+                                            }
+                                        }
+                                    }
+                                    composable("about") { Box(pageModifier) { AboutScreen { tabNav.popBackStack() } } }
+                                    composable("appearance") {
+                                        Box(pageModifier) {
+                                            AppearanceScreen(model) { tabNav.popBackStack() }
+                                        }
+                                    }
+                                    composable(
+                                        "player",
+                                        enterTransition = {
+                                            motion.enter {
+                                                slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } +
+                                                    fadeIn(tween(180)) + scaleIn(tween(330), initialScale = .88f,
+                                                        transformOrigin = TransformOrigin(.5f, 1f))
+                                            }
+                                        },
+                                        popExitTransition = {
+                                            motion.exit {
+                                                slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
+                                                    scaleOut(tween(245), targetScale = .88f,
+                                                        transformOrigin = TransformOrigin(.5f, 1f))
+                                            }
+                                        }
+                                    ) { playerEntry ->
+                                        val appearance = LocalAppearance.current
+                                        val colors = if (appearance.backdrop == PlayerBackdrop.BLACK)
+                                            appearanceScheme(appearance, forceBlack = true) else MaterialTheme.colorScheme
+                                        MaterialTheme(colorScheme = colors) {
+                                            Surface(color = colors.background) {
+                                                PlayerScreen(
+                                                    model, state,
+                                                    back = { if (tabNav.currentBackStackEntry == playerEntry) tabNav.popBackStack() },
+                                                    queue = { if (tabNav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE, root = true) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class QueueItem(val index: Int, val track: Track)
@@ -37,11 +39,15 @@ data class PlaybackState(
     val repeat: Int = Player.REPEAT_MODE_OFF,
     val duration: Long = 0,
     val audioLabel: String? = null,
+    val audioInfo: String? = null,
     val failed: Boolean = false,
     val hasNext: Boolean = false,
 )
 
-internal data class AudioDetails(val bytes: Long, val nominalKbps: Int = 0)
+internal data class AudioDetails(
+    val bytes: Long, val container: String, val nominalKbps: Int = 0, val itag: Int? = null,
+    val fallback: Boolean = false
+)
 
 // Each queue entry has its own loader, including repeats of the same video and preloaded tracks.
 internal class QueueEntry(val track: Track) {
@@ -69,6 +75,63 @@ class Playback(private val app: Astraly) : Player.Listener {
         }
     }
 
+    private val snapshots = Channel<SessionSnapshot?>(Channel.CONFLATED)
+    private var restoring = false
+    private var restoreJob: Job? = null
+    private var checkpoint: Job? = null
+
+    init {
+        app.scope.launch {
+            for (snapshot in snapshots) {
+                try { app.writeSession(snapshot) } catch (_: IOException) {
+                    app.messages.tryEmit("Não foi possível salvar a fila")
+                }
+            }
+        }
+    }
+
+    private fun ExoPlayer.shuffledIndices(): List<Int> = buildList {
+        val timeline = currentTimeline
+        var index = timeline.getFirstWindowIndex(true)
+        while (index != C.INDEX_UNSET) {
+            add(index)
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+        }
+    }
+
+    private fun saveSession() {
+        val exo = player ?: return
+        if (restoring) return
+        if (exo.mediaItemCount == 0) {
+            snapshots.trySend(null)
+            return
+        }
+        val tracks = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).entry?.track ?: return }
+        snapshots.trySend(SessionSnapshot(tracks, exo.currentMediaItemIndex,
+            if (exo.playbackState == Player.STATE_ENDED) 0 else exo.currentPosition.coerceAtLeast(0),
+            exo.repeatMode, exo.shuffleModeEnabled, if (exo.shuffleModeEnabled) exo.shuffledIndices() else emptyList()))
+    }
+
+    private fun restore(exo: ExoPlayer) {
+        if (exo.mediaItemCount != 0 || pendingPlay != null) return
+        restoring = true
+        restoreJob = app.scope.launch {
+            val saved = try { app.readSession() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (!restoring || player !== exo) return@launch
+            restoring = false
+            if (exo.mediaItemCount > 0 || exo.playWhenReady || saved == null) return@launch
+            exo.setMediaItems(saved.queue.map { it.mediaItem() }, saved.index, saved.position)
+            exo.repeatMode = saved.repeat
+            if (saved.shuffle) {
+                exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(saved.order.toIntArray(), Random.nextLong()))
+                exo.shuffleModeEnabled = true
+            }
+            // The existing toggle() prepares the player on explicit play only.
+        }
+    }
+
     private fun Track.mediaItem(): MediaItem {
         val artwork = app.offline.covers.value[id] ?: Artwork.candidates(cover, id).first()
         return MediaItem.Builder()
@@ -81,29 +144,44 @@ class Playback(private val app: Astraly) : Player.Listener {
             ).build()
     }
 
-    private fun ExoPlayer.audioLabel(details: AudioDetails?): String? {
+    private fun ExoPlayer.audioLabel(details: AudioDetails?): Pair<String, String>? {
         val group = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?: return null
         val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return null
         val format = group.getTrackFormat(index)
         val codec = when (format.sampleMimeType) {
             MimeTypes.AUDIO_OPUS -> "OPUS"
-            MimeTypes.AUDIO_AAC -> "M4A"
+            MimeTypes.AUDIO_AAC -> "AAC"
             MimeTypes.AUDIO_VORBIS -> "VORBIS"
             else -> return null
         }
         // WebM often lacks bitrate metadata. Use the actual file size and duration for VBR.
-        val kbps = when {
-            format.averageBitrate > 0 -> (format.averageBitrate / 1000.0).roundToInt()
-            details != null && details.bytes > 0 && duration > 0 -> (details.bytes * 8.0 / duration).roundToInt()
-            else -> details?.nominalKbps ?: 0
+        val rate = when {
+            format.averageBitrate > 0 -> "${(format.averageBitrate / 1000.0).roundToInt()} kbps" to "Média informada pelo formato"
+            details != null && details.bytes > 0 && duration > 0 ->
+                "≈${(details.bytes * 8.0 / duration).roundToInt()} kbps" to "Média estimada pelo tamanho e duração, incluindo o contêiner"
+            details != null && details.nominalKbps > 0 -> "${details.nominalKbps} kbps nominal" to "Referência nominal do catálogo"
+            else -> null
         }
-        return if (kbps > 0) "$codec · $kbps kbps" else codec
+        val label = rate?.let { "$codec · ${it.first}" } ?: codec
+        return label to buildString {
+            append(label)
+            rate?.let { append("\n${it.second}") }
+            details?.let {
+                if (it.container != "audio") append("\nContêiner · ${it.container.uppercase()}")
+                if (it.itag == null) append("\nArquivo offline")
+                else {
+                    append("\nFormato ${it.itag} · ${it.nominalKbps} kbps nominais")
+                    if (it.fallback) append("\nFormato alternativo após falha de reprodução")
+                }
+            }
+        }
     }
 
     fun attach(exo: ExoPlayer) {
         player = exo
         exo.addListener(this)
+        restore(exo)
         pendingPlay?.invoke()
         pendingPlay = null
         timer = app.scope.launch {
@@ -118,6 +196,11 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     fun detach() {
+        saveSession()
+        restoreJob?.cancel()
+        restoring = false
+        checkpoint?.cancel()
+        checkpoint = null
         timer?.cancel()
         continuation?.cancel()
         player?.removeListener(this)
@@ -164,6 +247,19 @@ class Playback(private val app: Astraly) : Player.Listener {
             exo.prepare()
             return
         }
+        if (exo.isPlaying && checkpoint == null) {
+            checkpoint = app.scope.launch {
+                while (isActive) { delay(15_000); saveSession() }
+            }
+        } else if (!exo.isPlaying) {
+            checkpoint?.cancel()
+            checkpoint = null
+        }
+        if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED)) saveSession()
+        val audio = if (exo.playerError == null) exo.audioLabel(entry?.details) else null
         val ended = exo.playbackState == Player.STATE_ENDED
         mutableState.value = PlaybackState(
             current = current,
@@ -173,7 +269,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             shuffle = exo.shuffleModeEnabled,
             repeat = exo.repeatMode,
             duration = exo.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0,
-            audioLabel = if (exo.playerError == null) exo.audioLabel(entry?.details) else null,
+            audioLabel = audio?.first, audioInfo = audio?.second,
             failed = exo.playerError != null,
             hasNext = exo.hasNextMediaItem(),
         )
@@ -263,7 +359,10 @@ class Playback(private val app: Astraly) : Player.Listener {
     private fun withPlayer(action: ExoPlayer.() -> Unit) {
         val exo = player
         if (exo == null) app.messages.tryEmit("Conectando ao serviço de áudio. Tente novamente.")
-        else exo.action()
+        else {
+            if (restoring) { restoring = false; restoreJob?.cancel() }
+            exo.action()
+        }
     }
 
     fun playIndex(index: Int) = withPlayer {
@@ -294,6 +393,18 @@ class Playback(private val app: Astraly) : Player.Listener {
     fun shuffle() = withPlayer {
         if (!shuffleModeEnabled && mediaItemCount > 0) shuffleFrom(currentMediaItemIndex)
         shuffleModeEnabled = !shuffleModeEnabled
+    }
+
+    // Move windows in the shuffle permutation without touching the current media period.
+    internal fun moveShuffled(from: Int, to: Int) = withPlayer {
+        if (!shuffleModeEnabled || from == to) return@withPlayer
+        val order = shuffledIndices().toMutableList()
+        val start = order.indexOf(from)
+        val end = order.indexOf(to)
+        val current = order.indexOf(currentMediaItemIndex)
+        if (start <= current || end <= current) return@withPlayer
+        order.add(end, order.removeAt(start))
+        setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), Random.nextLong()))
     }
 
     fun remove(index: Int) = withPlayer {

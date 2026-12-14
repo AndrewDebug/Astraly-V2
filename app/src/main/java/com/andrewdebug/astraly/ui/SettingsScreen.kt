@@ -23,7 +23,7 @@ import com.andrewdebug.astraly.data.AudioQuality
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(model: MusicViewModel, appearance: () -> Unit) {
+fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> Unit) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val version = remember(context) {
@@ -38,11 +38,11 @@ fun SettingsScreen(model: MusicViewModel, appearance: () -> Unit) {
             if (value > 0) delay(1000)
         } while (value > 0)
     }
-    LaunchedEffect(Unit) { model.storage() }
+    if (LocalTabVisible.current) LaunchedEffect(Unit) { model.storage() }
 
-    val spacing = LocalSpacing.current
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalBottomSpace.current)) {
+    val scroll = rememberScrollState()
+    OnReselect { scroll.scrollTo(0) }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
         val look = LocalAppearance.current
         Setting(
@@ -69,14 +69,8 @@ fun SettingsScreen(model: MusicViewModel, appearance: () -> Unit) {
         Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
             TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
         }
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = spacing.section),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(spacing.tiny)
-        ) {
-            AstralyStar()
-            Text("Astraly $version Nebula", style = MaterialTheme.typography.titleMedium)
-            Text("Your music, your universe.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Nebula", Modifier.clickable(onClick = about)) {
+            Icon(Icons.Rounded.ChevronRight, null)
         }
     }
     if (showQuality) {

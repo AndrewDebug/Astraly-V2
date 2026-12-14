@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -74,6 +75,13 @@ internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
     val current = (drag ?: position.toFloat()).coerceIn(0f, duration.toFloat())
     val colors = MaterialTheme.colorScheme
     val tick = playerTick()
+    val codec = LocalAppearance.current.codec
+    var details by remember { mutableStateOf(false) }
+    if (codec && details && state.audioInfo != null) GlassDialog(
+        onDismissRequest = { details = false }, title = { Text("Áudio em reprodução") },
+        text = { Text(state.audioInfo) },
+        confirmButton = { TextButton({ details = false }) { Text("Fechar") } }
+    )
     Column {
         Slider(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Posição na faixa" },
@@ -105,7 +113,9 @@ internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
             Text(
-                if (LocalAppearance.current.codec) state.audioLabel.orEmpty() else "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                if (codec) state.audioLabel.orEmpty() else "",
+                Modifier.weight(1f).clickable(enabled = codec && state.audioInfo != null,
+                    onClickLabel = "Detalhes do áudio") { details = true }, style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )

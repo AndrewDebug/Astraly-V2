@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import com.andrewdebug.astraly.data.Track
 import java.time.LocalTime
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     model: MusicViewModel,
@@ -47,33 +49,47 @@ fun HomeScreen(
     val play = model.playback::playNow
     val options: (Track) -> Unit = { selected = it }
     val spacing = LocalSpacing.current
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section + LocalBottomSpace.current),
-        verticalArrangement = Arrangement.spacedBy(spacing.section)
-    ) {
-        item("header") { HomeHeader(search, settings, home::refresh) }
-        item("recent") {
-            val tracks by home.recent.collectAsStateWithLifecycle()
-            RecentGrid(tracks, play, options)
+    val personal by home.madeForYou.state.collectAsStateWithLifecycle()
+    val charts by home.trending.state.collectAsStateWithLifecycle()
+    val albums by home.albums.state.collectAsStateWithLifecycle()
+    val artists by home.artists.state.collectAsStateWithLifecycle()
+    var pulled by remember { mutableStateOf(false) }
+    val refreshing = personal.loading || charts.loading || albums.loading || artists.loading
+    LaunchedEffect(pulled, refreshing) {
+        if (pulled && !refreshing) {
+            delay(350)
+            pulled = false
         }
-        item("personal") {
-            SongShelf("Feito para você", home.madeForYou, play, options)
-        }
-        item("brasil") {
-            SongShelf("Em alta no Brasil", home.trending, play, options)
-        }
-        item("albums") {
-            Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
-                HomeCard(width, album.title, album.subtitle, album.cover,
-                    sharedId = album.route(true).id, onClick = { open(album.route(true)) },
-                    subtitleClick = album.artistId?.let { id -> { open(CatalogRoute(id, album.subtitle)) } })
+    }
+    PullToRefreshBox(isRefreshing = pulled, onRefresh = { pulled = true; home.refresh() }) {
+        LazyColumn(
+            Modifier.fillMaxSize(), state = rootListState(),
+            contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section + LocalBottomSpace.current),
+            verticalArrangement = Arrangement.spacedBy(spacing.section)
+        ) {
+            item("header") { HomeHeader(search, settings, home::refresh) }
+            item("recent") {
+                val tracks by home.recent.collectAsStateWithLifecycle()
+                RecentGrid(tracks, play, options)
             }
-        }
-        item("artists") {
-            Shelf("Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
-                HomeCard(width, artist.title, null, artist.cover,
-                    sharedId = artist.route(false).id, onClick = { open(artist.route(false)) })
+            item("personal") {
+                SongShelf("Feito para você", home.madeForYou, play, options)
+            }
+            item("brasil") {
+                SongShelf("Em alta no Brasil", home.trending, play, options)
+            }
+            item("albums") {
+                Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
+                    HomeCard(width, album.title, album.subtitle, album.cover,
+                        sharedId = album.route(true).id, onClick = { open(album.route(true)) },
+                        subtitleClick = album.artistId?.let { id -> { open(CatalogRoute(id, album.subtitle)) } })
+                }
+            }
+            item("artists") {
+                Shelf("Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
+                    HomeCard(width, artist.title, null, artist.cover,
+                        sharedId = artist.route(false).id, onClick = { open(artist.route(false)) })
+                }
             }
         }
     }
@@ -212,7 +228,7 @@ private fun <T> Shelf(
 ) {
     val state by shelf.state.collectAsStateWithLifecycle()
     val empty = state.items.isEmpty()
-    SectionTitle(title, if (state.failed && !empty) shelf::refresh else null)
+    SectionTitle(title, if (!state.loading && !empty) shelf::refresh else null)
     if (empty && !state.loading) {
         Empty("Não foi possível carregar esta seção.", shelf::refresh)
         return

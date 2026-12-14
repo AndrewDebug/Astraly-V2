@@ -12,6 +12,8 @@ import java.io.InterruptedIOException
 
 // One initial extraction, one renewal, then each remaining itag once, in catalog order.
 internal class StreamAttempts(private val quality: AudioQuality) {
+    var initialItag: Int? = null
+        private set
     private var extractions = 0
     private val remaining = ArrayDeque<AudioSource>()
     val hasNext get() = extractions < 2 || remaining.isNotEmpty()
@@ -21,6 +23,7 @@ internal class StreamAttempts(private val quality: AudioQuality) {
             extractions++
             try {
                 val fresh = catalog.sources(id, quality)
+                if (initialItag == null) initialItag = fresh.firstOrNull()?.itag
                 val candidates = (fresh + remaining).distinctBy { it.itag }
                 remaining.clear()
                 remaining.addAll(candidates)
@@ -50,7 +53,7 @@ internal class StreamDataSource(
         if (local != null) {
             entry?.active = null
             entry?.retry = null
-            entry?.details = AudioDetails(local.length())
+            entry?.details = AudioDetails(local.length(), local.extension)
             val uri = Uri.fromFile(local)
             resolved = uri
             return upstream.open(dataSpec.withUri(uri))
@@ -69,7 +72,10 @@ internal class StreamDataSource(
                 if (length == 0L) throw IOException("Resposta vazia")
                 resolved = uri
                 entry?.active = attempts
-                entry?.details = AudioDetails(audio.size.takeIf { it > 0 } ?: length, audio.averageKbps)
+                val fullSize = audio.size.takeIf { it > 0 }
+                    ?: if (length > 0 && dataSpec.length < 0) length + dataSpec.position else -1L
+                entry?.details = AudioDetails(fullSize, audio.extension, audio.averageKbps,
+                    audio.itag, attempts.initialItag != audio.itag)
                 return length
             } catch (e: IOException) {
                 runCatching { upstream.close() }

@@ -87,7 +87,12 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
     }
     val sections = page?.sections.orEmpty()
     val main = sections.firstOrNull { it.kind in listOf(SectionKind.TRACKS, SectionKind.TOP, SectionKind.SONGS) }
-    val tracks = main?.tracks.orEmpty()
+    val tracks = remember(main, page?.name, page?.cover) {
+        val songs = main?.tracks.orEmpty()
+        if (!route.album) songs else songs.map {
+            it.copy(album = page?.name ?: route.name, albumId = it.albumId ?: route.id, cover = it.cover ?: page?.cover)
+        }
+    }
     val complete = !route.album || main?.next == null
     // Album playback must include all pages. Discography pages load on demand.
     LaunchedEffect(main?.next, page != null) {
@@ -157,6 +162,9 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                             Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar álbum à fila")
                         }
                     }
+                }
+                if (route.album && complete && (page.expectedTracks == null || page.expectedTracks <= tracks.size)) {
+                    AlbumDownload(model, OfflineAlbum(route.id, page.name, tracks))
                 }
             }
         }

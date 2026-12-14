@@ -5,10 +5,10 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -32,6 +32,8 @@ import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.andrewdebug.astraly.data.Artwork
+import com.andrewdebug.astraly.data.DownloadAction
+import com.andrewdebug.astraly.data.PlayEvent
 import com.andrewdebug.astraly.data.Track
 
 @Composable
@@ -90,7 +92,7 @@ fun Cover(
 @Composable
 fun SongLabel(title: String, artist: String, modifier: Modifier, track: Track? = null) {
     Column(modifier) {
-        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             artist, if (track != null) Modifier.artistLink(track) else Modifier, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
@@ -99,10 +101,11 @@ fun SongLabel(title: String, artist: String, modifier: Modifier, track: Track? =
 }
 
 @Composable
-fun TrackRow(
+internal fun TrackRow(
     model: MusicViewModel,
     track: Track,
     playlist: String? = null,
+    event: PlayEvent? = null,
     onPlay: () -> Unit = { model.playback.playNow(track) },
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
@@ -117,14 +120,19 @@ fun TrackRow(
         DownloadButton(model, track)
         IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
     }
-    if (menu) TrackActions(model, track, playlist, { menu = false }, onPlay)
+    if (menu) TrackActions(model, track, playlist, { menu = false }, event, onPlay)
 }
+
+private val versionSuffix = Regex(
+    """(?i)\s*[\[(](?:live|ao vivo|acoustic|acústic[oa]|demo|remaster|official video)[^\])]*[\])]\s*$"""
+)
 
 @Composable
 internal fun TrackActions(
-    model: MusicViewModel, track: Track, playlist: String?, dismiss: () -> Unit, play: () -> Unit
+    model: MusicViewModel, track: Track, playlist: String?, dismiss: () -> Unit, event: PlayEvent? = null, play: () -> Unit
 ) {
     val open = LocalCatalog.current
+    val versions = LocalVersions.current
     var picker by remember(track.id) { mutableStateOf(false) }
     if (picker) {
         PlaylistDialog(model, track, dismiss)
@@ -146,12 +154,23 @@ internal fun TrackActions(
             track.albumId?.let { id ->
                 DropdownMenuItem({ Text("Abrir álbum") }, {
                     dismiss()
-                    open(CatalogRoute(id, "Álbum", true, track.cover, track.artist, track.artistId))
+                    open(CatalogRoute(id, track.album ?: "Álbum", true, track.cover, track.artist, track.artistId))
                 })
             }
+            DropdownMenuItem({ Text("Encontrar outras versões") }, {
+                dismiss()
+                val base = track.title.replace(versionSuffix, "").trim().ifBlank { track.title }
+                versions("${track.artist} $base".trim())
+            })
             DropdownMenuItem({ Text("Tocar a seguir") }, { dismiss(); model.playback.enqueue(track, next = true) })
             DropdownMenuItem({ Text("Adicionar à fila") }, { dismiss(); model.playback.enqueue(track) })
             DropdownMenuItem({ Text("Adicionar à playlist") }, { picker = true })
+            if (event != null) {
+                DropdownMenuItem({ Text("Remover do histórico") }, {
+                    dismiss()
+                    model.save { removeHistory(event) }
+                })
+            }
             if (playlist != null) {
                 DropdownMenuItem({ Text("Remover da playlist") }, {
                     dismiss()
@@ -176,18 +195,29 @@ fun FavoriteButton(model: MusicViewModel, track: Track) {
 fun DownloadButton(model: MusicViewModel, track: Track) {
     val transfers by model.transfers.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
-    val transfer = transfers[track.id]
+    val transfer by remember(track.id) { derivedStateOf { transfers[track.id] } }
+    val job = transfer
     val downloaded = library.downloads.any { it.id == track.id }
     var confirm by remember(track.id) { mutableStateOf(false) }
-    IconButton({ if (downloaded) confirm = true else model.download(track) }) {
+    var authorize by remember(track.id) { mutableStateOf(false) }
+    if (authorize) DownloadConsent(track.title, { authorize = false }) { model.download(listOf(track)) }
+    IconButton({
+        when {
+            downloaded -> confirm = true
+            job == null -> authorize = true
+            job.failed || job.paused -> model.controlDownload(track.id, DownloadAction.RESUME)
+            else -> model.controlDownload(track.id, DownloadAction.PAUSE)
+        }
+    }) {
         when {
             downloaded -> Icon(Icons.Default.DownloadDone, "Excluir download", tint = MaterialTheme.colorScheme.primary)
-            transfer == null -> Icon(Icons.Default.Download, "Baixar")
-            transfer.failed -> Icon(Icons.Default.Refresh, "Tentar baixar novamente")
+            job == null -> Icon(Icons.Default.Download, "Baixar")
+            job.paused -> Icon(Icons.Default.PlayArrow, "Retomar download")
+            job.failed -> Icon(Icons.Default.Refresh, "Tentar baixar novamente")
             else -> Box(contentAlignment = Alignment.Center) {
-                if (transfer.percent < 0) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp)
-                else CircularProgressIndicator({ transfer.percent / 100f }, Modifier.size(38.dp), strokeWidth = 2.dp)
-                Icon(Icons.Default.Close, "Cancelar download", Modifier.size(18.dp))
+                if (job.percent < 0) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp)
+                else CircularProgressIndicator({ job.percent / 100f }, Modifier.size(38.dp), strokeWidth = 2.dp)
+                Icon(Icons.Default.Pause, "Pausar download", Modifier.size(18.dp))
             }
         }
     }

@@ -35,23 +35,69 @@ class MusicCatalog {
     }
 
     suspend fun search(query: String, category: Category = Category.SONGS): Results =
-        runInterruptible(Dispatchers.IO) {
-            val filter = when (category) {
-                Category.SONGS -> Filters.MUSIC_SONGS
-                Category.ALBUMS -> Filters.MUSIC_ALBUMS
-                Category.ARTISTS -> Filters.MUSIC_ARTISTS
+        SearchPages(query, category).next()
+
+    // NewPipe exposes songs and videos separately. Version labels require title evidence.
+    inner class SearchPages(query: String, private val category: Category) {
+        private val evidence = when (category) {
+            Category.LIVE -> Regex("""\b(live|ao vivo|en vivo|concert|concerto|konzert)\b""", RegexOption.IGNORE_CASE)
+            Category.ACOUSTIC -> Regex("""\b(acoustic|ac[uú]stic[oa]|unplugged)\b""", RegexOption.IGNORE_CASE)
+            Category.REMASTER -> Regex("""\bremaster\w*""", RegexOption.IGNORE_CASE)
+            else -> null
+        }
+        private val term = when (category) {
+            Category.LIVE -> "live"
+            Category.ACOUSTIC -> "acoustic"
+            Category.REMASTER -> "remastered"
+            else -> ""
+        }
+        private val text = if (evidence?.containsMatchIn(query) == true) query else "$query $term".trim()
+        private val pending = ArrayDeque<Pair<String, org.schabi.newpipe.extractor.Page?>>()
+        private val visited = mutableSetOf<String>()
+        private var accumulated = Results()
+        val hasMore get() = pending.isNotEmpty()
+
+        init {
+            val filters = when (category) {
+                Category.ALL -> listOf(Filters.MUSIC_SONGS, Filters.MUSIC_VIDEOS, Filters.MUSIC_ALBUMS, Filters.MUSIC_ARTISTS)
+                Category.SONGS -> listOf(Filters.MUSIC_SONGS)
+                Category.ARTISTS -> listOf(Filters.MUSIC_ARTISTS)
+                Category.ALBUMS -> listOf(Filters.MUSIC_ALBUMS)
+                else -> listOf(Filters.MUSIC_VIDEOS, Filters.MUSIC_SONGS)
             }
-            val extractor = YouTube.getSearchExtractor(query, listOf(filter), "")
-            extractor.fetchPage()
-            val items = extractor.initialPage.items
-            Results(items.toTracks(), items.mapNotNull {
+            filters.forEach { pending.addLast(it to null) }
+        }
+
+        val firstPages get() = pending.count { it.second == null }
+
+        suspend fun next(): Results = runInterruptible(Dispatchers.IO) {
+            val (filter, cursor) = pending.first()
+            val extractor = YouTube.getSearchExtractor(text, listOf(filter), "")
+            val page = if (cursor == null) {
+                extractor.fetchPage()
+                extractor.initialPage
+            } else extractor.getPage(cursor)
+            val tracks = page.items.toTracks().filter { evidence?.containsMatchIn(it.title) != false }
+            val collections = page.items.mapNotNull {
                 when (it) {
                     is PlaylistInfoItem -> CollectionItem(it.name, it.uploaderName.orEmpty(), it.cover(), it.url, channelId(it.uploaderUrl))
                     is ChannelInfoItem -> CollectionItem(it.name, "Artista", it.cover(), it.url)
                     else -> null
                 }
-            })
+            }
+            accumulated = Results(
+                (accumulated.tracks + tracks).distinctBy { it.id },
+                (accumulated.collections + collections).distinctBy { it.url }
+            )
+            pending.removeFirst()
+            page.nextPage?.let {
+                if (page.hasNextPage() && visited.add(filter + it.url)) pending.addLast(filter to it)
+            }
+            accumulated
         }
+
+        fun deferFailedPage() { pending.addLast(pending.removeFirst()) }
+    }
 
     suspend fun album(url: String): List<Track> = runInterruptible(Dispatchers.IO) {
         val playlist = YouTube.getPlaylistExtractor(url.replace("music.youtube.com", "www.youtube.com"))
@@ -94,9 +140,7 @@ class MusicCatalog {
         val choices = originals.ifEmpty { streams }.sortedByDescending { it.kbps }
         val preferred = when (quality) {
             AudioQuality.MAXIMUM -> choices.firstOrNull { it.itag == 251 }
-                ?: choices.firstOrNull { it.isOpus }
-                ?: choices.firstOrNull { it.format == MediaFormat.M4A }
-                ?: choices.firstOrNull()
+                ?: choices.maxWithOrNull(compareBy<AudioStream> { it.kbps }.thenBy { it.isOpus })
             AudioQuality.HIGH -> choices.firstOrNull { it.format == MediaFormat.M4A } ?: choices.firstOrNull()
             AudioQuality.ECONOMY -> choices.firstOrNull()
         } ?: throw IOException("Áudio indisponível até ${quality.kbps} kbps")
