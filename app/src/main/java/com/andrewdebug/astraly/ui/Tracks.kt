@@ -213,7 +213,9 @@ fun DownloadButton(model: MusicViewModel, track: Track) {
             downloaded -> Icon(Icons.Default.DownloadDone, "Excluir download", tint = MaterialTheme.colorScheme.primary)
             job == null -> Icon(Icons.Default.Download, "Baixar")
             job.paused -> Icon(Icons.Default.PlayArrow, "Retomar download")
-            job.failed -> Icon(Icons.Default.Refresh, "Tentar baixar novamente")
+            job.failed -> Icon(Icons.Default.Refresh, "Tentar baixar novamente", tint = MaterialTheme.colorScheme.error)
+            !job.active -> Icon(Icons.Default.Schedule, "Na fila • pausar download",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> Box(contentAlignment = Alignment.Center) {
                 if (job.percent < 0) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp)
                 else CircularProgressIndicator({ job.percent / 100f }, Modifier.size(38.dp), strokeWidth = 2.dp)

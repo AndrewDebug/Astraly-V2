@@ -76,13 +76,20 @@ private fun sizeLabel(bytes: Long): String = when {
 internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
     val song = transfer.track
     val resume = transfer.failed || transfer.paused
+    val colors = MaterialTheme.colorScheme
+    val tint = when {
+        transfer.failed -> colors.error
+        transfer.paused -> colors.secondary
+        transfer.active -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
     Column(Modifier.padding(horizontal = LocalSpacing.current.gutter, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Cover(song, Modifier.size(44.dp))
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text(transfer.stage + if (transfer.percent >= 0) " • ${transfer.percent}%" else "",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    style = MaterialTheme.typography.bodySmall, color = tint)
             }
             IconButton({ model.controlDownload(song.id, if (resume) DownloadAction.RESUME else DownloadAction.PAUSE) }) {
                 when {
@@ -93,8 +100,9 @@ internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
             }
             IconButton({ model.controlDownload(song.id, DownloadAction.CANCEL) }) { Icon(Icons.Default.Close, "Cancelar download") }
         }
+        transfer.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tint) }
         if (transfer.percent >= 0) LinearProgressIndicator(
-            progress = { transfer.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            progress = { transfer.percent / 100f }, color = tint, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
         )
         Text(buildString {
             append(sizeLabel(transfer.bytes))

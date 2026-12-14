@@ -42,14 +42,16 @@ data class OfflineAlbum(val id: String, val title: String, val tracks: List<Trac
 internal data class Ticket(
     val track: Track, val quality: Int, val token: String,
     val paused: Boolean = false, val failed: Boolean = false,
-    val bytes: Long = 0, val total: Long = -1
+    val bytes: Long = 0, val total: Long = -1,
+    val admitted: Boolean = false, val reason: String? = null
 )
 
 enum class DownloadAction { PAUSE, RESUME, CANCEL }
 
 data class Transfer(
     val track: Track, val stage: String = "Na fila", val bytes: Long = 0, val total: Long = -1,
-    val rate: Long = 0, val paused: Boolean = false, val failed: Boolean = false
+    val rate: Long = 0, val paused: Boolean = false, val failed: Boolean = false,
+    val active: Boolean = true, val reason: String? = null
 ) {
     val percent get() = if (total > 0) (bytes * 100L / total).toInt().coerceIn(0, 100) else -1
 }
@@ -59,15 +61,23 @@ class OfflineLibrary(private val app: Astraly) {
     internal val directory = File(app.filesDir, "audio")
     private val extensions = listOf("webm", "opus", "m4a", "audio")
     private val operations = Mutex()
-    internal val slots = Semaphore(2)
-    private val locks = Array(16) { Mutex() }
-    internal fun lock(id: String) = locks[id.hashCode() and 15]
+    internal val http = app.http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+    internal val coverSlot = Semaphore(1)
+    // Locks protect only jobs for the exact same recording, including a rapid pause/resume.
+    private class Guard(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val locks = mutableMapOf<String, Guard>()
+    internal suspend fun <T> withTrack(id: String, block: suspend () -> T): T {
+        val guard = synchronized(locks) { locks.getOrPut(id) { Guard() }.also { it.users++ } }
+        return try { guard.mutex.withLock { block() } } finally {
+            synchronized(locks) { if (--guard.users == 0) locks.remove(id) }
+        }
+    }
     private val running = MutableStateFlow<Map<String, Transfer>>(emptyMap())
     private val plans = app.plans
     private val data = plans.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
     private fun key(id: String) = stringPreferencesKey(PREFIX + id)
     private fun Preferences.ticket(id: String) = this[key(id)]?.let { json.decodeFromString<Ticket>(it) }
-    internal suspend fun ticket(id: String) = data.first().ticket(id)
+    internal suspend fun ticket(id: String) = plans.data.first().ticket(id)
 
     val albums = data.map { prefs ->
         prefs.asMap().mapNotNull { (key, value) ->
@@ -87,10 +97,12 @@ class OfflineLibrary(private val app: Astraly) {
             val waiting = when {
                 job.failed -> "Falhou"
                 job.paused -> "Pausado"
+                job.reason != null -> "Nova tentativa agendada"
                 else -> "Na fila"
             }
             id to (live[id]?.takeUnless { job.paused || job.failed } ?:
-                Transfer(job.track, waiting, job.bytes, job.total, paused = job.paused, failed = job.failed))
+                Transfer(job.track, waiting, job.bytes, job.total, paused = job.paused, failed = job.failed,
+                    active = false, reason = job.reason))
         }
     }.flowOn(Dispatchers.Default)
 
@@ -116,7 +128,8 @@ class OfflineLibrary(private val app: Astraly) {
         keys.filter { MusicCatalog.videoId.matches(it) && audio(it) != null }.toSet()
     }.flowOn(Dispatchers.IO).stateIn(app.scope, SharingStarted.Eagerly, emptySet())
 
-    val covers = available.map { keys ->
+    internal val coverRevision = MutableStateFlow(0L)
+    val covers = combine(available, coverRevision) { keys, _ ->
         keys.mapNotNull { id ->
             val cover = file(id, "jpg")
             if (cover.isFile) id to Uri.fromFile(cover).toString() else null
@@ -125,28 +138,58 @@ class OfflineLibrary(private val app: Astraly) {
 
     fun storageBytes(): Long = directory.listFiles().orEmpty().sumOf { it.length() }
 
-    private fun schedule(job: Ticket, replace: Boolean = false) {
+    private fun schedule(job: Ticket, replace: Boolean) {
         val id = job.track.id
         val work = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
             .addTag(CHANNEL).addTag(PREFIX + id)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInputData(workDataOf("id" to id, "token" to job.token))
             .build()
-        manager.enqueueUniqueWork(PREFIX + id, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, work)
+        val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        val operation = runCatching { manager.enqueueUniqueWork(PREFIX + id, policy, work) }
+        // Observe scheduling failures outside the admission mutex. A rejected job must
+        // release its slot even when WorkManager never calls doWork().
+        app.scope.launch(Dispatchers.IO) {
+            try {
+                operation.getOrThrow().result.await()
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Log.w("AstralyDownload", "track=$id scheduling=${e.javaClass.simpleName}")
+                try {
+                    recordError(job.copy(admitted = true), "Agendamento • WorkManager recusou a tarefa", false, job.total)
+                    refill()
+                } catch (io: IOException) {
+                    Log.w("AstralyDownload", "track=$id storage=${io.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
-    // Repair an interruption between persisting a plan and scheduling its unique jobs.
-    suspend fun recover() = withContext(Dispatchers.IO) {
-        operations.withLock {
-            tickets.first().filterNot { it.paused || it.failed }.forEach { schedule(it) }
+    // Persist the backlog, but start only two workers. Waiting inside a worker
+    // consumes its execution window even before the first HTTP request.
+    private suspend fun refillLocked(recover: Boolean = false) {
+        val eligible = tickets.first().filterNot { it.paused || it.failed }
+        val active = eligible.filter { it.admitted }
+        if (recover) active.forEach { schedule(it, replace = false) }
+        val next = eligible.filterNot { it.admitted }.take((2 - active.size).coerceAtLeast(0))
+        if (next.isEmpty()) return
+        plans.edit { p ->
+            for (job in next) p[key(job.track.id)] = json.encodeToString(job.copy(admitted = true))
         }
+        next.forEach { schedule(it, replace = true) }
+    }
+
+    internal suspend fun refill() = operations.withLock { refillLocked() }
+
+    suspend fun recover() = withContext(Dispatchers.IO) {
+        operations.withLock { refillLocked(recover = true) }
     }
 
     suspend fun enqueue(tracks: List<Track>, album: OfflineAlbum? = null) = withContext(Dispatchers.IO) {
         operations.withLock {
             val quality = app.store.settings.first().quality.kbps
             val saved = app.store.library.first().downloads.mapTo(hashSetOf()) { it.id }
-            val jobs = mutableListOf<Ticket>()
             plans.edit { p ->
                 if (album != null) p[stringPreferencesKey("album:" + album.id)] = json.encodeToString(album)
                 for (song in tracks.distinctBy { it.id }) {
@@ -154,10 +197,9 @@ class OfflineLibrary(private val app: Astraly) {
                     if (p.ticket(song.id) != null) continue
                     val job = Ticket(song, quality, UUID.randomUUID().toString())
                     p[key(song.id)] = json.encodeToString(job)
-                    jobs += job
                 }
             }
-            jobs.forEach { schedule(it) }
+            refillLocked()
         }
     }
 
@@ -167,22 +209,17 @@ class OfflineLibrary(private val app: Astraly) {
             val live = running.value[id]
             val paused = action == DownloadAction.PAUSE
             if (action == DownloadAction.RESUME && !job.paused && !job.failed) return@withLock
-            val next = job.copy(paused = paused, failed = false, bytes = live?.bytes ?: job.bytes,
+            val next = job.copy(paused = paused, failed = false, admitted = false, reason = null,
+                bytes = part(job).length().takeIf { it > 0 } ?: live?.bytes ?: job.bytes,
                 total = live?.total ?: job.total)
             plans.edit { p ->
                 if (action == DownloadAction.CANCEL) p.remove(key(id))
                 else p[key(id)] = json.encodeToString(next)
             }
-            if (paused || action == DownloadAction.CANCEL) {
-                try {
-                    manager.cancelUniqueWork(PREFIX + id).result.await()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw IOException("Falha ao interromper o download", e)
-                }
-            } else schedule(next, replace = true)
-            if (action == DownloadAction.CANCEL) AudioTransfer(app.http, part(job)).discard()
+            // Never wait for a worker to stop while holding its publication mutex.
+            if (paused || action == DownloadAction.CANCEL) manager.cancelUniqueWork(PREFIX + id)
+            if (action == DownloadAction.CANCEL) AudioTransfer(http, part(job)).discard()
+            refillLocked()
         }
     }
 
@@ -196,21 +233,28 @@ class OfflineLibrary(private val app: Astraly) {
         }
     }
 
-    internal suspend fun fail(job: Ticket) = operations.withLock {
-        val id = job.track.id
-        plans.edit { p ->
-            val current = p.ticket(id) ?: return@edit
-            if (current.token != job.token) return@edit
-            if (!current.paused) {
-                val live = running.value[id]
-                p[key(id)] = json.encodeToString(current.copy(failed = true,
-                    bytes = live?.bytes ?: current.bytes, total = live?.total ?: current.total))
+    internal suspend fun recordError(job: Ticket, reason: String, retry: Boolean, total: Long) =
+        operations.withLock {
+            val id = job.track.id
+            plans.edit { p ->
+                if (p.ticket(id) == job) p[key(id)] = json.encodeToString(job.copy(
+                    failed = !retry, admitted = retry, reason = reason,
+                    bytes = part(job).length(), total = total.takeIf { it > 0 } ?: job.total
+                ))
             }
         }
+
+    internal fun scheduleCover(track: Track, url: String?) {
+        if (file(track.id, "jpg").isFile) return
+        val work = OneTimeWorkRequestBuilder<OfflineCoverWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(workDataOf("id" to track.id, "cover" to url?.takeIf { it.length <= 1800 }))
+            .build()
+        manager.enqueueUniqueWork("art:" + track.id, ExistingWorkPolicy.KEEP, work)
     }
 
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
-        lock(id).withLock {
+        withTrack(id) {
             for (extension in extensions + "jpg") {
                 val file = file(id, extension)
                 if (file.exists() && !file.delete()) throw IOException("Falha ao excluir o arquivo")
@@ -228,12 +272,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         // Old queued work has no authorization record. Do not start it automatically.
         val key = inputData.getString("id") ?: return@withContext Result.failure()
-        offline.lock(key).withLock {
-            offline.slots.withPermit {
+        try {
+            offline.withTrack(key) {
                 val job = offline.ticket(key)
-                if (job == null || job.paused || job.failed || job.token != inputData.getString("token"))
-                    Result.success()
+                if (job == null || job.paused || job.failed || !job.admitted ||
+                    job.token != inputData.getString("token")) Result.success()
                 else transfer(job)
+            }
+        } catch (e: IOException) {
+            Log.w("AstralyDownload", "track=$key storage=${e.javaClass.simpleName}")
+            Result.retry()
+        } finally {
+            withContext(NonCancellable) {
+                try { offline.refill() } catch (e: IOException) {
+                    Log.w("AstralyDownload", "queue storage=${e.javaClass.simpleName}")
+                }
             }
         }
     }
@@ -252,67 +305,107 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 .setSmallIcon(android.R.drawable.stat_sys_download).setOnlyAlertOnce(true)
                 .setContentIntent(launch).setContentTitle(value.track.title).setContentText(label)
                 .setProgress(100, value.percent.coerceAtLeast(0), value.percent < 0).build())
-        } catch (_: SecurityException) { /* Notifications can be disabled mid-transfer. */ }
+        } catch (e: RuntimeException) {
+            Log.w("AstralyDownload", "notification=${e.javaClass.simpleName}")
+        }
     }
 
     private suspend fun transfer(job: Ticket): Result {
         val track = job.track
-        offline.directory.mkdirs()
         val temp = offline.part(job)
-        val audio = AudioTransfer(app.http, temp)
-        val artwork = File(offline.directory, "${track.id}.$id.cover.part")
-        val cover = offline.file(track.id, "jpg")
+        val audio = AudioTransfer(offline.http, temp)
         val stats = DownloadStats()
+        var stage = "Preparando"
+        var status = "interrompido"
         try {
-            report(Transfer(track, "Preparando"))
+            if (!offline.directory.isDirectory && !offline.directory.mkdirs() && !offline.directory.isDirectory)
+                throw DownloadFailure("Armazenamento • diretório indisponível")
+            report(Transfer(track, stage, temp.length(), job.total))
             val start = nowMs()
-            val source = if (offline.audio(track.id) == null) {
-                runInterruptible { app.catalog.sources(track.id, AudioQuality.fromPreference(job.quality)).first() }
-            } else null
-            stats.resolutionMs = nowMs() - start
+            val source = try {
+                if (offline.audio(track.id) == null) runInterruptible {
+                    app.catalog.sources(track.id, AudioQuality.fromPreference(job.quality)).first()
+                } else null
+            } finally { stats.resolutionMs = nowMs() - start }
             if (source != null) {
-                report(Transfer(track, "Conectando", total = source.size))
+                stage = "Conectando"
+                stats.expected = source.size
+                report(Transfer(track, stage, temp.length(), source.size))
                 audio.copy(source, stats) { bytes, total, rate ->
-                    report(Transfer(track, "Baixando", bytes, total, rate))
+                    stage = "Baixando"
+                    report(Transfer(track, stage, bytes, total, rate))
                 }
             }
             currentCoroutineContext().ensureActive()
-            if (offline.ticket(track.id) != job) return Result.success()
-            val size = if (source == null) offline.audio(track.id)?.length() ?: throw IOException("Áudio ausente")
-                else temp.length()
-            val coverStart = nowMs()
-            report(Transfer(track, "Salvando capa", size, size))
-            val urls = Artwork.candidates(track.cover, track.id, source?.cover)
-            val savedCover = if (cover.isFile) null else downloadCover(urls, artwork)
-            stats.artworkMs = nowMs() - coverStart
-            currentCoroutineContext().ensureActive()
+            stage = "Salvando"
             val persistStart = nowMs()
             withContext(NonCancellable) {
                 offline.publish(job) {
                     if (source != null && !temp.renameTo(offline.file(track.id, source.extension)))
-                        throw IOException("Falha ao salvar o áudio")
-                    val image = savedCover?.takeIf { artwork.renameTo(cover) }
-                    app.store.downloaded(track.copy(cover = image ?: track.cover))
+                        throw DownloadFailure("Armazenamento • falha ao salvar o arquivo")
+                    app.store.downloaded(track.copy(cover = track.cover ?: source?.cover))
                     audio.discard()
-                    if (!cover.isFile) app.messages.tryEmit("${track.title} baixada sem capa disponível.")
+                    status = "concluído"
                 }
             }
             stats.metadataMs = nowMs() - persistStart
+            if (status == "concluído") {
+                try { offline.scheduleCover(track, source?.cover) }
+                catch (e: RuntimeException) { Log.w("AstralyDownload", "track=${track.id} cover=${e.javaClass.simpleName}") }
+            }
             return Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (e is IOException && runAttemptCount < 2) return Result.retry()
-            offline.fail(job)
-            app.messages.tryEmit("Falha ao baixar ${track.title}. Tente novamente em Downloads.")
+            val error = failureOf(e, stage)
+            val retry = error.retry && runAttemptCount < 2
+            status = "${error.reason} cause=${e.javaClass.simpleName} retry=$retry"
+            offline.recordError(job, error.reason, retry, stats.expected)
+            if (retry) return Result.retry()
+            app.messages.tryEmit("${track.title} • ${error.reason}")
             return Result.failure()
         } finally {
-            Log.i("AstralyDownload", stats.summary())
+            Log.i("AstralyDownload", "track=${track.id} attempt=${runAttemptCount + 1} stage=$stage status=$status ${stats.summary()}")
             offline.progress(track.id, null)
-            notices?.cancel(id.toString(), 1)
-            artwork.delete()
-            if (withContext(NonCancellable) { offline.ticket(track.id)?.token != job.token }) audio.discard()
+            try { notices?.cancel(id.toString(), 1) }
+            catch (e: RuntimeException) { Log.w("AstralyDownload", "notification=${e.javaClass.simpleName}") }
+            withContext(NonCancellable) {
+                if (offline.ticket(track.id)?.token != job.token) audio.discard()
+            }
+        }
+    }
+}
+
+// Artwork has its own lifecycle and never holds an audio slot or changes download success.
+class OfflineCoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private val app = applicationContext as Astraly
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val offline = app.offline
+        val key = inputData.getString("id") ?: return@withContext Result.failure()
+        val cover = offline.file(key, "jpg")
+        val temp = File(offline.directory, "$key.$id.cover.part")
+        offline.coverSlot.withPermit {
+            val start = nowMs()
+            try {
+                val track = app.store.library.first().downloads.find { it.id == key }
+                    ?: return@withPermit Result.success()
+                if (!cover.isFile) {
+                    val urls = Artwork.candidates(track.cover, key, inputData.getString("cover"))
+                    if (downloadCover(urls, temp) != null) {
+                        offline.withTrack(key) {
+                            if (offline.audio(key) != null && temp.renameTo(cover)) offline.coverRevision.value++
+                        }
+                    }
+                }
+                Result.success()
+            } catch (e: IOException) {
+                Result.failure()
+            } finally {
+                temp.delete()
+                Log.i("AstralyDownload", "track=$key coverMs=${nowMs()-start} saved=${cover.isFile}")
+            }
         }
     }
 
