@@ -20,6 +20,8 @@ import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
 import com.andrewdebug.astraly.data.LibraryOrder
 import com.andrewdebug.astraly.data.LibraryStore
+import com.andrewdebug.astraly.data.LyricSource
+import com.andrewdebug.astraly.data.isImport
 import com.andrewdebug.astraly.data.LyricsQuery
 import com.andrewdebug.astraly.data.LyricsRepository
 import com.andrewdebug.astraly.data.MusicCatalog
@@ -72,14 +74,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun hasImport(id: String) = lyrics.hasImport(id)
     internal fun removeImport(id: String, refresh: () -> Unit) = save {
         lyrics.removeImport(id)
-        if (lyricChoice(id).first() < 0) chooseLyrics(id, 0)
+        if (lyricChoice(id).first().isImport) chooseLyrics(id, 0)
         refresh()
     }
     internal suspend fun lyricsFor(query: LyricsQuery, retry: Boolean, sources: com.andrewdebug.astraly.data.LyricSources) =
         lyrics.get(query, query.id in app.offline.available.value, retry, sources)
     internal fun lyricChoice(id: String) = app.store.lyricChoice(id)
     internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
-    internal suspend fun alternatives(query: LyricsQuery) = lyrics.alternatives(query)
+    internal suspend fun alternatives(query: LyricsQuery, sources: Set<LyricSource>) = lyrics.alternatives(query, sources)
     val settings = app.settings
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }

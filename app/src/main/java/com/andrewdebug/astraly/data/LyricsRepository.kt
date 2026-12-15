@@ -22,26 +22,23 @@ internal sealed interface LyricsState {
     data object Loading : LyricsState
     data object Missing : LyricsState
     data object Instrumental : LyricsState
-    data class Ready(val lyrics: Lyrics, val revision: String = lyrics.revision()) : LyricsState
+    data class Ready(val lyrics: Lyrics, val revision: String = lyrics.revision(), val exact: Boolean = true) : LyricsState
     data class Error(val message: String) : LyricsState
 }
 
-internal fun interface AuthorizedSpicySource {
-    suspend fun lookup(query: LyricsQuery): LyricsState
-}
-
-internal class LyricsRepository(private val http: OkHttpClient, private val directory: File,
-    private val spicy: AuthorizedSpicySource? = null) {
+internal class LyricsRepository(private val http: OkHttpClient, private val directory: File) {
     private val json = Json { ignoreUnknownKeys = true }
     private val gate = Mutex()
     private var nextRequest = 0L
     private val retryAfter = mutableMapOf<String, Long>()
     private val memory = LinkedHashMap<LyricsQuery, Entry>(24, .75f, true)
     private data class Entry(val state: LyricsState, val until: Long, val offlineUntil: Long = 0)
-    @Serializable private data class Saved(val until: Long, val seconds: Int, val lyrics: Lyrics)
+    @Serializable private data class Saved(val until: Long, val seconds: Int, val lyrics: Lyrics, val exact: Boolean = true)
 
     private fun file(query: LyricsQuery): File {
-        val identity = listOf(query.id, query.artist, query.title, query.album).joinToString("\u0000")
+        // Keep the pre-existing offline file names even though the first request is verbatim.
+        val names = query.cleaned()
+        val identity = listOf(query.id, names.artist, names.title, query.album).joinToString("\u0000")
         val key = if (query.selection == 0L) identity else "$identity\u0000${query.selection}"
         val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
         return File(directory, hash.joinToString("") { "%02x".format(it) } + ".json")
@@ -55,7 +52,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
             if (saved.until <= System.currentTimeMillis() || kotlin.math.abs(saved.seconds - query.seconds) > 2) {
                 target.delete()
                 null
-            } else Entry(LyricsState.Ready(saved.lyrics), saved.until, saved.until)
+            } else Entry(LyricsState.Ready(saved.lyrics, exact = saved.exact), saved.until, saved.until)
         } catch (_: Exception) {
             target.delete()
             null
@@ -69,7 +66,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         runCatching {
             directory.mkdirs()
             val target = file(query)
-            val bytes = json.encodeToString(Saved(entry.offlineUntil, query.seconds, ready.lyrics)).toByteArray()
+            val bytes = json.encodeToString(Saved(entry.offlineUntil, query.seconds, ready.lyrics, ready.exact)).toByteArray()
             if (bytes.size > 1_048_576) return
             val temp = File(directory, "pending")
             temp.writeBytes(bytes)
@@ -125,42 +122,102 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
     }
 
     private val amllCache = LinkedHashMap<LyricsQuery, Entry>(12, .75f, true)
+    private val amllSearch = LinkedHashMap<LyricsQuery, Pair<Long, List<LyricsRecord>>>(8, .75f, true)
+    private val amllApi = "https://api.amll.dev/v1/lyrics"
+
+    private fun org.json.JSONObject.valuesOf(key: String): List<String> {
+        val array = optJSONArray(key) ?: return emptyList()
+        return List(array.length()) { array.getString(it) }.filter { it.isNotBlank() }
+    }
+
+    // Native SongItem contains aliases, not the duration of the recording.
+    private fun amllRecord(item: org.json.JSONObject, query: LyricsQuery): LyricsRecord? {
+        val id = item.getLong("id").takeIf { it in 1..MAX_AMLL_ID } ?: return null
+        val titles = item.valuesOf("musicNames")
+        val artists = item.valuesOf("artistNames")
+        val albums = item.valuesOf("albumNames")
+        val title = titles.find { it.equals(query.title, true) }
+            ?: titles.find { query.acceptsLabels(listOf(it), emptyList()) } ?: return null
+        val artist = artists.find { it.equals(query.artist, true) }
+            ?: artists.find { query.acceptsLabels(emptyList(), listOf(it)) } ?: return null
+        val record = LyricsRecord(title, artist, duration = 0.0, id = id)
+        val releases = albums.ifEmpty { listOf("") }.map { record.copy(albumName = it) }
+        if (query.album.isBlank() && releases.any { !query.matchesMetadata(it) }) return null
+        return releases.firstOrNull(query::exact) ?: releases.firstOrNull(query::matchesMetadata)
+    }
+
+    private suspend fun searchAmll(query: LyricsQuery): List<LyricsRecord> {
+        amllSearch[query]?.takeIf { it.first > System.currentTimeMillis() }?.let { return it.second }
+        var until = System.currentTimeMillis() + 600_000
+        suspend fun search(names: LyricsQuery): List<LyricsRecord> {
+            val url = "$amllApi/search".toHttpUrl().newBuilder()
+                .addQueryParameter("musicName", names.title).addQueryParameter("artistName", names.artist)
+                .addQueryParameter("pageSize", "20")
+                .apply { if (names.album.isNotBlank()) addQueryParameter("albumName", names.album) }.build()
+            return request(url, { throw IOException() }) { response, now ->
+                if (!response.isSuccessful) throw IOException()
+                val ttl = freshness(response, now)
+                if (ttl >= 0) until = minOf(until, ttl)
+                val items = org.json.JSONObject(payload(response)).getJSONObject("data").getJSONArray("items")
+                (0 until items.length()).mapNotNull { amllRecord(items.getJSONObject(it), query) }.distinctBy { it.id }
+            }
+        }
+        val records = search(query).ifEmpty { query.supplemental()?.let { search(it) }.orEmpty() }
+            .sortedByDescending(query::exact)
+        if (until > System.currentTimeMillis()) {
+            amllSearch[query] = until to records
+            if (amllSearch.size > 8) amllSearch.remove(amllSearch.keys.first())
+        }
+        return records
+    }
+
     private suspend fun amll(query: LyricsQuery, downloaded: Boolean, retry: Boolean): LyricsState {
-        val key = query.copy(selection = Long.MIN_VALUE)
+        val chosen = query.selection.amllId
+        val base = query.copy(selection = 0)
+        val key = base.copy(selection = if (chosen == null) Long.MIN_VALUE else query.selection)
         val now = System.currentTimeMillis()
         val cached = amllCache[key]?.takeIf { it.until > now && (!retry || it.state is LyricsState.Ready) } ?: read(key)
         if (cached != null) {
             if (downloaded && !file(key).exists()) save(key, cached)
             return cached.state
         }
-        val base = "https://api.amll.dev/v1"
-        val search = "$base/lrclib/search".toHttpUrl().newBuilder()
-            .addQueryParameter("track_name", query.title).addQueryParameter("artist_name", query.artist)
-            .addQueryParameter("pageSize", "6")
-            .apply { if (query.album.isNotBlank()) addQueryParameter("album_name", query.album) }.build()
-        val records = request(search, { throw IOException() }) { response, _ ->
-            if (!response.isSuccessful) throw IOException()
-            json.decodeFromString<List<LyricsRecord>>(payload(response))
-        }
-        // AMLL reports the last timestamp, not recording duration. Require exact release
-        // metadata or, if absent, a close endpoint and no competing edition.
-        val match = records.distinctBy { it.id }.singleOrNull {
-            it.id > 0 && it.duration > 0 && it.duration <= query.seconds + 2 &&
-                (query.album.isNotBlank() || it.duration >= query.seconds - 2) &&
-                query.matchesMetadata(it)
-        }
-        val entry = if (match == null) Entry(LyricsState.Missing, now + 600000) else {
-            request("$base/lyrics/get?id=${match.id}".toHttpUrl(), { throw IOException() }) { response, time ->
+        val entry = if (chosen == null) {
+            val matches = searchAmll(base)
+            val best = matches.firstOrNull()
+            // Multiple releases without a known album require a manual choice.
+            val ambiguous = base.album.isBlank() && matches.map { it.albumName.lowercase() }.distinct().size > 1
+            if (best == null || ambiguous) Entry(LyricsState.Missing, now + 600_000)
+            else {
+                var winner = Entry(LyricsState.Missing, now + 600_000)
+                var level = -1
+                for (record in matches.take(3)) {
+                    if (base.exact(best) && !base.exact(record)) break
+                    val selected = base.copy(selection = Long.MIN_VALUE + record.id)
+                    val result = try { amll(selected, false, retry) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { if (level >= 0) break else throw e }
+                    val detail = (result as? LyricsState.Ready)?.lyrics?.detail ?: continue
+                    if (detail > level) {
+                        winner = amllCache[selected] ?: Entry(result, 0)
+                        level = detail
+                    }
+                    if (level == 3) break
+                }
+                winner
+            }
+        } else {
+            request("$amllApi/get?id=$chosen".toHttpUrl(), { throw IOException() }) { response, time ->
+                if (response.code == 404) return@request Entry(LyricsState.Missing, time + 600_000)
                 if (!response.isSuccessful) throw IOException()
                 val data = org.json.JSONObject(payload(response)).getJSONObject("data")
-                require(data.getLong("id") == match.id)
-                val names = data.optJSONArray("authorUsernames")
-                val authors = List(names?.length() ?: 0) { names!!.getString(it) }
-                val parsed = TimedText.parse(data.getString("lyrics"), query.seconds, query)
-                val state = parsed?.let { LyricsState.Ready(it.copy(source = LyricSource.AMLL, sourceId = match.id,
-                    credits = (it.credits + authors).distinct())) } ?: LyricsState.Missing
+                val match = amllRecord(data, base)
+                if (match == null || match.id != chosen) return@request Entry(LyricsState.Missing, time + 600_000)
+                val parsed = TimedText.parse(data.getString("lyrics"), base.seconds, base)
+                val state = parsed?.let {
+                    LyricsState.Ready(it.copy(source = LyricSource.AMLL, sourceId = chosen,
+                        credits = (it.credits + data.valuesOf("authorUsernames")).distinct()), exact = base.exact(match))
+                } ?: LyricsState.Missing
                 val expiry = freshness(response, time)
-                // Immutable AMLL ids may be cached. Recheck the recording match daily.
                 val until = if (expiry < 0) time + 86400000L else minOf(expiry, time + 86400000L)
                 Entry(state, until, until)
             }
@@ -180,30 +237,34 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
                 val file = imported(query.id)
                 if (file.isFile) runCatching { json.decodeFromString<Lyrics>(file.readText()) }.getOrNull() else null
             } else null
-            if (query.selection < 0 && local != null) return@withContext LyricsState.Ready(local)
+            if (query.selection.isImport && local != null) return@withContext LyricsState.Ready(local)
             if (query.selection > 0 && LyricSource.LRCLIB in enabled)
                 return@withContext lrclib(query, downloaded, retry)
+            if (query.selection.amllId != null && LyricSource.AMLL in enabled) {
+                return@withContext try { gate.withLock { amll(query, downloaded, retry) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { LyricsState.Error("Não foi possível consultar o AMLL TTML DB.") }
+            }
             val auto = query.copy(selection = 0)
             var best: LyricsState.Ready? = null
             var fallback: LyricsState = LyricsState.Missing
             for (source in sources.order) {
                 if (source !in enabled) continue
                 // This LRCLIB adapter provides at most word timing. A tie keeps the earlier source.
-                if (source == LyricSource.LRCLIB && (best?.lyrics?.detail ?: -1) >= 2) continue
+                if (source == LyricSource.LRCLIB && best?.exact == true && best.lyrics.detail >= 2) continue
                 val result = try {
                     when (source) {
                         LyricSource.LOCAL -> local?.let { LyricsState.Ready(it) } ?: continue
                         LyricSource.LRCLIB -> lrclib(auto, downloaded, retry)
                         LyricSource.AMLL -> gate.withLock { amll(auto, downloaded, retry) }
-                        // No approved Android credentials or verified Spotify ID mapping.
-                        // Keep responses out of disk/export paths even when an adapter is supplied.
-                        LyricSource.SPICY -> spicy?.lookup(auto) ?: continue
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { LyricsState.Error("Não foi possível consultar ${source.title}.") }
                 if (result is LyricsState.Ready) {
-                    if (result.lyrics.detail > (best?.lyrics?.detail ?: -1)) best = result
-                    if (result.lyrics.detail == 3) break
+                    val current = best
+                    if (current == null || result.exact && !current.exact ||
+                        result.exact == current.exact && result.lyrics.detail > current.lyrics.detail) best = result
+                    if (result.exact && result.lyrics.detail == 3) break
                 } else if (result != LyricsState.Missing) fallback = result
             }
             best ?: fallback
@@ -243,32 +304,93 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
 
     private val alternatives = LinkedHashMap<LyricsQuery, Pair<Long, List<LyricsRecord>>>(8, .75f, true)
 
-    internal suspend fun alternatives(query: LyricsQuery): List<LyricsRecord> = withContext(Dispatchers.IO) {
-        gate.withLock {
-            val base = query.copy(selection = 0)
-            alternatives[base]?.takeIf { it.first > System.currentTimeMillis() }?.let { return@withLock it.second }
+    private suspend fun searchLrc(base: LyricsQuery): List<LyricsRecord> {
+        alternatives[base]?.takeIf { it.first > System.currentTimeMillis() }?.let { return it.second }
+        var until = System.currentTimeMillis() + 600_000
+        suspend fun search(names: LyricsQuery): List<LyricsRecord> {
             val url = "https://lrclib.net/api/v2/search".toHttpUrl().newBuilder()
-                .addQueryParameter("track_name", query.title).addQueryParameter("artist_name", query.artist).build()
-            request(url, { throw IOException("LRCLIB ocupado") }) { response, now ->
+                .addQueryParameter("track_name", names.title).addQueryParameter("artist_name", names.artist).build()
+            return request(url, { throw IOException("LRCLIB ocupado") }) { response, now ->
                 if (response.code == 404) return@request emptyList()
                 if (!response.isSuccessful) throw IOException("LRCLIB indisponível")
-                val records = json.decodeFromString<List<LyricsRecord>>(payload(response))
+                val ttl = freshness(response, now)
+                if (ttl >= 0) until = minOf(until, ttl)
+                json.decodeFromString<List<LyricsRecord>>(payload(response))
                     .filter { it.id > 0 && !it.instrumental && (it.hasPlainLyrics || it.hasSyncedLyrics || it.hasWordSync) }
-                    .distinctBy { it.id }
-                    .sortedWith(compareByDescending<LyricsRecord> { base.matches(it) }
-                        .thenByDescending { it.hasSyncedLyrics }.thenBy { kotlin.math.abs(it.duration - query.seconds) })
-                    .take(20)
-                val until = freshness(response, now).takeUnless { it < 0 } ?: (now + 600_000)
-                if (until > now) {
-                    alternatives[base] = minOf(until, now + 600_000) to records
-                    if (alternatives.size > 8) alternatives.remove(alternatives.keys.first())
-                }
-                records
             }
         }
+        val original = search(base)
+        val more = if (original.none(base::matches)) base.supplemental()?.let { search(it) }.orEmpty() else emptyList()
+        val records = (original + more).distinctBy { it.id }
+            .sortedWith(compareByDescending<LyricsRecord> { base.matches(it) }
+                .thenByDescending(base::exact).thenByDescending { it.hasWordSync }
+                .thenByDescending { it.hasSyncedLyrics }.thenBy { kotlin.math.abs(it.duration - base.seconds) })
+            .take(20)
+        if (until > System.currentTimeMillis()) {
+            alternatives[base] = until to records
+            if (alternatives.size > 8) alternatives.remove(alternatives.keys.first())
+        }
+        return records
     }
 
+    internal suspend fun alternatives(query: LyricsQuery, sources: Set<LyricSource>): List<LyricOption> =
+        withContext(Dispatchers.IO) {
+            gate.withLock {
+                val base = query.copy(selection = 0)
+                val results = mutableListOf<LyricOption>()
+                var failed = false
+                if (LyricSource.AMLL in sources) {
+                    // Search metadata alone cannot tell whether individual spans are timed.
+                    // Inspect only a bounded set of matching documents, sharing the playback cache.
+                    try {
+                        for (record in searchAmll(base).take(3)) {
+                            val selected = base.copy(selection = Long.MIN_VALUE + record.id)
+                            val state = amll(selected, false, false) as? LyricsState.Ready ?: continue
+                            results += LyricOption(record, LyricSource.AMLL, state.lyrics.detail, true)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
+                if (LyricSource.LRCLIB in sources) {
+                    try {
+                        for (record in searchLrc(base)) {
+                            val level = when {
+                                record.hasWordSync -> 2
+                                record.hasSyncedLyrics -> 1
+                                else -> 0
+                            }
+                            results += LyricOption(record, LyricSource.LRCLIB, level,
+                                base.copy(selection = record.id).matches(record))
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
+                if (failed && results.isEmpty()) throw IOException()
+                results.sortedWith(compareByDescending<LyricOption> { it.compatible }
+                    .thenByDescending { it.detail }.thenByDescending { base.exact(it.record) })
+            }
+        }
+
     private suspend fun fetch(query: LyricsQuery): Entry {
+        if (query.selection > 0) return fetchRecord(query)
+        val first = fetchRecord(query)
+        val ready = first.state as? LyricsState.Ready
+        if (first.state != LyricsState.Missing && (ready == null || ready.lyrics.detail >= 2)) return first
+        // The automatic get can return a line-only release even when a word sync exists.
+        // Keep that usable copy if the optional lookup is unavailable.
+        return try {
+            val alternate = searchLrc(query).firstOrNull { candidate ->
+                query.matches(candidate) && (ready == null || candidate.hasWordSync &&
+                    candidate.id != ready.lyrics.sourceId && (!ready.exact || query.exact(candidate)))
+            } ?: return first
+            val extra = fetchRecord(query.copy(selection = alternate.id))
+            val detailed = extra.state as? LyricsState.Ready
+            if (ready == null || detailed != null && detailed.lyrics.detail > ready.lyrics.detail) extra else first
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { if (ready == null) throw IOException() else first }
+    }
+
+    private suspend fun fetchRecord(query: LyricsQuery): Entry {
         val url = if (query.selection > 0) "https://lrclib.net/api/get/${query.selection}".toHttpUrl()
         else "https://lrclib.net/api/get".toHttpUrl().newBuilder()
             .addQueryParameter("track_name", query.title)
@@ -311,7 +433,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
                 }
             }
         } finally {
-            nextRequest = SystemClock.elapsedRealtime() + 350
+            nextRequest = SystemClock.elapsedRealtime() + if (url.host == "lrclib.net") 750L else 350L
             watcher.cancel()
         }
     }
@@ -326,7 +448,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         val record = json.decodeFromString<LyricsRecord>(payload(response))
         if (!query.matches(record)) return Entry(LyricsState.Missing, now + 600_000)
         val state = if (record.instrumental) LyricsState.Instrumental
-            else LyricsParser.parse(record)?.let { LyricsState.Ready(it.copy(sourceId = record.id)) } ?: LyricsState.Missing
+            else LyricsParser.parse(record)?.let { LyricsState.Ready(it.copy(sourceId = record.id), exact = query.exact(record)) } ?: LyricsState.Missing
         val expires = freshness(response, now)
         return Entry(state, if (expires >= 0) minOf(expires, now + 6 * 3600_000) else now + 6 * 3600_000, expires)
     }

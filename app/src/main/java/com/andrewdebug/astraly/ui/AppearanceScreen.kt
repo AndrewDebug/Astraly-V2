@@ -177,7 +177,10 @@ private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
             Adjust("Intensidade do desfoque", strength, 3..28, " / 10 dp", { strength = it }) { update { copy(blurStrength = it) } }
         }
     }
-    if (style.immersive) {
+    Toggle(Icons.Rounded.Timer, "Sincronização estimada",
+        "Estimar o tempo de cada palavra quando o LRCLIB fornecer apenas versos sincronizados",
+        style.estimateWords) { update { copy(estimateWords = it) } }
+    if (style.immersive || style.estimateWords) {
         Toggle(Icons.Rounded.GraphicEq, "Destaque progressivo", "Quando houver marcações detalhadas", style.progressive) { update { copy(progressive = it) } }
         Toggle(Icons.Rounded.Flare, "Brilho das palavras", "Realçar o trecho cantado", style.glow) { update { copy(glow = it) } }
         Toggle(Icons.Rounded.ArrowUpward, "Elevação animada", "Movimento leve das palavras", style.lift) { update { copy(lift = it) } }

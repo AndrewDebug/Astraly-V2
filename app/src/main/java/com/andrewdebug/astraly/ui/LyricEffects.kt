@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.andrewdebug.astraly.data.LyricsStyle
 import com.andrewdebug.astraly.data.Verse
@@ -51,6 +52,27 @@ internal fun IntervalDots(moving: Boolean) {
         }
     }
 }
+
+// Isolate the mask from the cover, glass, buttons and text outside the scrolling list.
+internal fun Modifier.lyricEdges(top: Dp, bottom: Dp, fade: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val start = top.toPx()
+        val stop = size.height - bottom.toPx()
+        val edge = minOf(fade.toPx(), (stop - start) / 2f)
+        if (edge <= 0f) {
+            onDrawWithContent { }
+        } else {
+            val mask = Brush.verticalGradient(
+                0f to Color.Transparent, edge / (stop - start) to Color.Black,
+                1f - edge / (stop - start) to Color.Black, 1f to Color.Transparent,
+                startY = start, endY = stop
+            )
+            onDrawWithContent {
+                drawContent()
+                drawRect(mask, blendMode = BlendMode.DstIn)
+            }
+        }
+    }
 
 // Keep shaping, line wrapping, accessibility and bidi layout in Text. Only the painted
 // ranges change on a clock sample. No paragraph measurement runs in the draw loop.

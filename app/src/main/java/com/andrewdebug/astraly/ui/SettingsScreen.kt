@@ -83,17 +83,15 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
             Text("Entre gravações compatíveis, a sincronização mais detalhada vem primeiro. A ordem desempata.",
                 Modifier.padding(horizontal = LocalSpacing.current.gutter), style = MaterialTheme.typography.bodyMedium)
             sources.order.forEachIndexed { index, source ->
-                val available = source != LyricSource.SPICY
                 fun move(delta: Int) {
                     val order = sources.order.toMutableList()
                     order.add(index + delta, order.removeAt(index))
                     model.save { setSources(sources.copy(order = order)) }
                 }
                 ListItem(headlineContent = { Text(source.title) },
-                    supportingContent = { if (!available) Text("Aguarda autorização") },
                     leadingContent = { Checkbox(source in sources.enabled, { checked ->
                         model.save { setSources(sources.copy(enabled = if (checked) sources.enabled + source else sources.enabled - source)) }
-                    }, enabled = available) },
+                    }) },
                     trailingContent = {
                         Row {
                             IconButton({ move(-1) }, enabled = index > 0) { Icon(Icons.Rounded.ArrowUpward, "Subir") }

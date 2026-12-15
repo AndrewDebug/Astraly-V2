@@ -162,7 +162,7 @@ class LibraryStore(context: Context) {
         val saved = prefs[sourcesKey]?.split(',') ?: return@map LyricSources()
         val order = saved.mapNotNull { name -> LyricSource.entries.find { it.name == name.removePrefix("-") } }
         LyricSources((order + LyricSource.entries).distinct(),
-            order.filterTo(mutableSetOf()) { it.name in saved && it != LyricSource.SPICY })
+            order.filterTo(mutableSetOf()) { it.name in saved })
     }.distinctUntilChanged()
 
     internal suspend fun setSources(value: LyricSources) {

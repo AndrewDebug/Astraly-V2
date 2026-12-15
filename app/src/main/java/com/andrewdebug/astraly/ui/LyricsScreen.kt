@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -21,6 +22,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
@@ -125,7 +130,14 @@ private fun LyricsPage(
     val motion = LocalMotion.current != Motion.OFF
     val spacing = LocalSpacing.current
     val ready = result as? LyricsState.Ready
-    val lyrics = ready?.lyrics
+    val original = ready?.lyrics
+    val duration = state.duration.takeIf { it > 0 } ?: track.durationMs
+    val lyrics = remember(original, style.estimateWords, duration) {
+        if (style.estimateWords) original?.estimateWords(duration) else original
+    }
+    val estimated = lyrics !== original
+    val badge = remember(original, estimated) { original?.badge(estimated) }
+    val wordEffects = style.immersive || estimated
     val revision = ready?.revision
     var offset by remember(track.id, revision) { mutableIntStateOf(0) }
     var calibrated by remember(track.id, revision) { mutableStateOf(false) }
@@ -142,13 +154,19 @@ private fun LyricsPage(
     val player = model.playback
     val tick = playerTick()
     val moving = LocalMotion.current == Motion.NORMAL && state.playing && !state.buffering
+    var headerPx by remember { mutableIntStateOf(0) }
+    var controlsPx by remember { mutableIntStateOf(0) }
+    var screenBottom by remember { mutableFloatStateOf(0f) }
+    var sheetTop by remember { mutableStateOf<Float?>(null) }
+    val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
+        Box(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
             .playerBackground(artwork, black, motion)
             .lyricAtmosphere(artwork, !black && moving && style.atmosphere)
-            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
+            .windowInsetsPadding(safe), contentAlignment = Alignment.TopCenter) {
+            Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().zIndex(1f)
+                .onGloballyPositioned { headerPx = it.size.height }
+                .padding(horizontal = spacing.small, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
                 PlayerArtwork(track, artwork, black, motion, Modifier.size(if (full) 34.dp else 44.dp))
@@ -157,26 +175,32 @@ private fun LyricsPage(
                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-                if (query != null) key(query) {
-                    LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset, { result = LyricsState.Loading; retry++ }) {
-                        offset = it
-                        manual = false
-                    }
-                }
                 IconButton(toggleFull) {
                     if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
                     else Icon(Icons.Rounded.Fullscreen, "Tela cheia")
                 }
             }
-            BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f), Alignment.Center) {
+            BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxSize().onGloballyPositioned {
+                val bottom = it.localToScreen(Offset(0f, it.size.height.toFloat())).y
+                if (bottom.isFinite()) screenBottom = bottom
+            }, Alignment.Center) {
+                val density = LocalDensity.current
+                val top = with(density) { headerPx.toDp() }.coerceAtMost(maxHeight)
+                val covered = sheetTop?.let { screenBottom - it } ?: 0f
+                val bottom = with(density) { maxOf(controlsPx.toFloat(), covered).toDp() }
+                    .coerceAtMost(maxHeight - top)
+                val room = (maxHeight - top - bottom).coerceAtLeast(0.dp)
+                val fade = minOf(32.dp, room * .09f)
                 if (lyrics == null) {
-                    LyricsMessage(result) { retry++ }
+                    Box(Modifier.fillMaxSize().padding(top = top, bottom = bottom), Alignment.Center) {
+                        LyricsMessage(result) { retry++ }
+                    }
                 } else {
                     val active = remember(lyrics) { mutableIntStateOf(-1) }
                     val clock = remember(lyrics) { mutableLongStateOf(0L) }
                     val gap = remember(lyrics) { mutableIntStateOf(-1) }
                     if (lyrics.synced) {
-                        LaunchedEffect(lyrics, lifecycle, visible, state.playing, state.buffering, offset, jump, moving, style) {
+                        LaunchedEffect(lyrics, lifecycle, visible, state.playing, state.buffering, offset, jump, moving, style, wordEffects) {
                             if (!visible) return@LaunchedEffect
                             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                                 while (isActive) {
@@ -197,7 +221,7 @@ private fun LyricsPage(
                                         continue
                                     }
                                     val detailed = words.isNotEmpty() || lyrics.lines.getOrNull(index)?.backing?.isNotEmpty() == true
-                                    var next = ms + if (moving && style.immersive && detailed) 32L else 65L
+                                    var next = ms + if (moving && wordEffects && detailed) 32L else 65L
                                     words.firstOrNull { it.at > ms }?.let { next = minOf(next, it.at) }
                                     lyrics.lines.getOrNull(index)?.end?.let { next = minOf(next, it) }
                                     lyrics.lines.getOrNull(maxOf(index, previous) + 1)?.at?.let { if (it > ms) next = minOf(next, it) }
@@ -225,9 +249,11 @@ private fun LyricsPage(
                             else list.scrollToItem(destination)
                         }
                     }
-                    val pad = if (lyrics.synced) (maxHeight - 88.dp).coerceAtLeast(0.dp) * .32f else spacing.large
-                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(
-                        top = pad, bottom = if (lyrics.synced) maxHeight - pad else 116.dp,
+                    val lead = if (lyrics.synced) room * .26f else fade
+                    val tail = if (lyrics.synced) room * .55f else fade
+                    LazyColumn(Modifier.fillMaxSize().lyricEdges(top, bottom, fade), state = list,
+                        contentPadding = PaddingValues(
+                        top = top + lead, bottom = bottom + tail,
                         start = spacing.gutter, end = spacing.gutter
                     )) {
                         itemsIndexed(lyrics.lines) { index, verse ->
@@ -244,7 +270,7 @@ private fun LyricsPage(
                                 val end = verse.end
                                 end != null && verse.at != null && clock.longValue in verse.at until end
                             } }
-                            VerseText(verse, style, index == active.intValue || overlap, clock, manual, false) { seek(verse) }
+                            VerseText(verse, style, index == active.intValue || overlap, clock, manual, false, wordEffects) { seek(verse) }
                             if (style.backing) verse.backing.forEach { voice ->
                                 val singing by remember(voice, clock) { derivedStateOf {
                                     val start = voice.at
@@ -252,12 +278,12 @@ private fun LyricsPage(
                                     else clock.longValue >= start && clock.longValue < (voice.end ?: verse.end
                                         ?: lyrics.lines.getOrNull(index + 1)?.at ?: Long.MAX_VALUE)
                                 } }
-                                VerseText(voice, style, singing, clock, manual, true) { seek(voice) }
+                                VerseText(voice, style, singing, clock, manual, true, style.immersive) { seek(voice) }
                             }
                             if (gap.intValue == index) IntervalDots(moving)
                         }
                         item {
-                            Text(remember(lyrics) { (listOf(lyrics.label) + lyrics.credits).joinToString(" • ") },
+                            Text(remember(lyrics, badge) { (listOfNotNull(badge) + lyrics.credits).joinToString(" • ") },
                                 Modifier.padding(vertical = 20.dp), color = colors.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelMedium)
                         }
@@ -265,17 +291,27 @@ private fun LyricsPage(
                 }
             }
         }
-        GlassPanel(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-            .padding(horizontal = spacing.medium, vertical = if (full) 8.dp else 16.dp)
-            .widthIn(max = 360.dp).fillMaxWidth(), CircleShape, raised = true) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
-                PlayButton(player, state, motion = motion)
-                IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                if (lyrics?.synced == true && (manual || !style.follow)) {
-                    FilledTonalIconButton({ manual = false; jump++ }) {
-                        Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
+        GlassPanel(Modifier.windowInsetsPadding(safe)
+            .onGloballyPositioned { controlsPx = it.size.height }
+            .padding(horizontal = spacing.medium, vertical = if (full) 8.dp else 12.dp)
+            .widthIn(max = 360.dp).fillMaxWidth(), MaterialTheme.shapes.extraLarge, raised = true) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (query != null) key(query) {
+                    LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset,
+                        badge, { sheetTop = it }, { result = LyricsState.Loading; retry++ }) {
+                        offset = it
+                        manual = false
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                    PlayButton(player, state, motion = motion)
+                    IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                    if (lyrics?.synced == true && (manual || !style.follow)) {
+                        FilledTonalIconButton({ manual = false; jump++ }) {
+                            Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
+                        }
                     }
                 }
             }
@@ -284,7 +320,7 @@ private fun LyricsPage(
 }
 
 @Composable
-private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock: LongState, manual: Boolean, backing: Boolean, seek: () -> Unit) {
+private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock: LongState, manual: Boolean, backing: Boolean, wordEffects: Boolean, seek: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val inactive = verse.at != null && !selected
     val accent = if (style.accent) colors.primary else colors.onSurface
@@ -300,7 +336,7 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
     }
     val color by animateColorAsState(target, tween(duration), label = "Verso")
     val soften = inactive && !manual && style.blur && Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null
-    val immersive = style.immersive && selected && verse.words.isNotEmpty()
+    val immersive = wordEffects && selected && verse.words.isNotEmpty()
     val layout = remember(verse) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val through by remember(verse, selected, immersive, clock) { derivedStateOf {
         if (immersive || !selected || verse.words.isEmpty()) 0
@@ -337,7 +373,7 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
 
 @Composable
 private fun LyricsMessage(state: LyricsState, retry: () -> Unit) {
-    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter).padding(bottom = 80.dp),
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = LocalSpacing.current.gutter),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state is LyricsState.Loading) {
             if (LocalMotion.current == Motion.NORMAL) CircularProgressIndicator(Modifier.size(28.dp))

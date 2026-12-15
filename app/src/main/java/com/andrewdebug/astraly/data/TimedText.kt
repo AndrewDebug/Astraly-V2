@@ -8,12 +8,12 @@ import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 
 internal enum class LyricSource(val title: String) {
-    LOCAL("Arquivo local"), AMLL("AMLL TTML DB"), LRCLIB("LRCLIB"), SPICY("Spicy Lyrics")
+    LOCAL("Arquivo local"), AMLL("AMLL TTML DB"), LRCLIB("LRCLIB")
 }
 
 internal data class LyricSources(
-    val order: List<LyricSource> = LyricSource.entries,
-    val enabled: Set<LyricSource> = setOf(LyricSource.LOCAL, LyricSource.LRCLIB)
+    val order: List<LyricSource> = listOf(LyricSource.AMLL, LyricSource.LOCAL, LyricSource.LRCLIB),
+    val enabled: Set<LyricSource> = LyricSource.entries.toSet()
 )
 
 // Read the absolute clock times used by music TTML. Unsupported timing is never interpolated.

@@ -52,7 +52,8 @@ internal data class LyricsStyle(
     val backing: Boolean = true,
     val translations: Boolean = true,
     val romanization: Boolean = true,
-    val intervals: Boolean = true
+    val intervals: Boolean = true,
+    val estimateWords: Boolean = false
 )
 
 internal data class Appearance(
@@ -100,6 +101,7 @@ internal object AppearanceKeys {
     private val backing = booleanPreferencesKey("lyrics_backing")
     private val translations = booleanPreferencesKey("lyrics_translations")
     private val romanization = booleanPreferencesKey("lyrics_romanization")
+    private val estimateWords = booleanPreferencesKey("lyrics_estimate_words")
     private val intervals = booleanPreferencesKey("lyrics_intervals")
     private val follow = booleanPreferencesKey("lyrics_follow")
 
@@ -131,7 +133,8 @@ internal object AppearanceKeys {
                 backing = p[backing] ?: true,
                 translations = p[translations] ?: true,
                 romanization = p[romanization] ?: true,
-                intervals = p[intervals] ?: true
+                intervals = p[intervals] ?: true,
+                estimateWords = p[estimateWords] ?: false
             )
         )
     }
@@ -166,6 +169,7 @@ internal object AppearanceKeys {
         p[backing] = value.lyrics.backing
         p[translations] = value.lyrics.translations
         p[romanization] = value.lyrics.romanization
+        p[estimateWords] = value.lyrics.estimateWords
         p[intervals] = value.lyrics.intervals
         p[follow] = value.lyrics.follow
     }

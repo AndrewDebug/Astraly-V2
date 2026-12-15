@@ -26,7 +26,11 @@ internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0,
         synced -> 1
         else -> 0
     }
-    val label get() = source.title + " • " + listOf("Sem sincronização", "Por linha", "Por palavra", "Por sílaba")[detail]
+    fun badge(estimated: Boolean): String {
+        val provider = if (source == LyricSource.AMLL) "AMLL TTML" else source.title
+        val timing = if (estimated) "Sincronização estimada" else syncLabel(detail)
+        return "$provider · $timing"
+    }
 
     // The same LRCLIB record can be edited. Include both text and all original cues.
     fun revision(): String = java.security.MessageDigest.getInstance("SHA-256")
@@ -54,6 +58,53 @@ internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0,
     }
 }
 
+internal fun syncLabel(detail: Int) = when (detail) {
+    3 -> "Sílaba"
+    2 -> "Palavra"
+    1 -> "Linha"
+    else -> "Sem sincronização"
+}
+
+private val token = Regex("""\S+""")
+
+// Presentation only. Neither the cache nor the calibration hash sees inferred cues.
+internal fun Lyrics.estimateWords(durationMs: Long): Lyrics {
+    if (source != LyricSource.LRCLIB || !synced || detail != 1) return this
+    var changed = false
+    val rendered = lines.mapIndexed { index, line ->
+        val start = line.at ?: return@mapIndexed line
+        val stop = minOf(line.end ?: durationMs, lines.getOrNull(index + 1)?.at ?: durationMs, durationMs)
+        if (stop <= start) return@mapIndexed line
+        val tokens = token.findAll(line.text).toList()
+        if (tokens.isEmpty() || stop - start < tokens.size) return@mapIndexed line
+        val weights = tokens.map { match -> match.value.count { it.isLetterOrDigit() }.coerceAtLeast(1) }
+        val total = weights.sum()
+        var elapsed = 0L
+        var cursor = start
+        val cues = tokens.mapIndexed { i, match ->
+            elapsed += weights[i]
+            val end = (start + (stop - start) * elapsed / total)
+                .coerceIn(cursor + 1, stop - (tokens.lastIndex - i))
+            WordCue(cursor, match.range.last + 1, end, from = match.range.first).also { cursor = end }
+        }
+        changed = true
+        line.copy(words = cues)
+    }
+    return if (changed) copy(lines = rendered) else this
+}
+
+// LRCLIB uses positive ids. Imports use a negative 60-bit digest. AMLL has 53-bit ids.
+internal const val MAX_AMLL_ID = 9_007_199_254_740_991L
+internal val Long.amllId: Long? get() =
+    if (this > Long.MIN_VALUE && this <= Long.MIN_VALUE + MAX_AMLL_ID) this - Long.MIN_VALUE else null
+internal val Long.isImport: Boolean get() = this < 0 && amllId == null
+
+internal data class LyricOption(
+    val record: LyricsRecord, val source: LyricSource, val detail: Int, val compatible: Boolean
+) {
+    val selection get() = if (source == LyricSource.AMLL) Long.MIN_VALUE + record.id else record.id
+}
+
 @Serializable
 internal data class LyricsRecord(
     val trackName: String, val artistName: String, val albumName: String = "",
@@ -66,29 +117,45 @@ internal data class LyricsRecord(
 private val separators = Regex("""[^\p{L}\p{N}]+""")
 private val mediaLabel = Regex("""(?i)\s*[\[(](?:official\s+)?(?:music video|audio|video|lyric video|lyrics|visualizer)[\])]\s*$""")
 private val version = Regex("""\b(live|ao vivo|en vivo|acoustic|acustic[oa]|remaster\w*|unplugged|demo|remix|edit|karaoke|instrumental)\b""")
-private fun String.normal() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
-    .replace(Regex("""\p{M}+"""), "").replace(separators, " ").trim()
+private val marks = Regex("""\p{M}+""")
+private fun String.unaccented() = Normalizer.normalize(this, Normalizer.Form.NFD).replace(marks, "")
+private fun String.normal() = lowercase().unaccented().replace(separators, " ").trim()
+private fun String.artistName() = removeSuffix(" - Topic").trim()
+private fun String.songName(artist: String): String {
+    val name = replace(mediaLabel, "").trim()
+    val prefix = name.substringBefore(" - ")
+    return if (" - " in name && prefix.normal() == artist.artistName().normal()) name.substringAfter(" - ").trim() else name
+}
 
 internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int, val selection: Long = 0) {
+    // Always send the original identity first. Strip only presentation labels for the retry.
+    fun cleaned() = copy(title = title.songName(artist), artist = artist.artistName())
+    fun supplemental() = cleaned().let { clean ->
+        clean.copy(title = clean.title.unaccented(), artist = clean.artist.unaccented(), album = album.unaccented())
+    }.takeIf { it != this && it.title.isNotBlank() && it.artist.isNotBlank() }
+
+    fun exact(record: LyricsRecord) = artist.equals(record.artistName, true) &&
+        title.equals(record.trackName, true) && (album.isBlank() || album.equals(record.albumName, true))
+
     fun matches(record: LyricsRecord): Boolean {
         if (!record.duration.isFinite() || abs(record.duration - seconds) > 2) return false
         return matchesMetadata(record)
     }
 
     fun acceptsLabels(titles: List<String>, artists: List<String>): Boolean =
-        (titles.isEmpty() || titles.any { it.normal() == title.normal() }) &&
-            (artists.isEmpty() || artists.any { it.normal() == artist.normal() })
+        (titles.isEmpty() || titles.any { it.songName(artist).normal() == title.songName(artist).normal() }) &&
+            (artists.isEmpty() || artists.any { it.artistName().normal() == artist.artistName().normal() })
 
     fun matchesMetadata(record: LyricsRecord): Boolean {
         // Preserve edition qualifiers, venues and dates. Never remove them to force a hit.
-        if (artist.normal() != record.artistName.normal() || title.normal() != record.trackName.normal()) return false
+        if (!acceptsLabels(listOf(record.trackName), listOf(record.artistName))) return false
         if (selection > 0 && record.id != selection) return false
         if (album.isNotBlank()) {
             if (album.normal() == record.albumName.normal()) return true
             // Manual selection may cross releases of a studio recording, never editions.
-            if (selection == 0L || version.containsMatchIn((title + " " + album + " " + record.albumName).normal())) return false
+            if (selection == 0L || version.containsMatchIn((title.songName(artist) + " " + album + " " + record.albumName).normal())) return false
         }
-        val tags = version.findAll(title.normal()).map { it.value }.toSet()
+        val tags = version.findAll(title.songName(artist).normal()).map { it.value }.toSet()
         if (version.findAll(record.albumName.normal()).any { it.value !in tags }) return false
         val years = Regex("""\b(?:19|20)\d{2}\b""")
         return tags.isEmpty() || years.findAll(record.albumName).all { it.value in title }
@@ -96,10 +163,8 @@ internal data class LyricsQuery(val id: String, val title: String, val artist: S
 
     companion object {
         fun from(track: Track, duration: Long): LyricsQuery? {
-            val artist = track.artist.removeSuffix(" - Topic").trim()
-            var title = track.title.replace(mediaLabel, "").trim()
-            val prefix = title.substringBefore(" - ")
-            if (" - " in title && prefix.normal() == artist.normal()) title = title.substringAfter(" - ").trim()
+            val artist = track.artist.trim()
+            val title = track.title.trim()
             val seconds = (duration + 500L) / 1000
             if (artist.normal().isEmpty() || title.normal().isEmpty() || seconds !in 1L..3600L) return null
             return LyricsQuery(track.id, title, artist, track.album.orEmpty().trim(), seconds.toInt())
