@@ -55,6 +55,8 @@ internal fun AboutScreen(back: () -> Unit) {
                 Modifier.clickable { open("https://github.com/AndrewDebug/Astraly-V2") })
             Setting(Icons.Rounded.Lyrics, "Letras • LRCLIB", "Fonte das letras e termos de uso",
                 Modifier.clickable { open("https://lrclib.net/terms") })
+            Setting(Icons.Rounded.Lyrics, "Letras • AMLL TTML DB", "Banco de sincronizações e colaboradores",
+                Modifier.clickable { open("https://github.com/amll-dev/amll-ttml-db") })
             Text("O repositório não declara uma licença para o aplicativo.",
                 Modifier.padding(horizontal = space.gutter, vertical = space.small),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

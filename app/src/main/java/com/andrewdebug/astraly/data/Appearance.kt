@@ -42,7 +42,17 @@ internal data class LyricsStyle(
     val opacity: Int = 54,
     val blur: Boolean = false,
     val black: Boolean = false,
-    val follow: Boolean = true
+    val follow: Boolean = true,
+    val blurStrength: Int = 9,
+    val immersive: Boolean = false,
+    val progressive: Boolean = true,
+    val glow: Boolean = true,
+    val lift: Boolean = true,
+    val atmosphere: Boolean = false,
+    val backing: Boolean = true,
+    val translations: Boolean = true,
+    val romanization: Boolean = true,
+    val intervals: Boolean = true
 )
 
 internal data class Appearance(
@@ -81,6 +91,16 @@ internal object AppearanceKeys {
     private val opacity = intPreferencesKey("lyrics_opacity")
     private val soften = booleanPreferencesKey("lyrics_blur")
     private val black = booleanPreferencesKey("lyrics_black")
+    private val strength = intPreferencesKey("lyrics_strength")
+    private val immersive = booleanPreferencesKey("lyrics_immersive")
+    private val progressive = booleanPreferencesKey("lyrics_progressive")
+    private val glow = booleanPreferencesKey("lyrics_glow")
+    private val lift = booleanPreferencesKey("lyrics_lift")
+    private val atmosphere = booleanPreferencesKey("lyrics_atmosphere")
+    private val backing = booleanPreferencesKey("lyrics_backing")
+    private val translations = booleanPreferencesKey("lyrics_translations")
+    private val romanization = booleanPreferencesKey("lyrics_romanization")
+    private val intervals = booleanPreferencesKey("lyrics_intervals")
     private val follow = booleanPreferencesKey("lyrics_follow")
 
     private inline fun <reified T : Enum<T>> String?.choice(fallback: T) =
@@ -101,7 +121,17 @@ internal object AppearanceKeys {
                 size = (p[size] ?: 28).coerceIn(18, 42), centered = p[centered] ?: false,
                 motion = p[lyricsMotion].choice(Motion.NORMAL), accent = p[accent] ?: true,
                 opacity = (p[opacity] ?: 54).coerceIn(35, 85), blur = p[soften] ?: false,
-                black = p[black] ?: false, follow = p[follow] ?: true
+                black = p[black] ?: false, follow = p[follow] ?: true,
+                blurStrength = (p[strength] ?: 9).coerceIn(3, 28),
+                immersive = p[immersive] ?: false,
+                progressive = p[progressive] ?: true,
+                glow = p[glow] ?: true,
+                lift = p[lift] ?: true,
+                atmosphere = p[atmosphere] ?: false,
+                backing = p[backing] ?: true,
+                translations = p[translations] ?: true,
+                romanization = p[romanization] ?: true,
+                intervals = p[intervals] ?: true
             )
         )
     }
@@ -127,6 +157,16 @@ internal object AppearanceKeys {
         p[opacity] = value.lyrics.opacity
         p[soften] = value.lyrics.blur
         p[black] = value.lyrics.black
+        p[strength] = value.lyrics.blurStrength
+        p[immersive] = value.lyrics.immersive
+        p[progressive] = value.lyrics.progressive
+        p[glow] = value.lyrics.glow
+        p[lift] = value.lyrics.lift
+        p[atmosphere] = value.lyrics.atmosphere
+        p[backing] = value.lyrics.backing
+        p[translations] = value.lyrics.translations
+        p[romanization] = value.lyrics.romanization
+        p[intervals] = value.lyrics.intervals
         p[follow] = value.lyrics.follow
     }
 }

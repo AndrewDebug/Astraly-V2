@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -23,10 +24,10 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private fun Track.matches(query: String) =
+internal fun Track.matches(query: String) =
     title.contains(query, true) || artist.contains(query, true) || album?.contains(query, true) == true
 
-private fun List<Track>.sortedByOrder(order: LibraryOrder) = when (order) {
+internal fun List<Track>.sortedByOrder(order: LibraryOrder) = when (order) {
     LibraryOrder.TITLE -> sortedBy { it.title.lowercase() }
     LibraryOrder.ARTIST -> sortedBy { it.artist.lowercase() }
     LibraryOrder.ALBUM -> sortedBy { it.album?.lowercase() ?: "\uffff" }
@@ -44,7 +45,6 @@ fun LibraryScreen(model: MusicViewModel) {
     var playlist by rememberSaveable { mutableStateOf<String?>(null) }
     var albumId by rememberSaveable { mutableStateOf<String?>(null) }
     val album = albums.find { it.id == albumId }
-    var creating by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -63,7 +63,7 @@ fun LibraryScreen(model: MusicViewModel) {
     }
     fun root() { playlist = null; albumId = null }
     BackHandler(LocalTabVisible.current && (playlist != null || albumId != null || searching)) {
-        if (searching) { searching = false; filter = "" } else root()
+        if (playlist != null) root() else if (searching) { searching = false; filter = "" } else root()
     }
     val saved = remember(library.downloads) { library.downloads.mapTo(hashSetOf()) { it.id } }
     val history = if (tab == 3) events else emptyList()
@@ -71,24 +71,32 @@ fun LibraryScreen(model: MusicViewModel) {
         when (tab) {
             0 -> library.downloads
             1 -> library.favorites
-            2 -> library.playlists[playlist].orEmpty()
             3 -> events.take(limit).map { it.track }
             4 -> album?.tracks.orEmpty().filter { it.id in saved }
             else -> emptyList()
         }.let { if (tab == 3) it else it.filter { song -> song.matches(filter) }.sortedByOrder(if (tab == 4) LibraryOrder.ADDED else order) }
+    }
+    val shelfState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val shelf = if (tab == 2) rememberShelf(library) else emptyList()
+    if (tab == 2 && playlist != null) {
+        PlaylistPage(model, library, shelf.find { it.key == playlist }, { playlist = it }, ::root)
+        return
     }
     Column(Modifier.fillMaxSize()) {
         Heading("Biblioteca", page = true) {
             IconButton({ searching = !searching; filter = "" }) {
                 Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
             }
-            if (tab < 4) IconButton({ sorting = true }) { Icon(Icons.Default.Sort, "Ordenar") }
+            if (tab < 4 && tab != 2) IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar") }
         }
         if (searching) OutlinedTextField(filter, { filter = it }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
             placeholder = { Text("Buscar nesta seção") }, shape = MaterialTheme.shapes.large)
         Filters(tabs, tab) { tab = it; root() }
-        key(tab, playlist, albumId, filter, order) {
+        if (tab == 2) shelfState.SaveableStateProvider("playlists") {
+            PlaylistShelf(model, library, shelf, filter) { playlist = it }
+        }
+        else key(tab, albumId, filter, order) {
             val state = rootListState { root() }
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 12.dp)) {
@@ -119,33 +127,12 @@ fun LibraryScreen(model: MusicViewModel) {
                             )
                         }
                     }
-                    tab == 2 && playlist == null -> {
-                        item { Heading("Playlists") {
-                            FilledTonalIconButton({ creating = true }) { Icon(Icons.Default.Add, "Criar playlist") }
-                        } }
-                        val list = library.playlists.keys.filter { it.contains(filter, true) }
-                        if (list.isEmpty()) item { Empty("Nenhuma playlist nesta seleção.") }
-                        items(if (order == LibraryOrder.TITLE) list.sorted() else list) { title ->
-                            ListItem(
-                                headlineContent = { Text(title) },
-                                supportingContent = { Text(trackCount(library.playlists[title].orEmpty().size)) },
-                                leadingContent = {
-                                    val first = library.playlists[title]?.firstOrNull()
-                                    if (first != null) Cover(first, Modifier.size(52.dp))
-                                    else Icon(Icons.Default.LibraryMusic, null, Modifier.size(36.dp))
-                                },
-                                modifier = Modifier.clickable { playlist = title; filter = "" }
-                            )
-                        }
-                    }
                     else -> {
                         item {
-                            (album?.title ?: playlist)?.let { title ->
+                            album?.title?.let { title ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton({ root() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
-                                    Heading(title) {
-                                        if (playlist != null) IconButton({ confirm = true }) { Icon(Icons.Default.Delete, "Excluir playlist") }
-                                    }
+                                    Heading(title)
                                 }
                             }
                             if (album != null) AlbumDownload(model, album)
@@ -161,7 +148,7 @@ fun LibraryScreen(model: MusicViewModel) {
                                 Text(stamp.format(Date(it)), Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),
                                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            TrackRow(model, song, playlist, event) { model.playback.playAll(songs, index) }
+                            TrackRow(model, song, event = event) { model.playback.playAll(songs, index) }
                         }
                         if (tab == 3 && events.size > limit) item {
                             TextButton({ limit += 100 }) { Text("Ver mais reproduções") }
@@ -171,7 +158,6 @@ fun LibraryScreen(model: MusicViewModel) {
             }
         }
     }
-    if (creating) PlaylistDialog(model) { creating = false }
     if (sorting) GlassSheet({ sorting = false }) {
         Heading("Ordenar por")
         LibraryOrder.entries.forEach { choice ->
@@ -181,18 +167,16 @@ fun LibraryScreen(model: MusicViewModel) {
         }
     }
     if (confirm) {
-        val history = tab == 3
         GlassDialog(
             onDismissRequest = { confirm = false },
-            title = { Text(if (history) "Limpar todo o histórico?" else "Excluir playlist?") },
-            text = { Text(if (history) "Todas as reproduções serão removidas, inclusive as ocultas pelo filtro." else playlist.orEmpty()) },
+            title = { Text("Limpar todo o histórico?") },
+            text = { Text("Todas as reproduções serão removidas, inclusive as ocultas pelo filtro.") },
             confirmButton = {
                 TextButton({
-                    if (history) model.save { removeHistory(null) }
-                    else playlist?.let { name -> model.save { deletePlaylist(name) } }
+                    model.save { removeHistory(null) }
                     confirm = false
                     root()
-                }) { Text(if (history) "Limpar" else "Excluir") }
+                }) { Text("Limpar") }
             },
             dismissButton = { TextButton({ confirm = false }) { Text("Cancelar") } }
         )

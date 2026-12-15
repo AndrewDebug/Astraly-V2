@@ -6,16 +6,28 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class WordCue(val at: Long, val through: Int)
+internal data class WordCue(val at: Long, val through: Int, val end: Long? = null, val syllable: Boolean = false, val from: Int? = null)
 
 @Serializable
 internal data class Verse(
     val text: String, val at: Long? = null, val end: Long? = null,
-    val words: List<WordCue> = emptyList()
+    val words: List<WordCue> = emptyList(),
+    val backing: List<Verse> = emptyList(), val opposite: Boolean = false,
+    val translation: String? = null, val romanization: String? = null
 )
 
 @Serializable
-internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0) {
+internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0,
+    val source: LyricSource = LyricSource.LRCLIB, val credits: List<String> = emptyList()
+) {
+    val detail: Int get() = when {
+        lines.any { it.words.any { cue -> cue.syllable } || it.backing.any { b -> b.words.any { cue -> cue.syllable } } } -> 3
+        lines.any { it.words.isNotEmpty() || it.backing.any { b -> b.words.isNotEmpty() } } -> 2
+        synced -> 1
+        else -> 0
+    }
+    val label get() = source.title + " • " + listOf("Sem sincronização", "Por linha", "Por palavra", "Por sílaba")[detail]
+
     // The same LRCLIB record can be edited. Include both text and all original cues.
     fun revision(): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(Json.encodeToString(serializer(), this).toByteArray())
@@ -24,7 +36,7 @@ internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0) {
     val synced get() = lines.firstOrNull()?.at != null
 
     // Upper bound also works before the first line and after a backward seek.
-    fun indexAt(ms: Long): Int {
+    fun previousAt(ms: Long): Int {
         if (!synced) return -1
         var low = 0
         var high = lines.size
@@ -32,7 +44,11 @@ internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0) {
             val mid = (low + high) ushr 1
             if (requireNotNull(lines[mid].at) <= ms) low = mid + 1 else high = mid
         }
-        val index = low - 1
+        return low - 1
+    }
+
+    fun indexAt(ms: Long): Int {
+        val index = previousAt(ms)
         val end = lines.getOrNull(index)?.end
         return if (end != null && ms >= end) -1 else index
     }
@@ -56,6 +72,14 @@ private fun String.normal() = Normalizer.normalize(lowercase(), Normalizer.Form.
 internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int, val selection: Long = 0) {
     fun matches(record: LyricsRecord): Boolean {
         if (!record.duration.isFinite() || abs(record.duration - seconds) > 2) return false
+        return matchesMetadata(record)
+    }
+
+    fun acceptsLabels(titles: List<String>, artists: List<String>): Boolean =
+        (titles.isEmpty() || titles.any { it.normal() == title.normal() }) &&
+            (artists.isEmpty() || artists.any { it.normal() == artist.normal() })
+
+    fun matchesMetadata(record: LyricsRecord): Boolean {
         // Preserve edition qualifiers, venues and dates. Never remove them to force a hit.
         if (artist.normal() != record.artistName.normal() || title.normal() != record.trackName.normal()) return false
         if (selection > 0 && record.id != selection) return false
@@ -93,7 +117,15 @@ internal object LyricsParser {
             fraction.padEnd(3, '0').toLong() - offset).coerceAtLeast(0)
     }
 
-    fun parse(record: LyricsRecord): Lyrics? {
+    fun parseLocal(text: String, query: LyricsQuery): Lyrics? {
+        val labels = Regex("""(?im)^\s*\[(ti|ar):([^\]]+)]""").findAll(text)
+            .groupBy({ it.groupValues[1].lowercase() }, { it.groupValues[2] })
+        require(query.acceptsLabels(labels["ti"].orEmpty(), labels["ar"].orEmpty()))
+        return parse(LyricsRecord(query.title, query.artist, duration = query.seconds.toDouble(), syncedLyrics = text),
+            keepEnd = true)
+    }
+
+    fun parse(record: LyricsRecord, keepEnd: Boolean = false): Lyrics? {
         if (record.instrumental) return null
         val limit = (record.duration * 1000).toLong() + 2000
         val lrc = record.syncedLyrics.orEmpty()
@@ -117,11 +149,16 @@ internal object LyricsParser {
             var start: Long? = null
             for (tag in wordTime.findAll(body)) {
                 val through = (tag.range.first - removed).coerceAtMost(text.length)
-                if (start != null && through > (words.lastOrNull()?.through ?: 0)) words += WordCue(start, through)
-                start = millis(tag, offset)
+                val next = millis(tag, offset)
+                if (start != null && through > (words.lastOrNull()?.through ?: 0)) {
+                    val end = if (keepEnd && next > start && next <= limit) next else null
+                    words += WordCue(start, through, end)
+                }
+                start = next
                 removed += tag.value.length
             }
             if (start != null && text.length > (words.lastOrNull()?.through ?: 0)) words += WordCue(start, text.length)
+            if (keepEnd && tags.any { it > limit }) return null
             tags.forEach { at ->
                 if (at <= limit) lines += Verse(text, at, words = words.takeIf {
                     tags.size == 1 && valid(it, at, limit)

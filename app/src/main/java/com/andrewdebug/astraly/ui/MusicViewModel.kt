@@ -60,8 +60,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val playback = app.playback
     val covers = app.offline.covers
     private val lyrics = LyricsRepository(app.http, application.noBackupFilesDir.resolve("lyrics"))
-    internal suspend fun lyricsFor(query: LyricsQuery, retry: Boolean) =
-        lyrics.get(query, query.id in app.offline.available.value, retry)
+    internal val sources = app.store.sources
+    internal fun importLyrics(query: LyricsQuery, uri: android.net.Uri) = save {
+        try {
+            val choice = lyrics.importFile(query) { app.contentResolver.openInputStream(uri) }
+            chooseLyrics(query.id, choice)
+            messages.tryEmit("Letra importada")
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { messages.tryEmit("Use LRC ou TTML em UTF-8 de até 512 KiB para esta faixa") }
+    }
+    internal suspend fun hasImport(id: String) = lyrics.hasImport(id)
+    internal fun removeImport(id: String, refresh: () -> Unit) = save {
+        lyrics.removeImport(id)
+        if (lyricChoice(id).first() < 0) chooseLyrics(id, 0)
+        refresh()
+    }
+    internal suspend fun lyricsFor(query: LyricsQuery, retry: Boolean, sources: com.andrewdebug.astraly.data.LyricSources) =
+        lyrics.get(query, query.id in app.offline.available.value, retry, sources)
     internal fun lyricChoice(id: String) = app.store.lyricChoice(id)
     internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
     internal suspend fun alternatives(query: LyricsQuery) = lyrics.alternatives(query)
@@ -103,7 +118,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (known != null) for (track in tracks) {
                     if (track.id in known) continue
                     val query = LyricsQuery.from(track, track.durationMs) ?: continue
-                    lyrics.get(query.copy(selection = app.store.lyricChoice(track.id).first()), downloaded = true)
+                    lyrics.get(query.copy(selection = app.store.lyricChoice(track.id).first()), downloaded = true, retry = false, sources = app.store.sources.first())
                 }
             }
         }

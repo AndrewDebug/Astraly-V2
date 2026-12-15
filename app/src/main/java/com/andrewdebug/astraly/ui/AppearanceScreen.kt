@@ -142,6 +142,9 @@ private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
     var size by remember(style.size) { mutableIntStateOf(style.size) }
     var opacity by remember(style.opacity) { mutableIntStateOf(style.opacity) }
     SettingsSection("Letras")
+    Choices(listOf(false, true), style.immersive, { if (it) "Imersivo" else "Clássico" }) {
+        update { copy(immersive = it) }
+    }
     Column(Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
         val alignment = if (style.centered) TextAlign.Center else TextAlign.Start
         Text("Astraly", Modifier.fillMaxWidth(), textAlign = alignment,
@@ -168,6 +171,22 @@ private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
             update { copy(blur = it) }
         }
     }
+    if (style.blur && Build.VERSION.SDK_INT >= 31) {
+        var strength by remember(style.blurStrength) { mutableIntStateOf(style.blurStrength) }
+        Column(Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
+            Adjust("Intensidade do desfoque", strength, 3..28, " / 10 dp", { strength = it }) { update { copy(blurStrength = it) } }
+        }
+    }
+    if (style.immersive) {
+        Toggle(Icons.Rounded.GraphicEq, "Destaque progressivo", "Quando houver marcações detalhadas", style.progressive) { update { copy(progressive = it) } }
+        Toggle(Icons.Rounded.Flare, "Brilho das palavras", "Realçar o trecho cantado", style.glow) { update { copy(glow = it) } }
+        Toggle(Icons.Rounded.ArrowUpward, "Elevação animada", "Movimento leve das palavras", style.lift) { update { copy(lift = it) } }
+    }
+    Toggle(Icons.Rounded.MusicNote, "Vocais secundários", "Mostrar vozes de apoio", style.backing) { update { copy(backing = it) } }
+    Toggle(Icons.Rounded.Translate, "Traduções", "Quando fornecidas", style.translations) { update { copy(translations = it) } }
+    Toggle(Icons.Rounded.Language, "Transliterações", "Quando fornecidas", style.romanization) { update { copy(romanization = it) } }
+    Toggle(Icons.Rounded.MoreHoriz, "Intervalos instrumentais", "Indicar pausas entre versos marcados", style.intervals) { update { copy(intervals = it) } }
+    Toggle(Icons.Rounded.Gradient, "Fundo animado", "Movimento lento nas cores da capa", style.atmosphere) { update { copy(atmosphere = it) } }
     Toggle(Icons.Rounded.DarkMode, "Fundo AMOLED", "Preto no lugar das cores da capa", style.black) {
         update { copy(black = it) }
     }

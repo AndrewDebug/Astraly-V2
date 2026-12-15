@@ -15,6 +15,14 @@ data class Track(
 )
 
 @Serializable
+data class PlaylistInfo(
+    val description: String = "",
+    val image: String? = null,
+    val pinned: Boolean = false,
+    val added: Map<String, Long> = emptyMap(),
+)
+
+@Serializable
 data class Library(
     val favorites: List<Track> = emptyList(),
     val downloads: List<Track> = emptyList(),
@@ -22,6 +30,7 @@ data class Library(
     val history: List<Track> = emptyList(),
     val playCounts: Map<String, Int> = emptyMap(),
     val searches: List<String> = emptyList(),
+    val playlistInfo: Map<String, PlaylistInfo> = emptyMap(),
 )
 
 enum class AudioQuality(val kbps: Int, val label: String) {

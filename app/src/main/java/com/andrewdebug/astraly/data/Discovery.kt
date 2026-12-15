@@ -58,6 +58,25 @@ internal class Taste(val library: Library) {
             (affinity[it.id] ?: 0.0) * .35 - if (it.id in recentIds) 5.0 else 0.0
     }
 
+    fun smartLists(): List<Mix> {
+        val dates = library.playlistInfo.values.flatMap { it.added.entries }
+            .groupBy({ it.key }, { it.value }).mapValues { it.value.max() }
+        val additions = library.playlists.values.flatten().distinctBy { it.id }
+            .filter { it.id in dates }.sortedByDescending { dates[it.id] }.take(100)
+        val artists = seeds.take(4).map { it.artistKey }
+        return listOf(
+            Mix("Mais ouvidas", "Por reproduções no histórico recente",
+                library.history.sortedByDescending { library.playCounts[it.id] ?: 1 }),
+            Mix("Adicionadas recentemente", "Últimas inclusões com data registrada em playlists", additions),
+            Mix("Tocadas recentemente", "Seu histórico mais recente", library.history),
+            Mix("Favoritas", "Faixas que você marcou", library.favorites),
+            Mix("Músicas esquecidas", "Fora das suas 20 últimas faixas", library.history.drop(20).asReversed()),
+            Mix("Músicas baixadas", "Disponíveis neste dispositivo", library.downloads),
+            Mix("Artistas favoritos", "Seus artistas de maior afinidade",
+                rank(familiar).filter { it.artistKey in artists }.balanced(100))
+        )
+    }
+
     fun mixes(personal: List<Track>, weekly: List<Track>, day: Long): List<Mix> = buildList {
         if (seeds.isEmpty()) return@buildList
         fun mix(name: String, description: String, pool: List<Track>) {

@@ -119,7 +119,7 @@ internal fun MixShelf(model: MusicViewModel, mixes: List<Mix>) {
 }
 
 @Composable
-private fun MixCover(mix: Mix) {
+internal fun MixCover(mix: Mix) {
     val images = remember(mix) { mix.tracks.filter { it.cover != null }.distinctBy { it.cover }.take(4) }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium), Alignment.Center) {
         when (images.size) {

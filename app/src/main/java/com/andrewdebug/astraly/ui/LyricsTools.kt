@@ -1,5 +1,8 @@
 package com.andrewdebug.astraly.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.andrewdebug.astraly.data.LyricSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,21 +28,40 @@ import kotlinx.coroutines.CancellationException
 private enum class Tool { MENU, TIME, SEARCH }
 
 @Composable
-internal fun LyricsTools(model: MusicViewModel, query: LyricsQuery, revision: String?, offset: Int, change: (Int) -> Unit) {
+internal fun LyricsTools(model: MusicViewModel, query: LyricsQuery, sources: Set<LyricSource>, revision: String?, offset: Int, refresh: () -> Unit, change: (Int) -> Unit) {
     var tool by remember { mutableStateOf<Tool?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importLyrics(query, uri)
+    }
     IconButton({ tool = Tool.MENU }) { Icon(Icons.Rounded.Tune, "Opções da letra") }
     fun dismiss() { tool = null }
     when (tool) {
         Tool.MENU -> GlassSheet(::dismiss) {
-            if (revision != null) DropdownMenuItem(
-                { Text("Ajustar sincronização") }, { tool = Tool.TIME }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }
-            )
-            DropdownMenuItem({ Text("Buscar outra letra") }, { tool = Tool.SEARCH },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) })
-            if (query.selection != 0L) DropdownMenuItem({ Text("Restaurar seleção automática") }, {
-                model.save { chooseLyrics(query.id, 0) }
-                dismiss()
-            })
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (revision != null) DropdownMenuItem(
+                    { Text("Ajustar sincronização") }, { tool = Tool.TIME }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }
+                )
+                if (LyricSource.LRCLIB in sources) DropdownMenuItem({ Text("Buscar outra letra") }, { tool = Tool.SEARCH },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) })
+                if (LyricSource.LOCAL in sources) DropdownMenuItem({ Text("Importar LRC ou TTML para esta faixa") }, {
+                    dismiss()
+                    picker.launch(arrayOf("*/*"))
+                }, leadingIcon = { Icon(Icons.Rounded.FileOpen, null) })
+                val imported by produceState(false, query.id) { value = model.hasImport(query.id) }
+                if (imported && query.selection >= 0 && LyricSource.LOCAL in sources)
+                    DropdownMenuItem({ Text("Usar arquivo importado") }, {
+                        model.save { chooseLyrics(query.id, -1) }
+                        dismiss()
+                    })
+                if (imported) DropdownMenuItem({ Text("Excluir letra importada") }, {
+                    model.removeImport(query.id, refresh)
+                    dismiss()
+                })
+                if (query.selection != 0L) DropdownMenuItem({ Text("Restaurar seleção automática") }, {
+                    model.save { chooseLyrics(query.id, 0) }
+                    dismiss()
+                })
+            }
         }
         Tool.TIME -> if (revision != null) GlassSheet(::dismiss) {
             Calibration(offset, change) { ms -> model.save { calibrate(query.id, revision, ms) } }

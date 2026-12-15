@@ -88,17 +88,66 @@ class LibraryStore(context: Context) {
 
     suspend fun clearSearches() = update { copy(searches = emptyList()) }
 
-    suspend fun playlist(name: String, track: Track? = null) = update {
-        val songs = playlists[name].orEmpty() + listOfNotNull(track)
-        copy(playlists = playlists + (name to songs.distinctBy { it.id }))
+    suspend fun playlist(name: String, track: Track? = null) = addSongs(name, listOfNotNull(track))
+
+    private fun Library.withSongs(name: String, songs: List<Track>, info: PlaylistInfo = playlistInfo[name] ?: PlaylistInfo()): Library {
+        val old = playlists[name].orEmpty().mapTo(hashSetOf()) { it.id }
+        val unique = songs.distinctBy { it.id }
+        val retained = unique.mapTo(hashSetOf()) { it.id }
+        val dates = info.added.filterKeys { it in retained }.toMutableMap()
+        val now = System.currentTimeMillis()
+        unique.forEach { if (it.id !in old) dates[it.id] = now }
+        return copy(playlists = playlists + (name to unique), playlistInfo = playlistInfo + (name to info.copy(added = dates)))
     }
 
-    suspend fun removeFromPlaylist(name: String, id: String) = update {
+    internal suspend fun addSongs(name: String, tracks: List<Track>) = update {
+        withSongs(name, playlists[name].orEmpty() + tracks)
+    }
+
+    suspend fun removeFromPlaylist(name: String, id: String) = removeSongs(name, setOf(id))
+
+    internal suspend fun removeSongs(name: String, ids: Set<String>) = update {
         val songs = playlists[name] ?: return@update this
-        copy(playlists = playlists + (name to songs.filterNot { it.id == id }))
+        withSongs(name, songs.filterNot { it.id in ids })
     }
 
-    suspend fun deletePlaylist(name: String) = update { copy(playlists = playlists - name) }
+    internal suspend fun reorder(name: String, ids: List<String>) = update {
+        val songs = playlists[name]?.associateBy { it.id } ?: return@update this
+        if (ids.size != songs.size || ids.toSet() != songs.keys) return@update this
+        copy(playlists = playlists + (name to ids.map(songs::getValue)))
+    }
+
+    internal suspend fun editPlaylist(old: String?, name: String, description: String, image: String?): Boolean {
+        var saved = false
+        update {
+            if (name.isBlank() || (old != name && name in playlists) || (old != null && old !in playlists)) return@update this
+            val info = (playlistInfo[old] ?: PlaylistInfo()).copy(description = description, image = image)
+            val songs = playlists[old].orEmpty()
+            saved = true
+            copy(playlists = if (old == null) playlists + (name to songs) else
+                playlists.mapKeys { if (it.key == old) name else it.key },
+                playlistInfo = (if (old == null) playlistInfo else playlistInfo - old) + (name to info))
+        }
+        return saved
+    }
+
+    internal suspend fun pinPlaylist(name: String) = update {
+        if (name !in playlists) return@update this
+        val info = playlistInfo[name] ?: PlaylistInfo()
+        copy(playlistInfo = playlistInfo + (name to info.copy(pinned = !info.pinned)))
+    }
+
+    internal suspend fun duplicatePlaylist(name: String) = update {
+        val tracks = playlists[name] ?: return@update this
+        var title = "$name (cópia)"
+        var n = 2
+        while (title in playlists) title = "$name (cópia ${n++})"
+        withSongs(title, tracks, (playlistInfo[name] ?: PlaylistInfo()).copy(pinned = false, added = emptyMap()))
+    }
+
+    suspend fun deletePlaylist(name: String) = update {
+        copy(playlists = playlists - name, playlistInfo = playlistInfo - name)
+    }
 
     suspend fun downloaded(track: Track) = update {
         copy(downloads = listOf(track) + downloads.filterNot { it.id == track.id })
@@ -108,12 +157,26 @@ class LibraryStore(context: Context) {
         copy(downloads = downloads.filterNot { it.id == id })
     }
 
+    private val sourcesKey = stringPreferencesKey("lyric_sources")
+    internal val sources = data.map { prefs ->
+        val saved = prefs[sourcesKey]?.split(',') ?: return@map LyricSources()
+        val order = saved.mapNotNull { name -> LyricSource.entries.find { it.name == name.removePrefix("-") } }
+        LyricSources((order + LyricSource.entries).distinct(),
+            order.filterTo(mutableSetOf()) { it.name in saved && it != LyricSource.SPICY })
+    }.distinctUntilChanged()
+
+    internal suspend fun setSources(value: LyricSources) {
+        store.edit { prefs -> prefs[sourcesKey] = value.order.joinToString(",") {
+            if (it in value.enabled) it.name else "-" + it.name
+        } }
+    }
+
     internal fun lyricChoice(id: String) = data.map { it[longPreferencesKey("lyrics_choice_$id")] ?: 0L }
         .distinctUntilChanged()
 
     internal suspend fun chooseLyrics(id: String, choice: Long) {
         val key = longPreferencesKey("lyrics_choice_$id")
-        store.edit { if (choice > 0) it[key] = choice else it.remove(key) }
+        store.edit { if (choice != 0L) it[key] = choice else it.remove(key) }
     }
 
     internal suspend fun calibration(id: String, revision: String) =
@@ -133,7 +196,7 @@ class LibraryStore(context: Context) {
                 if (playlists[title]?.map { it.id } == songs.map { it.id }) return@update this
                 title = "$name (${suffix++})"
             }
-            copy(playlists = playlists + (title to songs))
+            withSongs(title, songs)
         }
         return title
     }

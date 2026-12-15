@@ -100,12 +100,14 @@ private fun LyricsPage(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible = LocalTabVisible.current
     val selection by remember(track.id) { model.lyricChoice(track.id) }.collectAsStateWithLifecycle(initialValue = null)
+    val sources by model.sources.collectAsStateWithLifecycle(initialValue = null)
     val query = remember(track, state.duration, selection) {
         LyricsQuery.from(track, state.duration.takeIf { it > 0 } ?: track.durationMs)?.copy(selection = selection ?: 0)
     }
-    var result by remember(query) { mutableStateOf<LyricsState>(LyricsState.Loading) }
+    var result by remember(query, sources) { mutableStateOf<LyricsState>(LyricsState.Loading) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(query, selection, retry, visible, lifecycle) {
+    LaunchedEffect(query, sources, selection, retry, visible, lifecycle) {
+        val policy = sources ?: return@LaunchedEffect
         if (!visible || selection == null) return@LaunchedEffect
         if (query == null) {
             result = LyricsState.Missing
@@ -115,7 +117,7 @@ private fun LyricsPage(
             if (result is LyricsState.Ready || result is LyricsState.Instrumental) return@repeatOnLifecycle
             result = LyricsState.Loading
             delay(250)
-            result = model.lyricsFor(query, retry > 0)
+            result = model.lyricsFor(query, retry > 0, policy)
         }
     }
     val colors = MaterialTheme.colorScheme
@@ -133,15 +135,17 @@ private fun LyricsPage(
             calibrated = true
         }
     }
-    val list = key(query) { rememberLazyListState() }
-    var manual by rememberSaveable(style.follow) { mutableStateOf(false) }
+    val list = key(query, revision) { rememberLazyListState() }
+    var manual by rememberSaveable(style.follow, query, revision) { mutableStateOf(false) }
     var jump by remember { mutableIntStateOf(0) }
     var handled by remember { mutableIntStateOf(0) }
     val player = model.playback
     val tick = playerTick()
+    val moving = LocalMotion.current == Motion.NORMAL && state.playing && !state.buffering
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Column(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
             .playerBackground(artwork, black, motion)
+            .lyricAtmosphere(artwork, !black && moving && style.atmosphere)
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
@@ -154,7 +158,7 @@ private fun LyricsPage(
                         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
                 if (query != null) key(query) {
-                    LyricsTools(model, query, revision.takeIf { calibrated }, offset) {
+                    LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset, { result = LyricsState.Loading; retry++ }) {
                         offset = it
                         manual = false
                     }
@@ -169,9 +173,10 @@ private fun LyricsPage(
                     LyricsMessage(result) { retry++ }
                 } else {
                     val active = remember(lyrics) { mutableIntStateOf(-1) }
-                    val through = remember(lyrics) { mutableIntStateOf(0) }
+                    val clock = remember(lyrics) { mutableLongStateOf(0L) }
+                    val gap = remember(lyrics) { mutableIntStateOf(-1) }
                     if (lyrics.synced) {
-                        LaunchedEffect(lyrics, lifecycle, visible, state.playing, state.buffering, offset, jump) {
+                        LaunchedEffect(lyrics, lifecycle, visible, state.playing, state.buffering, offset, jump, moving, style) {
                             if (!visible) return@LaunchedEffect
                             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                                 while (isActive) {
@@ -179,16 +184,23 @@ private fun LyricsPage(
                                     val index = lyrics.indexAt(ms)
                                     val words = lyrics.lines.getOrNull(index)?.words.orEmpty()
                                     active.intValue = index
-                                    through.intValue = words.lastOrNull { it.at <= ms }?.through ?: 0
+                                    clock.longValue = ms
+                                    val previous = if (index == -1) lyrics.previousAt(ms) else -1
+                                    val before = lyrics.lines.getOrNull(previous)
+                                    val after = lyrics.lines.getOrNull(previous + 1)
+                                    val stop = before?.end
+                                    gap.intValue = if (style.intervals && stop != null && after?.at != null &&
+                                        after.at - stop >= 2500 && before.backing.none { (it.end ?: stop) > ms }) previous else -1
                                     // Always sample the player again after a wake-up, never advance a local clock.
                                     if (state.buffering || !state.playing) {
                                         delay(150)
                                         continue
                                     }
-                                    var next = ms + 65L
+                                    val detailed = words.isNotEmpty() || lyrics.lines.getOrNull(index)?.backing?.isNotEmpty() == true
+                                    var next = ms + if (moving && style.immersive && detailed) 32L else 65L
                                     words.firstOrNull { it.at > ms }?.let { next = minOf(next, it.at) }
                                     lyrics.lines.getOrNull(index)?.end?.let { next = minOf(next, it) }
-                                    lyrics.lines.getOrNull(index + 1)?.at?.let { if (it > ms) next = minOf(next, it) }
+                                    lyrics.lines.getOrNull(maxOf(index, previous) + 1)?.at?.let { if (it > ms) next = minOf(next, it) }
                                     delay((next - ms).coerceAtLeast(8L))
                                 }
                             }
@@ -199,13 +211,13 @@ private fun LyricsPage(
                             }
                         }
                         val follow = style.follow && !manual
-                        val target = if (follow) active.intValue else -1
+                        val target = if (follow) maxOf(active.intValue, gap.intValue) else -1
                         val animate = LocalMotion.current == Motion.NORMAL
                         LaunchedEffect(target, follow, jump, animate) {
                             val requested = handled != jump
                             handled = jump
                             if (!follow && !requested) return@LaunchedEffect
-                            val index = if (requested) lyrics.indexAt(player.positionMs + offset) else target
+                            val index = if (requested) lyrics.previousAt(player.positionMs + offset) else target
                             if (index < 0 && player.positionMs + offset >= (lyrics.lines.first().at ?: 0L)) return@LaunchedEffect
                             val destination = index.coerceAtLeast(0)
                             if (animate && kotlin.math.abs(destination - list.firstVisibleItemIndex) <= 5)
@@ -219,18 +231,33 @@ private fun LyricsPage(
                         start = spacing.gutter, end = spacing.gutter
                     )) {
                         itemsIndexed(lyrics.lines) { index, verse ->
-                            val selected = index == active.intValue
-                            VerseText(verse, style, selected, if (selected) through.intValue else 0, manual) {
-                                if (player.state.value.current?.id == track.id && verse.at != null) {
+                            fun seek(line: Verse) {
+                                val at = line.at ?: return
+                                if (player.state.value.current?.id == track.id) {
                                     tick()
                                     manual = false
-                                    player.seek((verse.at - offset).coerceIn(0L, state.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
+                                    player.seek((at - offset).coerceIn(0L, state.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
                                     jump++
                                 }
                             }
+                            val overlap by remember(verse, clock) { derivedStateOf {
+                                val end = verse.end
+                                end != null && verse.at != null && clock.longValue in verse.at until end
+                            } }
+                            VerseText(verse, style, index == active.intValue || overlap, clock, manual, false) { seek(verse) }
+                            if (style.backing) verse.backing.forEach { voice ->
+                                val singing by remember(voice, clock) { derivedStateOf {
+                                    val start = voice.at
+                                    if (start == null) active.intValue == index
+                                    else clock.longValue >= start && clock.longValue < (voice.end ?: verse.end
+                                        ?: lyrics.lines.getOrNull(index + 1)?.at ?: Long.MAX_VALUE)
+                                } }
+                                VerseText(voice, style, singing, clock, manual, true) { seek(voice) }
+                            }
+                            if (gap.intValue == index) IntervalDots(moving)
                         }
                         item {
-                            Text(if (lyrics.synced) "LRCLIB" else "LRCLIB • Letra sem sincronização",
+                            Text(remember(lyrics) { (listOf(lyrics.label) + lyrics.credits).joinToString(" • ") },
                                 Modifier.padding(vertical = 20.dp), color = colors.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelMedium)
                         }
@@ -257,7 +284,7 @@ private fun LyricsPage(
 }
 
 @Composable
-private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, through: Int, manual: Boolean, seek: () -> Unit) {
+private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock: LongState, manual: Boolean, backing: Boolean, seek: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val inactive = verse.at != null && !selected
     val accent = if (style.accent) colors.primary else colors.onSurface
@@ -273,10 +300,22 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, throu
     }
     val color by animateColorAsState(target, tween(duration), label = "Verso")
     val soften = inactive && !manual && style.blur && Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null
-    val text = remember(verse, selected, through, accent) {
+    val immersive = style.immersive && selected && verse.words.isNotEmpty()
+    val layout = remember(verse) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val through by remember(verse, selected, immersive, clock) { derivedStateOf {
+        if (immersive || !selected || verse.words.isEmpty()) 0
+        else verse.words.lastOrNull { it.at <= clock.longValue }?.through ?: 0
+    } }
+    val align = when {
+        verse.opposite -> TextAlign.End
+        style.centered -> TextAlign.Center
+        else -> TextAlign.Start
+    }
+    val font = if (backing) style.size * .72f else style.size.toFloat()
+    val text = remember(verse, selected, through, accent, immersive) {
         buildAnnotatedString {
             append(verse.text)
-            if (selected && verse.words.isNotEmpty() && through < length)
+            if (!immersive && selected && verse.words.isNotEmpty() && through < length)
                 addStyle(SpanStyle(color = accent.copy(alpha = .57f)), through, length)
         }
     }
@@ -284,10 +323,16 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, throu
         .then(if (verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
             else Modifier)
         .heightIn(min = 48.dp).padding(vertical = 10.dp)
-        .then(if (soften) Modifier.blur(.85.dp) else Modifier),
-        style = MaterialTheme.typography.headlineMedium, fontSize = style.size.sp, lineHeight = (style.size * 1.27f).sp,
-        fontWeight = FontWeight.Bold, textAlign = if (style.centered) TextAlign.Center else TextAlign.Start,
-        color = color)
+        .then(if (soften) Modifier.blur((style.blurStrength / 10f).dp) else Modifier)
+        .then(if (immersive) Modifier.sungText(verse, layout, clock, accent, style, LocalMotion.current == Motion.NORMAL) else Modifier),
+        onTextLayout = { layout.value = it },
+        style = MaterialTheme.typography.headlineMedium, fontSize = font.sp, lineHeight = (font * 1.27f).sp,
+        fontWeight = FontWeight.Bold, textAlign = align,
+        color = if (immersive) accent.copy(alpha = .52f) else color)
+    listOfNotNull(verse.translation.takeIf { style.translations }, verse.romanization.takeIf { style.romanization }).forEach {
+        Text(it, Modifier.fillMaxWidth().padding(bottom = 6.dp), color = color,
+            style = MaterialTheme.typography.bodyLarge, textAlign = align)
+    }
 }
 
 @Composable

@@ -140,7 +140,7 @@ internal fun TrackActions(
     }
     var picker by remember(track.id) { mutableStateOf(false) }
     if (picker) {
-        PlaylistDialog(model, track, dismiss)
+        PlaylistDialog(model, track, dismiss = dismiss)
         return
     }
     GlassSheet(onDismissRequest = dismiss) {
@@ -241,20 +241,20 @@ fun DownloadButton(model: MusicViewModel, track: Track) {
 }
 
 @Composable
-fun PlaylistDialog(model: MusicViewModel, track: Track? = null, dismiss: () -> Unit) {
+fun PlaylistDialog(model: MusicViewModel, track: Track? = null, batch: List<Track> = listOfNotNull(track), dismiss: () -> Unit) {
     val library by model.library.collectAsStateWithLifecycle()
     var name by remember { mutableStateOf("") }
     fun select(title: String) {
-        model.save { playlist(title, track) }
+        model.save { addSongs(title, batch) }
         dismiss()
     }
     GlassDialog(
         onDismissRequest = dismiss,
-        title = { Text(if (track == null) "Nova playlist" else "Adicionar à playlist") },
+        title = { Text(if (batch.isEmpty()) "Nova playlist" else "Adicionar à playlist") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it.take(80) }, singleLine = true, label = { Text("Nova playlist") })
-                if (track != null) {
+                if (batch.isNotEmpty()) {
                     LazyColumn(Modifier.heightIn(max = 240.dp)) {
                         items(library.playlists.keys.toList()) { title ->
                             TextButton({ select(title) }, Modifier.fillMaxWidth()) { Text(title) }

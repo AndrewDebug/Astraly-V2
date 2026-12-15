@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.andrewdebug.astraly.data.AudioQuality
+import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.delay
 
 @Composable
@@ -30,6 +30,7 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
+    var providers by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var timer by remember { mutableStateOf(false) }
     val remaining by produceState(0L, settings.sleepUntil) {
@@ -49,6 +50,8 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
             Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
             Modifier.clickable(onClick = appearance)
         ) { Icon(Icons.Rounded.ChevronRight, null) }
+        Setting(Icons.Rounded.Lyrics, "Fornecedores de letras", "Fontes e ordem de preferência",
+            Modifier.clickable { providers = true }) { Icon(Icons.Rounded.ChevronRight, null) }
         SettingsSection("Reprodução")
         Setting(
             Icons.Rounded.GraphicEq, "Qualidade de áudio",
@@ -69,8 +72,35 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
         Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
             TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
         }
-        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Nebula", Modifier.clickable(onClick = about)) {
+        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Orbit", Modifier.clickable(onClick = about)) {
             Icon(Icons.Rounded.ChevronRight, null)
+        }
+    }
+    if (providers) GlassSheet({ providers = false }) {
+        val sources by model.sources.collectAsStateWithLifecycle(LyricSources())
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Heading("Fornecedores de letras")
+            Text("Entre gravações compatíveis, a sincronização mais detalhada vem primeiro. A ordem desempata.",
+                Modifier.padding(horizontal = LocalSpacing.current.gutter), style = MaterialTheme.typography.bodyMedium)
+            sources.order.forEachIndexed { index, source ->
+                val available = source != LyricSource.SPICY
+                fun move(delta: Int) {
+                    val order = sources.order.toMutableList()
+                    order.add(index + delta, order.removeAt(index))
+                    model.save { setSources(sources.copy(order = order)) }
+                }
+                ListItem(headlineContent = { Text(source.title) },
+                    supportingContent = { if (!available) Text("Aguarda autorização") },
+                    leadingContent = { Checkbox(source in sources.enabled, { checked ->
+                        model.save { setSources(sources.copy(enabled = if (checked) sources.enabled + source else sources.enabled - source)) }
+                    }, enabled = available) },
+                    trailingContent = {
+                        Row {
+                            IconButton({ move(-1) }, enabled = index > 0) { Icon(Icons.Rounded.ArrowUpward, "Subir") }
+                            IconButton({ move(1) }, enabled = index < sources.order.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Descer") }
+                        }
+                    })
+            }
         }
     }
     if (showQuality) {
