@@ -21,7 +21,7 @@ private val json = Json { ignoreUnknownKeys = true }
 @Serializable
 internal data class SessionSnapshot(
     val queue: List<Track>, val index: Int, val position: Long, val repeat: Int, val shuffle: Boolean,
-    val order: List<Int>
+    val order: List<Int>, val listenId: String? = null
 ) {
     fun valid() = index in queue.indices && position >= 0 && repeat in 0..2 &&
         queue.all { MusicCatalog.videoId.matches(it.id) } &&

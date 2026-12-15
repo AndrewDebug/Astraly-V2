@@ -77,18 +77,40 @@ internal fun Lyrics.estimateWords(durationMs: Long): Lyrics {
         if (stop <= start) return@mapIndexed line
         val tokens = token.findAll(line.text).toList()
         if (tokens.isEmpty() || stop - start < tokens.size) return@mapIndexed line
-        val weights = tokens.map { match -> match.value.count { it.isLetterOrDigit() }.coerceAtLeast(1) }
-        val total = weights.sum()
+        // Keep short words audible, leave space after punctuation and allow sustained vowels.
+        // Units are relative. Only unusually long unmarked gaps get a silent tail.
+        val weights = IntArray(tokens.size)
+        val pauses = IntArray(tokens.size)
+        var units = 0L
+        for ((i, match) in tokens.withIndex()) {
+            val word = match.value.trimEnd('"', '\'', '”', '’', ')', ']')
+            val length = word.count { it.isLetterOrDigit() }.coerceIn(1, 20)
+            weights[i] = 3 + length + if (word.endsWith('…') || word.endsWith("...")) 4 else 0
+            if (i < tokens.lastIndex) pauses[i] = when (word.lastOrNull()) {
+                '.', '!', '?', '…' -> 5
+                ',', ':', ';', '–', '—' -> 3
+                else -> 0
+            }
+            units += weights[i] + pauses[i]
+        }
+        val span = stop - start
+        val limit = (units * 105L + 1400L).coerceAtLeast(4200L)
+        val sung = if (line.end == null && span - limit >= 2500L) limit else span
+        val stretch = ((sung - units * 58L).coerceAtLeast(0) / 3).coerceAtMost(1600L)
+        val flexible = (sung - tokens.size - stretch).coerceAtLeast(0)
         var elapsed = 0L
         var cursor = start
         val cues = tokens.mapIndexed { i, match ->
             elapsed += weights[i]
-            val end = (start + (stop - start) * elapsed / total)
-                .coerceIn(cursor + 1, stop - (tokens.lastIndex - i))
-            WordCue(cursor, match.range.last + 1, end, from = match.range.first).also { cursor = end }
+            val end = if (i == tokens.lastIndex) start + sung
+                else start + i + 1 + flexible * elapsed / units
+            val cue = WordCue(cursor, match.range.last + 1, end, from = match.range.first)
+            elapsed += pauses[i]
+            cursor = start + i + 1 + flexible * elapsed / units
+            cue
         }
         changed = true
-        line.copy(words = cues)
+        line.copy(words = cues, end = if (sung < span) start + sung else line.end)
     }
     return if (changed) copy(lines = rendered) else this
 }
@@ -134,11 +156,17 @@ internal data class LyricsQuery(val id: String, val title: String, val artist: S
         clean.copy(title = clean.title.unaccented(), artist = clean.artist.unaccented(), album = album.unaccented())
     }.takeIf { it != this && it.title.isNotBlank() && it.artist.isNotBlank() }
 
-    fun exact(record: LyricsRecord) = artist.equals(record.artistName, true) &&
-        title.equals(record.trackName, true) && (album.isBlank() || album.equals(record.albumName, true))
+    fun exact(record: LyricsRecord) = artist.artistName().equals(record.artistName.artistName(), true) &&
+        title.songName(artist).equals(record.trackName.songName(record.artistName), true) &&
+        (album.isBlank() || album.trim().equals(record.albumName.trim(), true))
+
+    // Duration metadata is often rounded to whole seconds. Prefer the same second
+    // before considering a more detailed but less certain recording.
+    fun distance(record: LyricsRecord) = abs(record.duration - seconds)
+    fun near(record: LyricsRecord) = distance(record) <= 1.0
 
     fun matches(record: LyricsRecord): Boolean {
-        if (!record.duration.isFinite() || abs(record.duration - seconds) > 2) return false
+        if (!record.duration.isFinite() || record.duration <= 0 || distance(record) > 2 || seconds < 60 && !near(record)) return false
         return matchesMetadata(record)
     }
 

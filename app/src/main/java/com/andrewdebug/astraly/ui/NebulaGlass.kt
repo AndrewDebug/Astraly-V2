@@ -125,9 +125,9 @@ internal fun GlassPanel(
             // Keep the edges clearer. Protect the middle band occupied by labels and controls.
             val transmission = glass.transparency / 100f
             val shade = remember(glass, light, raised) {
-                val center = .08f + strength * .11f + transmission * .40f +
-                    (transmission - .30f).coerceAtLeast(0f) * .52f +
-                    (if (raised) .025f else 0f) + (if (light) .04f else 0f)
+                // Do not cancel out the transparency slider with a second proportional overlay.
+                val center = .18f + strength * .055f +
+                    (if (raised) .035f else 0f) + (if (light) .05f else 0f)
                 Brush.verticalGradient(
                     0f to Color.White.copy(.04f + .04f * strength),
                     .15f to base.copy(center),

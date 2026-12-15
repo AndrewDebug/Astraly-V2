@@ -44,10 +44,11 @@ internal fun MiniProgress(player: Playback, state: PlaybackState, motion: Boolea
         return
     }
     val duration = state.duration.coerceAtLeast(0L)
-    val position by player.position.collectAsStateWithLifecycle(0L)
-    val smooth = remember { Animatable(0f) }
-    val active = motion && state.playing && !state.buffering && duration > 0L
-    LaunchedEffect(position, active) {
+    val initial = remember(player, state.current?.id) { player.positionMs }
+    val position by player.position.collectAsStateWithLifecycle(initial)
+    val smooth = remember(player, state.current?.id) { Animatable(initial.toFloat()) }
+    val active = motion && state.advancing && duration > 0L
+    LaunchedEffect(smooth, position, active) {
         val target = position.toFloat()
         // Interpolate consecutive Media3 samples, never animate a seek or a restart.
         if (active && target - smooth.value in 1f..600f) {
@@ -64,7 +65,7 @@ internal fun MiniProgress(player: Playback, state: PlaybackState, motion: Boolea
 @Composable
 internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var position by remember { mutableLongStateOf(0L) }
+    var position by remember { mutableLongStateOf(player.positionMs) }
     LaunchedEffect(player, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             player.position.collect { position = it }
@@ -106,7 +107,7 @@ internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
             track = {
                 WaveTrack(
                     fraction = if (duration > 0) current / duration else 0f,
-                    moving = LocalAppearance.current.waves && motion && state.playing && !state.buffering && drag == null && current > 0
+                    moving = LocalAppearance.current.waves && motion && state.advancing && drag == null && current > 0
                 )
             }
         )

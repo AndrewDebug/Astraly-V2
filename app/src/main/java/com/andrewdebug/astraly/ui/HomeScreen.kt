@@ -42,6 +42,7 @@ fun HomeScreen(
     model: MusicViewModel,
     search: () -> Unit,
     settings: () -> Unit,
+    statistics: (Boolean) -> Unit,
 ) {
     val open = LocalCatalog.current
     val home = model.home
@@ -78,6 +79,7 @@ fun HomeScreen(
                 val tracks by home.recent.collectAsStateWithLifecycle()
                 RecentGrid(tracks, play, options)
             }
+            item("universe") { WeeklyPreview(model, statistics) }
             item("personal") {
                 SongShelf("Feito para você", home.madeForYou, play, options)
             }
@@ -117,12 +119,13 @@ fun HomeScreen(
 @Composable
 private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val hour by produceState(LocalTime.now().hour, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    val visible = LocalTabVisible.current
+    val hour by produceState(LocalTime.now().hour, lifecycle, visible) {
+        if (visible) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val now = LocalTime.now()
                 value = now.hour
-                delay((60 - now.second) * 1000L)
+                delay((3600 - now.minute * 60 - now.second) * 1000L)
             }
         }
     }

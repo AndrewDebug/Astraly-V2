@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -76,6 +77,7 @@ class HomeShelf<T> internal constructor(
         job = scope.launch(Dispatchers.IO) {
             val signature = contextKey()
             val previous = if (activeKey == signature) mutable.value.items else readCache(signature)
+            coroutineContext.ensureActive()
             activeKey = signature
             mutable.value = ShelfState(items = previous)
             val items = try {
@@ -85,6 +87,7 @@ class HomeShelf<T> internal constructor(
             } catch (_: Exception) {
                 emptyList()
             }
+            coroutineContext.ensureActive()
             if (items.isEmpty()) {
                 mutable.value = ShelfState(previous, loading = false, failed = true)
                 return@launch
@@ -202,7 +205,11 @@ class HomeFeed(
     internal val mixes = combine(profile.filterNotNull(), madeForYou.state, weekly.state, generation, ::MixInput)
         .map { if (it.personal.loading || it.weekly.loading) null else it }
         .filterNotNull().distinctUntilChanged { a, b ->
-            a.revision == b.revision && a.taste.seeds.isEmpty() == b.taste.seeds.isEmpty()
+            // Keep stable mixes between plays, but refresh when the catalog or eligibility changes.
+            a.revision == b.revision && a.taste.signature == b.taste.signature &&
+                a.personal.items == b.personal.items && a.weekly.items == b.weekly.items &&
+                a.taste.library.history.isEmpty() == b.taste.library.history.isEmpty() &&
+                (a.taste.library.history.size > 20) == (b.taste.library.history.size > 20)
         }
         .map { it.taste.mixes(it.personal.items, it.weekly.items, day) }
         .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())

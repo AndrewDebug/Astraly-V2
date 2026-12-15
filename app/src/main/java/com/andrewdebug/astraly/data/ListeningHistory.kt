@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,7 +22,13 @@ internal enum class LibraryOrder(val label: String, val column: String) {
 }
 
 // Append events independently of the bounded recent profile used by Home.
-internal class ListeningHistory(context: Context) : SQLiteOpenHelper(context.applicationContext, "listening.db", null, 1) {
+internal class ListeningHistory(context: Context) : SQLiteOpenHelper(context.applicationContext, "listening.db", null, 2) {
+    @Volatile private var imported = false
+
+    suspend fun pendingHistory(store: LibraryStore): List<Track> =
+        if (imported) emptyList() else store.library.first().history
+
+    val stats = ListeningStats(this)
     val revision = MutableStateFlow(0L)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -30,11 +37,25 @@ internal class ListeningHistory(context: Context) : SQLiteOpenHelper(context.app
         db.execSQL("CREATE TABLE plays(id INTEGER PRIMARY KEY, media TEXT, title TEXT, artist TEXT, album TEXT, recorded INTEGER, data TEXT)")
         db.execSQL("CREATE INDEX plays_media ON plays(media)")
         db.execSQL("CREATE TABLE imported(done INTEGER PRIMARY KEY)")
+        db.createStats()
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.createStats()
+            // Import once. The original event log stays independent of the stats privacy controls.
+            db.rawQuery("SELECT id,recorded,data FROM plays", null).use { rows ->
+                while (rows.moveToNext()) {
+                    val track = runCatching { json.decodeFromString<Track>(rows.getString(2)) }.getOrNull() ?: continue
+                    db.addListen("old-${rows.getLong(0)}", track,
+                        if (rows.isNull(1)) null else hourSlot(rows.getLong(1)), legacy = true)
+                }
+            }
+        }
+    }
 
     private fun SQLiteDatabase.add(song: Track, time: Long?) {
-        insertOrThrow("plays", null, ContentValues().apply {
+        val id = insertOrThrow("plays", null, ContentValues().apply {
             put("media", song.id)
             put("title", song.title.lowercase())
             put("artist", song.artist.lowercase())
@@ -42,14 +63,15 @@ internal class ListeningHistory(context: Context) : SQLiteOpenHelper(context.app
             put("recorded", time)
             put("data", json.encodeToString(song))
         })
+        if (time == null) addListen("old-$id", song, null, legacy = true)
     }
 
-    private suspend fun <T> access(legacy: List<Track>, block: SQLiteDatabase.() -> T) =
+    internal suspend fun <T> access(legacy: List<Track>?, block: SQLiteDatabase.() -> T) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 try {
                     val db = writableDatabase
-                    if (db.rawQuery("SELECT done FROM imported", null).use { !it.moveToFirst() }) {
+                    if (!imported && legacy != null && db.rawQuery("SELECT done FROM imported", null).use { !it.moveToFirst() }) {
                         db.beginTransaction()
                         try {
                             legacy.asReversed().forEach { db.add(it, null) }
@@ -57,6 +79,7 @@ internal class ListeningHistory(context: Context) : SQLiteOpenHelper(context.app
                             db.setTransactionSuccessful()
                         } finally { db.endTransaction() }
                     }
+                    if (legacy != null) imported = true
                     db.block()
                 } catch (e: SQLiteException) { throw IOException(e) }
             }

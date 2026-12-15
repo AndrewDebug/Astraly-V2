@@ -23,7 +23,7 @@ import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> Unit) {
+fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> Unit, appearance: () -> Unit) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val version = remember(context) {
@@ -52,6 +52,8 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
         ) { Icon(Icons.Rounded.ChevronRight, null) }
         Setting(Icons.Rounded.Lyrics, "Fornecedores de letras", "Fontes e ordem de preferência",
             Modifier.clickable { providers = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+        Setting(Icons.Rounded.Equalizer, "Seu universo musical", "Estatísticas, Astraly Recap e privacidade",
+            Modifier.clickable(onClick = statistics)) { Icon(Icons.Rounded.ChevronRight, null) }
         SettingsSection("Reprodução")
         Setting(
             Icons.Rounded.GraphicEq, "Qualidade de áudio",

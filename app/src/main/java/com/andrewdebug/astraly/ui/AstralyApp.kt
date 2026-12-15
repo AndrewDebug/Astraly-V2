@@ -245,7 +245,9 @@ private fun AppNavigation(model: MusicViewModel) {
                                     composable(Page.HOME.name) {
                                         CompositionLocalProvider(LocalCoverVisibility provides this) {
                                             Box(pageModifier) {
-                                                HomeScreen(model, search = { navigate(Page.SEARCH, root = true) }, settings = { navigate(Page.SETTINGS, root = true) })
+                                                HomeScreen(model, search = { navigate(Page.SEARCH, root = true) }, settings = { navigate(Page.SETTINGS, root = true) }) { recap ->
+                                                    tabNav.navigate("universe/$recap") { launchSingleTop = true }
+                                                }
                                             }
                                         }
                                     }
@@ -264,8 +266,15 @@ private fun AppNavigation(model: MusicViewModel) {
                                     composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model, state) } }
                                     composable(Page.SETTINGS.name) {
                                         Box(pageModifier) {
-                                            SettingsScreen(model, about = { tabNav.navigate("about") { launchSingleTop = true } }) {
+                                            SettingsScreen(model, statistics = { tabNav.navigate("universe/false") { launchSingleTop = true } }, about = { tabNav.navigate("about") { launchSingleTop = true } }) {
                                                 tabNav.navigate("appearance") { launchSingleTop = true }
+                                            }
+                                        }
+                                    }
+                                    composable("universe/{recap}") { destination ->
+                                        Box(pageModifier) {
+                                            StatisticsScreen(model, destination.arguments?.getString("recap") == "true") {
+                                                tabNav.popBackStack()
                                             }
                                         }
                                     }

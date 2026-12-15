@@ -35,7 +35,8 @@ private enum class Tool { MENU, TIME, SEARCH }
 @Composable
 internal fun LyricsTools(
     model: MusicViewModel, query: LyricsQuery, sources: Set<LyricSource>, revision: String?,
-    offset: Int, badge: String?, sheetTop: (Float?) -> Unit, refresh: () -> Unit, change: (Int) -> Unit
+    offset: Int, badge: String?, activeId: Long?, activeSource: LyricSource?,
+    sheetTop: (Float?) -> Unit, refresh: () -> Unit, change: (Int) -> Unit
 ) {
     var tool by remember { mutableStateOf<Tool?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -91,7 +92,7 @@ internal fun LyricsTools(
                     Calibration(offset, change) { ms -> model.save { calibrate(query.id, revision, ms) } }
                 }
                 Tool.SEARCH -> {
-                    Alternatives(model, query, sources) { id ->
+                    Alternatives(model, query, sources, activeId, activeSource) { id ->
                         model.save { chooseLyrics(query.id, id) }
                         dismiss()
                     }
@@ -102,6 +103,7 @@ internal fun LyricsTools(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Calibration(ms: Int, change: (Int) -> Unit, save: (Int) -> Unit) {
     var pending by remember { mutableStateOf<Int?>(null) }
@@ -128,7 +130,7 @@ private fun Calibration(ms: Int, change: (Int) -> Unit, save: (Int) -> Unit) {
         Slider(ms / 100f, { set(it.roundToInt() * 100, false) },
             Modifier.semantics { contentDescription = "Ajuste em décimos de segundo" },
             valueRange = -100f..100f, steps = 199, onValueChangeFinished = ::commit)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf(-1000 to "−1 s", -100 to "−0,1 s", 100 to "+0,1 s", 1000 to "+1 s").forEach { (step, label) ->
                 OutlinedButton({ set(ms + step, true) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Text(label)
@@ -142,7 +144,8 @@ private fun Calibration(ms: Int, change: (Int) -> Unit, save: (Int) -> Unit) {
 }
 
 @Composable
-private fun Alternatives(model: MusicViewModel, query: LyricsQuery, sources: Set<LyricSource>, choose: (Long) -> Unit) {
+private fun Alternatives(model: MusicViewModel, query: LyricsQuery, sources: Set<LyricSource>,
+                         activeId: Long?, activeSource: LyricSource?, choose: (Long) -> Unit) {
     var records by remember { mutableStateOf<List<LyricOption>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -166,6 +169,7 @@ private fun Alternatives(model: MusicViewModel, query: LyricsQuery, sources: Set
             items(records.orEmpty(), key = { it.selection }) { option ->
                 val record = option.record
                 val compatible = option.compatible
+                val current = option.source == activeSource && record.id == activeId
                 val type = listOfNotNull(option.source.title, syncLabel(option.detail),
                     record.duration.takeIf { it > 0 }?.let { time((it * 1000).toLong()) }).joinToString(" · ")
                 ListItem(
@@ -173,9 +177,13 @@ private fun Alternatives(model: MusicViewModel, query: LyricsQuery, sources: Set
                     supportingContent = {
                         Text(listOf(record.artistName, record.albumName).filter(String::isNotBlank).joinToString(" • ") +
                             "\n$type" +
-                            if (compatible) "" else " • Gravação incompatível")
+                            when {
+                                current -> " • Em uso"
+                                compatible -> ""
+                                else -> " • Gravação incompatível"
+                            })
                     },
-                    trailingContent = { RadioButton(option.selection == query.selection, null, enabled = compatible) },
+                    trailingContent = { RadioButton(current || activeId == null && option.selection == query.selection, null, enabled = compatible) },
                     modifier = Modifier.clickable(enabled = compatible) { choose(option.selection) }
                 )
             }

@@ -32,7 +32,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
     private var nextRequest = 0L
     private val retryAfter = mutableMapOf<String, Long>()
     private val memory = LinkedHashMap<LyricsQuery, Entry>(24, .75f, true)
-    private data class Entry(val state: LyricsState, val until: Long, val offlineUntil: Long = 0)
+    private data class Entry(val state: LyricsState, val until: Long, val offlineUntil: Long = 0, val closeDuration: Boolean = true)
     @Serializable private data class Saved(val until: Long, val seconds: Int, val lyrics: Lyrics, val exact: Boolean = true)
 
     private fun file(query: LyricsQuery): File {
@@ -323,8 +323,9 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         val more = if (original.none(base::matches)) base.supplemental()?.let { search(it) }.orEmpty() else emptyList()
         val records = (original + more).distinctBy { it.id }
             .sortedWith(compareByDescending<LyricsRecord> { base.matches(it) }
-                .thenByDescending(base::exact).thenByDescending { it.hasWordSync }
-                .thenByDescending { it.hasSyncedLyrics }.thenBy { kotlin.math.abs(it.duration - base.seconds) })
+                .thenByDescending(base::exact).thenByDescending(base::near)
+                .thenByDescending { it.hasWordSync }.thenByDescending { it.hasSyncedLyrics }
+                .thenBy(base::distance))
             .take(20)
         if (until > System.currentTimeMillis()) {
             alternatives[base] = until to records
@@ -367,25 +368,39 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
                 }
                 if (failed && results.isEmpty()) throw IOException()
                 results.sortedWith(compareByDescending<LyricOption> { it.compatible }
-                    .thenByDescending { it.detail }.thenByDescending { base.exact(it.record) })
+                    .thenByDescending { it.detail }.thenByDescending { base.exact(it.record) }
+                    .thenBy { if (it.record.duration > 0) base.distance(it.record) else Double.MAX_VALUE })
             }
         }
+
+    private fun better(exact: Boolean, near: Boolean, detail: Int, current: LyricsState.Ready, close: Boolean) = when {
+        exact != current.exact -> exact
+        near != close -> near
+        else -> detail > current.lyrics.detail
+    }
 
     private suspend fun fetch(query: LyricsQuery): Entry {
         if (query.selection > 0) return fetchRecord(query)
         val first = fetchRecord(query)
         val ready = first.state as? LyricsState.Ready
-        if (first.state != LyricsState.Missing && (ready == null || ready.lyrics.detail >= 2)) return first
+        if (first.state != LyricsState.Missing && (ready == null ||
+            ready.exact && ready.lyrics.detail >= 2 && first.closeDuration)) return first
         // The automatic get can return a line-only release even when a word sync exists.
         // Keep that usable copy if the optional lookup is unavailable.
         return try {
             val alternate = searchLrc(query).firstOrNull { candidate ->
-                query.matches(candidate) && (ready == null || candidate.hasWordSync &&
-                    candidate.id != ready.lyrics.sourceId && (!ready.exact || query.exact(candidate)))
+                val detail = when {
+                    candidate.hasWordSync -> 2
+                    candidate.hasSyncedLyrics -> 1
+                    else -> 0
+                }
+                query.matches(candidate) && (ready == null || candidate.id != ready.lyrics.sourceId &&
+                    better(query.exact(candidate), query.near(candidate), detail, ready, first.closeDuration))
             } ?: return first
             val extra = fetchRecord(query.copy(selection = alternate.id))
             val detailed = extra.state as? LyricsState.Ready
-            if (ready == null || detailed != null && detailed.lyrics.detail > ready.lyrics.detail) extra else first
+            if (ready == null || detailed != null && better(detailed.exact, extra.closeDuration,
+                    detailed.lyrics.detail, ready, first.closeDuration)) extra else first
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if (ready == null) throw IOException() else first }
     }
@@ -450,7 +465,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         val state = if (record.instrumental) LyricsState.Instrumental
             else LyricsParser.parse(record)?.let { LyricsState.Ready(it.copy(sourceId = record.id), exact = query.exact(record)) } ?: LyricsState.Missing
         val expires = freshness(response, now)
-        return Entry(state, if (expires >= 0) minOf(expires, now + 6 * 3600_000) else now + 6 * 3600_000, expires)
+        return Entry(state, if (expires >= 0) minOf(expires, now + 6 * 3600_000) else now + 6 * 3600_000, expires, query.near(record))
     }
 
     private fun freshness(response: Response, now: Long): Long {

@@ -46,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 
 @Composable
@@ -153,7 +154,7 @@ private fun LyricsPage(
     var handled by remember { mutableIntStateOf(0) }
     val player = model.playback
     val tick = playerTick()
-    val moving = LocalMotion.current == Motion.NORMAL && state.playing && !state.buffering
+    val moving = LocalMotion.current == Motion.NORMAL && state.advancing
     var headerPx by remember { mutableIntStateOf(0) }
     var controlsPx by remember { mutableIntStateOf(0) }
     var screenBottom by remember { mutableFloatStateOf(0f) }
@@ -172,8 +173,7 @@ private fun LyricsPage(
                 PlayerArtwork(track, artwork, black, motion, Modifier.size(if (full) 34.dp else 44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     PlayerTitle(track.title, MaterialTheme.typography.titleMedium, motion)
-                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    PlayerTitle(track.artist, MaterialTheme.typography.bodyMedium.copy(color = colors.onSurfaceVariant), motion)
                 }
                 IconButton(toggleFull) {
                     if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
@@ -200,32 +200,36 @@ private fun LyricsPage(
                     val clock = remember(lyrics) { mutableLongStateOf(0L) }
                     val gap = remember(lyrics) { mutableIntStateOf(-1) }
                     if (lyrics.synced) {
-                        LaunchedEffect(lyrics, lifecycle, visible, state.playing, state.buffering, offset, jump, moving, style, wordEffects) {
+                        LaunchedEffect(lyrics, lifecycle, visible, offset, jump, moving, style.intervals, wordEffects) {
                             if (!visible) return@LaunchedEffect
                             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                                while (isActive) {
-                                    val ms = player.positionMs + offset
-                                    val index = lyrics.indexAt(ms)
-                                    val words = lyrics.lines.getOrNull(index)?.words.orEmpty()
-                                    active.intValue = index
-                                    clock.longValue = ms
-                                    val previous = if (index == -1) lyrics.previousAt(ms) else -1
-                                    val before = lyrics.lines.getOrNull(previous)
-                                    val after = lyrics.lines.getOrNull(previous + 1)
-                                    val stop = before?.end
-                                    gap.intValue = if (style.intervals && stop != null && after?.at != null &&
-                                        after.at - stop >= 2500 && before.backing.none { (it.end ?: stop) > ms }) previous else -1
-                                    // Always sample the player again after a wake-up, never advance a local clock.
-                                    if (state.buffering || !state.playing) {
-                                        delay(150)
-                                        continue
+                                player.positionChanges.collectLatest {
+                                    while (isActive) {
+                                        val ms = player.positionMs + offset
+                                        val index = lyrics.indexAt(ms)
+                                        val words = lyrics.lines.getOrNull(index)?.words.orEmpty()
+                                        active.intValue = index
+                                        clock.longValue = ms
+                                        val previous = if (index == -1) lyrics.previousAt(ms) else -1
+                                        val before = lyrics.lines.getOrNull(previous)
+                                        val after = lyrics.lines.getOrNull(previous + 1)
+                                        val stop = before?.end
+                                        gap.intValue = if (style.intervals && stop != null && after?.at != null &&
+                                            after.at - stop >= 2500 && before.backing.none { (it.end ?: stop) > ms }) previous else -1
+                                        // Always sample the player again after a wake-up, never advance a local clock.
+                                        if (!player.advancing) break
+                                        val detailed = words.isNotEmpty() || lyrics.lines.getOrNull(index)?.backing?.isNotEmpty() == true ||
+                                            before?.backing?.any { (it.end ?: 0L) > ms } == true
+                                        var next = ms + when {
+                                            moving && wordEffects && detailed -> 32L
+                                            detailed -> 65L
+                                            else -> 250L
+                                        }
+                                        words.firstOrNull { it.at > ms }?.let { next = minOf(next, it.at) }
+                                        lyrics.lines.getOrNull(index)?.end?.let { next = minOf(next, it) }
+                                        lyrics.lines.getOrNull(maxOf(index, previous) + 1)?.at?.let { if (it > ms) next = minOf(next, it) }
+                                        delay((next - ms).coerceAtLeast(8L))
                                     }
-                                    val detailed = words.isNotEmpty() || lyrics.lines.getOrNull(index)?.backing?.isNotEmpty() == true
-                                    var next = ms + if (moving && wordEffects && detailed) 32L else 65L
-                                    words.firstOrNull { it.at > ms }?.let { next = minOf(next, it.at) }
-                                    lyrics.lines.getOrNull(index)?.end?.let { next = minOf(next, it) }
-                                    lyrics.lines.getOrNull(maxOf(index, previous) + 1)?.at?.let { if (it > ms) next = minOf(next, it) }
-                                    delay((next - ms).coerceAtLeast(8L))
                                 }
                             }
                         }
@@ -237,12 +241,12 @@ private fun LyricsPage(
                         val follow = style.follow && !manual
                         val target = if (follow) maxOf(active.intValue, gap.intValue) else -1
                         val animate = LocalMotion.current == Motion.NORMAL
-                        LaunchedEffect(target, follow, jump, animate) {
+                        LaunchedEffect(target, follow, jump, animate, visible, list) {
+                            if (!visible) return@LaunchedEffect
                             val requested = handled != jump
                             handled = jump
                             if (!follow && !requested) return@LaunchedEffect
-                            val index = if (requested) lyrics.previousAt(player.positionMs + offset) else target
-                            if (index < 0 && player.positionMs + offset >= (lyrics.lines.first().at ?: 0L)) return@LaunchedEffect
+                            val index = if (requested || target < 0) lyrics.previousAt(player.positionMs + offset) else target
                             val destination = index.coerceAtLeast(0)
                             if (animate && kotlin.math.abs(destination - list.firstVisibleItemIndex) <= 5)
                                 list.animateScrollToItem(destination)
@@ -298,7 +302,7 @@ private fun LyricsPage(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (query != null) key(query) {
                     LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset,
-                        badge, { sheetTop = it }, { result = LyricsState.Loading; retry++ }) {
+                        badge, original?.sourceId, original?.source, { sheetTop = it }, { result = LyricsState.Loading; retry++ }) {
                         offset = it
                         manual = false
                     }

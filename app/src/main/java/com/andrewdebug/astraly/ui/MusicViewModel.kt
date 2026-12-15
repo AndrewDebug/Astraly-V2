@@ -20,6 +20,7 @@ import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
 import com.andrewdebug.astraly.data.LibraryOrder
 import com.andrewdebug.astraly.data.LibraryStore
+import com.andrewdebug.astraly.data.ListeningPeriod
 import com.andrewdebug.astraly.data.LyricSource
 import com.andrewdebug.astraly.data.isImport
 import com.andrewdebug.astraly.data.LyricsQuery
@@ -86,9 +87,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages
+    internal val statisticsEnabled = app.store.statisticsEnabled
+    internal val statsRevision = app.store.events.stats.revision
+    internal suspend fun musicReport(period: ListeningPeriod) =
+        app.store.events.stats.report(period, app.store.events.pendingHistory(app.store))
+    internal suspend fun weeklySummary(period: ListeningPeriod) =
+        app.store.events.stats.weekly(period, app.store.events.pendingHistory(app.store))
     internal val historyRevision = app.store.events.revision
     internal suspend fun history(filter: String, order: LibraryOrder, limit: Int) =
-        app.store.events.list(app.store.library.first().history, filter, order, limit)
+        app.store.events.list(app.store.events.pendingHistory(app.store), filter, order, limit)
     val library = combine(app.store.library, app.offline.available) { stored, available ->
         // Only count existing, completed files. Never delete metadata on a failed storage lookup.
         stored.copy(downloads = stored.downloads.filter { it.id in available })

@@ -114,7 +114,10 @@ internal fun Modifier.sungText(
             ((now - cue.at).toFloat() / (end - cue.at)).coerceIn(0f, 1f) else 1f
         val progress = if (style.progressive && motion) fraction else 1f
         val dy = if (style.lift && motion) -rise * sin(fraction * 3.141593f) else 0f
-        val glow = if (style.glow && fraction < 1f) shadow else null
+        val glow = if (style.glow && fraction < 1f) {
+            val strength = if (motion) (.35f + .65f * sin(fraction * 3.141593f)) * (1f - fraction * fraction) else 1f
+            shadow.copy(color = shadow.color.copy(alpha = shadow.color.alpha * strength))
+        } else null
         translate(top = dy) {
             clipPath(mask) {
                 if (progress < 1f) drawText(result, color = accent.copy(alpha = .52f))

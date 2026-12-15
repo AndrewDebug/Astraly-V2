@@ -60,6 +60,10 @@ class LibraryStore(context: Context) {
     }
 
     internal val events = ListeningHistory(context)
+    private val statisticsKey = booleanPreferencesKey("record_statistics")
+    internal val statisticsEnabled = store.data.map { it[statisticsKey] ?: true }
+        .catch { if (it is IOException) emit(false) else throw it }.distinctUntilChanged()
+    internal suspend fun recordStatistics(enabled: Boolean) { store.edit { it[statisticsKey] = enabled } }
 
     internal suspend fun removeHistory(event: PlayEvent?) {
         val last = events.remove(event, library.first().history)

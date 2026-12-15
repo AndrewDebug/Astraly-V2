@@ -7,7 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,7 +51,13 @@ internal fun AboutScreen(back: () -> Unit) {
                 Text("0.0.3 Orbit", color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 Text("Your music, your universe.", color = colors.onSurfaceVariant)
             }
-            Setting(Icons.Rounded.OpenInNew, "GitHub", "AndrewDebug/Astraly-V2",
+            SettingsSection("Orbit")
+            Text("Letras sincronizadas e importação de LRC e TTML, mixes personalizados, rádio, playlists inteligentes e Astraly Recap.",
+                Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
+            Text("As estatísticas são locais. O ajuste por palavra do LRCLIB é identificado como estimado quando não há marcações por palavra.",
+                Modifier.padding(horizontal = space.gutter, vertical = space.small),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Setting(Icons.AutoMirrored.Rounded.OpenInNew, "GitHub", "AndrewDebug/Astraly-V2",
                 Modifier.clickable { open("https://github.com/AndrewDebug/Astraly-V2") })
             Setting(Icons.Rounded.Lyrics, "Letras • LRCLIB", "Fonte das letras e termos de uso",
                 Modifier.clickable { open("https://lrclib.net/terms") })
@@ -64,7 +70,7 @@ internal fun AboutScreen(back: () -> Unit) {
         }
         items(credits) { (title, link) ->
             ListItem(headlineContent = { Text(title) },
-                trailingContent = { Icon(Icons.Rounded.OpenInNew, "Abrir projeto") },
+                trailingContent = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Abrir projeto") },
                 modifier = Modifier.clickable { open(link) })
         }
     }

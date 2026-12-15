@@ -3,6 +3,7 @@ package com.andrewdebug.astraly.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -171,8 +172,13 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
                             val height = visible.find { it.key == song.id }?.size ?: 68.dp.roundToPx()
                             if (from >= 0 && to in rows.indices && abs(shift) > height * .55f) {
                                 rows = rows.toMutableList().apply { add(to, removeAt(from)) }
-                                shift -= (to - from) * height
-                                if (visible.none { it.index == to + 1 }) scope.launch { list.scrollToItem(to.coerceAtLeast(1)) }
+                                val delta = (to - from) * height.toFloat()
+                                shift -= delta
+                                if (visible.none { it.index == to + 1 }) scope.launch {
+                                    // Scroll only one row and retain the pointer anchor.
+                                    val moved = list.scrollBy(delta)
+                                    if (held == song.id) shift += moved
+                                }
                             }
                         }
                     }, Alignment.Center) { Icon(Icons.Rounded.DragHandle, "Reordenar") }

@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -36,6 +36,7 @@ data class PlaybackState(
     val current: Track? = null,
     val upcoming: List<QueueItem> = emptyList(),
     val playing: Boolean = false,
+    val advancing: Boolean = false,
     val buffering: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
@@ -75,12 +76,22 @@ class Playback(private val app: Astraly) : Player.Listener {
     val state = mutableState.asStateFlow()
     // Read on the main thread only, at the cadence required by the visible lyrics.
     internal val positionMs: Long get() = player?.currentPosition?.coerceAtLeast(0) ?: 0L
-    val position = flow {
-        while (true) {
-            emit(positionMs)
+    private val positionEvents = MutableStateFlow(0L)
+    internal val positionChanges = positionEvents.asStateFlow()
+    internal val advancing get() = player?.isPlaying == true
+
+    // Seek and transport events wake both progress indicators, including while paused.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val position = positionChanges.transformLatest {
+        emit(positionMs)
+        while (advancing) {
             delay(350)
+            emit(positionMs)
         }
     }
+
+    private val meter = ListeningMeter(app)
+    internal fun clearStatistics() = meter.clear()
 
     private val snapshots = Channel<SessionSnapshot?>(Channel.CONFLATED)
     private var restoring = false
@@ -116,7 +127,7 @@ class Playback(private val app: Astraly) : Player.Listener {
         val tracks = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).entry?.track ?: return }
         snapshots.trySend(SessionSnapshot(tracks, exo.currentMediaItemIndex,
             if (exo.playbackState == Player.STATE_ENDED) 0 else exo.currentPosition.coerceAtLeast(0),
-            exo.repeatMode, exo.shuffleModeEnabled, if (exo.shuffleModeEnabled) exo.shuffledIndices() else emptyList()))
+            exo.repeatMode, exo.shuffleModeEnabled, if (exo.shuffleModeEnabled) exo.shuffledIndices() else emptyList(), meter.currentId))
     }
 
     private fun restore(exo: ExoPlayer) {
@@ -127,14 +138,18 @@ class Playback(private val app: Astraly) : Player.Listener {
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
             if (!restoring || player !== exo) return@launch
-            restoring = false
-            if (exo.mediaItemCount > 0 || exo.playWhenReady || saved == null) return@launch
+            if (exo.mediaItemCount > 0 || exo.playWhenReady || saved == null) {
+                restoring = false
+                return@launch
+            }
             exo.setMediaItems(saved.queue.map { it.mediaItem() }, saved.index, saved.position)
+            meter.restore(saved.listenId)
             exo.repeatMode = saved.repeat
             if (saved.shuffle) {
                 exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(saved.order.toIntArray(), Random.nextLong()))
                 exo.shuffleModeEnabled = true
             }
+            restoring = false
             // The existing toggle() prepares the player on explicit play only.
         }
     }
@@ -178,7 +193,8 @@ class Playback(private val app: Astraly) : Player.Listener {
                 if (it.container != "audio") append("\nContêiner · ${it.container.uppercase()}")
                 if (it.itag == null) append("\nArquivo offline")
                 else {
-                    append("\nFormato ${it.itag} · ${it.nominalKbps} kbps nominais")
+                    append("\nFormato ${it.itag}")
+                    if (it.nominalKbps > 0) append(" · ${it.nominalKbps} kbps nominais")
                     if (it.fallback) append("\nFormato alternativo após falha de reprodução")
                 }
             }
@@ -187,6 +203,7 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     fun attach(exo: ExoPlayer) {
         player = exo
+        meter.attach(exo)
         exo.addListener(this)
         restore(exo)
         pendingPlay?.invoke()
@@ -204,6 +221,7 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     fun detach() {
         saveSession()
+        meter.detach()
         restoreJob?.cancel()
         restoring = false
         checkpoint?.cancel()
@@ -215,6 +233,7 @@ class Playback(private val app: Astraly) : Player.Listener {
         player = null
         lastPlayed = null
         mutableState.value = PlaybackState()
+        positionEvents.value++
     }
 
     private fun persist(action: suspend () -> Unit) {
@@ -242,6 +261,8 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         val exo = this.player ?: return
+        if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) positionEvents.value++
         val entry = exo.currentMediaItem?.entry
         val current = entry?.track
         val attempts = entry?.active
@@ -253,13 +274,13 @@ class Playback(private val app: Astraly) : Player.Listener {
             entry.retry = attempts
             entry.active = null
             entry.details = null
-            mutableState.value = mutableState.value.copy(buffering = true, failed = false, audioLabel = null)
+            mutableState.value = mutableState.value.copy(buffering = true, advancing = false, failed = false, audioLabel = null)
             exo.prepare()
             return
         }
         if (exo.isPlaying && checkpoint == null) {
             checkpoint = app.scope.launch {
-                while (isActive) { delay(15_000); saveSession() }
+                while (isActive) { delay(15_000); meter.checkpoint(); saveSession() }
             }
         } else if (!exo.isPlaying) {
             checkpoint?.cancel()
@@ -275,6 +296,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             current = current,
             upcoming = exo.upcomingIndices().mapNotNull { i -> exo.getMediaItemAt(i).entry?.let { QueueItem(i, it.track) } },
             playing = exo.playWhenReady && !ended && exo.playbackState != Player.STATE_IDLE && exo.playerError == null,
+            advancing = exo.isPlaying,
             buffering = exo.playbackState == Player.STATE_BUFFERING,
             shuffle = exo.shuffleModeEnabled,
             repeat = exo.repeatMode,

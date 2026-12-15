@@ -133,7 +133,8 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     ) {
         val spacing = LocalSpacing.current
         val fontScale = LocalDensity.current.fontScale
-        val landscape = maxWidth >= 420.dp && maxWidth > maxHeight
+        // Reserve four 48 dp actions above the artwork, even in split screen.
+        val landscape = maxWidth >= 500.dp && maxWidth > maxHeight
         val compact = maxHeight < 560.dp || maxWidth < 350.dp || fontScale > 1.4f
         val inset = if (compact) spacing.medium else spacing.section
         val cover: @Composable () -> Unit = {
@@ -236,16 +237,13 @@ private fun PlayerControls(
                         motion
                     )
                 }
-                Text(
-                    when {
-                        state.failed -> "Falha ao reproduzir. Tente novamente."
-                        state.buffering -> "Carregando • ${track.artist}"
-                        else -> track.artist
-                    },
-                    modifier = if (state.failed) Modifier else Modifier.artistLink(track),
-                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (state.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (state.failed) {
+                    Text("Falha ao reproduzir. Tente novamente.", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error)
+                } else Box(Modifier.artistLink(track)) {
+                    PlayerTitle(if (state.buffering) "Carregando • ${track.artist}" else track.artist,
+                        MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant), motion)
+                }
             }
             FavoriteButton(model, track)
             DownloadButton(model, track)
