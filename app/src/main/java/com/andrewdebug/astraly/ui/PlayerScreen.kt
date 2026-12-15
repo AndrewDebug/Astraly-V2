@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -111,6 +112,12 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     val black = MaterialTheme.colorScheme.background == Color.Black
     val adaptive = !black && LocalAppearance.current.backdrop == PlayerBackdrop.ART
     val artwork = remember { PlayerArtworkState() }
+    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    val openLyrics = { lyricsOpen = true }
+    if (lyricsOpen) {
+        LyricsScreen(model, state, track, artwork) { lyricsOpen = false }
+        return
+    }
     val motion = playerMotionEnabled()
     val tick = playerTick()
     BoxWithConstraints(
@@ -158,7 +165,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 horizontalArrangement = Arrangement.spacedBy(spacing.section)
             ) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    PlayerHeader(back, queue, showTitle)
+                    PlayerHeader(back, queue, openLyrics, showTitle)
                     Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { cover() }
                 }
                 PlayerControls(model, state, track, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
@@ -170,6 +177,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar") }
                     Box(Modifier.weight(1f).height(48.dp), Alignment.Center) { cover() }
+                    IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
                     IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
                 }
                 PlayerControls(model, state, track, Modifier.fillMaxWidth(), true, motion, spacing.tiny)
@@ -185,7 +193,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = inset, vertical = spacing.small),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PlayerHeader(back, queue)
+                PlayerHeader(back, queue, openLyrics)
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { cover() }
                 PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact, motion, gap)
             }
@@ -194,13 +202,14 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
 }
 
 @Composable
-private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, showTitle: Boolean = true) {
+private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> Unit, showTitle: Boolean = true) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar", Modifier.size(30.dp)) }
         Text(
             if (showTitle) "Tocando agora" else "", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
+        IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
         IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
     }
 }

@@ -34,6 +34,17 @@ internal enum class Motion(val label: String) {
     OFF("Desativadas"), REDUCED("Reduzidas"), NORMAL("Normais")
 }
 
+internal data class LyricsStyle(
+    val size: Int = 28,
+    val centered: Boolean = false,
+    val motion: Motion = Motion.NORMAL,
+    val accent: Boolean = true,
+    val opacity: Int = 54,
+    val blur: Boolean = false,
+    val black: Boolean = false,
+    val follow: Boolean = true
+)
+
 internal data class Appearance(
     val theme: ThemeMode = ThemeMode.DARK,
     val palette: Palette = Palette.NEBULA,
@@ -44,7 +55,8 @@ internal data class Appearance(
     val gestures: Boolean = true,
     val haptics: Boolean = true,
     val codec: Boolean = true,
-    val motion: Motion = Motion.NORMAL
+    val motion: Motion = Motion.NORMAL,
+    val lyrics: LyricsStyle = LyricsStyle()
 )
 
 // Store stable names, never ordinal positions. Keep the legacy flag readable both ways.
@@ -62,6 +74,14 @@ internal object AppearanceKeys {
     private val haptics = booleanPreferencesKey("player_haptics")
     private val codec = booleanPreferencesKey("player_codec")
     private val motion = stringPreferencesKey("motion")
+    private val size = intPreferencesKey("lyrics_size")
+    private val centered = booleanPreferencesKey("lyrics_centered")
+    private val lyricsMotion = stringPreferencesKey("lyrics_motion")
+    private val accent = booleanPreferencesKey("lyrics_accent")
+    private val opacity = intPreferencesKey("lyrics_opacity")
+    private val soften = booleanPreferencesKey("lyrics_blur")
+    private val black = booleanPreferencesKey("lyrics_black")
+    private val follow = booleanPreferencesKey("lyrics_follow")
 
     private inline fun <reified T : Enum<T>> String?.choice(fallback: T) =
         enumValues<T>().firstOrNull { it.name == this } ?: fallback
@@ -76,7 +96,13 @@ internal object AppearanceKeys {
             backdrop = p[backdrop].choice(PlayerBackdrop.ART),
             waves = p[waves] ?: true, gestures = p[gestures] ?: true,
             haptics = p[haptics] ?: true, codec = p[codec] ?: true,
-            motion = p[motion].choice(Motion.NORMAL)
+            motion = p[motion].choice(Motion.NORMAL),
+            lyrics = LyricsStyle(
+                size = (p[size] ?: 28).coerceIn(18, 42), centered = p[centered] ?: false,
+                motion = p[lyricsMotion].choice(Motion.NORMAL), accent = p[accent] ?: true,
+                opacity = (p[opacity] ?: 54).coerceIn(35, 85), blur = p[soften] ?: false,
+                black = p[black] ?: false, follow = p[follow] ?: true
+            )
         )
     }
 
@@ -94,5 +120,13 @@ internal object AppearanceKeys {
         p[haptics] = value.haptics
         p[codec] = value.codec
         p[motion] = value.motion.name
+        p[size] = value.lyrics.size
+        p[centered] = value.lyrics.centered
+        p[lyricsMotion] = value.lyrics.motion.name
+        p[accent] = value.lyrics.accent
+        p[opacity] = value.lyrics.opacity
+        p[soften] = value.lyrics.blur
+        p[black] = value.lyrics.black
+        p[follow] = value.lyrics.follow
     }
 }

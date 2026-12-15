@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.andrewdebug.astraly.data.*
 import kotlin.math.roundToInt
 
@@ -107,6 +108,7 @@ internal fun AppearanceScreen(model: MusicViewModel, back: () -> Unit) {
             model.customize { copy(codec = it) }
         }
 
+        LyricsSettings(model, value.lyrics)
         SettingsSection("Animações")
         Choices(Motion.entries, value.motion, { it.label }) { model.customize { copy(motion = it) } }
         TextButton({ reset = true }, Modifier.align(Alignment.CenterHorizontally).padding(top = spacing.large)) {
@@ -132,6 +134,46 @@ internal fun AppearanceScreen(model: MusicViewModel, back: () -> Unit) {
         },
         dismissButton = { TextButton({ reset = false }) { Text("Cancelar") } }
     )
+}
+
+@Composable
+private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
+    fun update(change: LyricsStyle.() -> LyricsStyle) = model.customize { copy(lyrics = lyrics.change()) }
+    var size by remember(style.size) { mutableIntStateOf(style.size) }
+    var opacity by remember(style.opacity) { mutableIntStateOf(style.opacity) }
+    SettingsSection("Letras")
+    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
+        val alignment = if (style.centered) TextAlign.Center else TextAlign.Start
+        Text("Astraly", Modifier.fillMaxWidth(), textAlign = alignment,
+            style = MaterialTheme.typography.headlineLarge, fontSize = size.sp, lineHeight = (size * 1.25f).sp,
+            color = if (style.accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Text("Your music, your universe.", Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            textAlign = alignment, fontSize = size.sp, lineHeight = (size * 1.25f).sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = opacity / 100f))
+        Adjust("Tamanho da fonte", size, 18..42, " sp", { size = it }) { update { copy(size = it) } }
+        Adjust("Opacidade dos demais versos", opacity, 35..85, "%", { opacity = it }) { update { copy(opacity = it) } }
+        Text("Alinhamento", style = MaterialTheme.typography.titleSmall)
+    }
+    Choices(listOf(false, true), style.centered, { if (it) "Centro" else "Esquerda" }) {
+        update { copy(centered = it) }
+    }
+    Text("Animações das letras", Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),
+        style = MaterialTheme.typography.titleSmall)
+    Choices(Motion.entries, style.motion, { it.label }) { update { copy(motion = it) } }
+    Toggle(Icons.Rounded.Highlight, "Destacar verso atual", "Usar a cor da paleta", style.accent) {
+        update { copy(accent = it) }
+    }
+    if (Build.VERSION.SDK_INT >= 31) {
+        Toggle(Icons.Rounded.BlurOn, "Desfoque suave", "Apenas nos versos inativos", style.blur) {
+            update { copy(blur = it) }
+        }
+    }
+    Toggle(Icons.Rounded.DarkMode, "Fundo AMOLED", "Preto no lugar das cores da capa", style.black) {
+        update { copy(black = it) }
+    }
+    Toggle(Icons.Rounded.Sync, "Rolagem automática", "Acompanhar o verso atual", style.follow) {
+        update { copy(follow = it) }
+    }
 }
 
 @Composable

@@ -1,0 +1,214 @@
+package com.andrewdebug.astraly.data
+
+import java.text.Normalizer
+import kotlin.math.abs
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class WordCue(val at: Long, val through: Int)
+
+@Serializable
+internal data class Verse(
+    val text: String, val at: Long? = null, val end: Long? = null,
+    val words: List<WordCue> = emptyList()
+)
+
+@Serializable
+internal data class Lyrics(val lines: List<Verse>) {
+    val synced get() = lines.firstOrNull()?.at != null
+
+    // Upper bound also works before the first line and after a backward seek.
+    fun indexAt(ms: Long): Int {
+        if (!synced) return -1
+        var low = 0
+        var high = lines.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (requireNotNull(lines[mid].at) <= ms) low = mid + 1 else high = mid
+        }
+        val index = low - 1
+        val end = lines.getOrNull(index)?.end
+        return if (end != null && ms >= end) -1 else index
+    }
+}
+
+@Serializable
+internal data class LyricsRecord(
+    val trackName: String, val artistName: String, val albumName: String = "",
+    val duration: Double, val instrumental: Boolean = false,
+    val syncedLyrics: String? = null, val plainLyrics: String? = null,
+    val hasWordSync: Boolean = false, val lyricsfile: String? = null
+)
+
+private val separators = Regex("""[^\p{L}\p{N}]+""")
+private val mediaLabel = Regex("""(?i)\s*[\[(](?:official\s+)?(?:music video|audio|video|lyric video|lyrics|visualizer)[\])]\s*$""")
+private val version = Regex("""\b(live|ao vivo|en vivo|acoustic|acustic[oa]|remaster\w*|unplugged|demo|remix|edit|karaoke|instrumental)\b""")
+private fun String.normal() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
+    .replace(Regex("""\p{M}+"""), "").replace(separators, " ").trim()
+
+internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int) {
+    fun matches(record: LyricsRecord): Boolean {
+        if (!record.duration.isFinite() || abs(record.duration - seconds) > 2) return false
+        // Preserve edition qualifiers, venues and dates. Never remove them to force a hit.
+        if (artist.normal() != record.artistName.normal() || title.normal() != record.trackName.normal()) return false
+        if (album.isNotBlank()) return album.normal() == record.albumName.normal()
+        val tags = version.findAll(title.normal()).map { it.value }.toSet()
+        return version.findAll(record.albumName.normal()).all { it.value in tags }
+    }
+
+    companion object {
+        fun from(track: Track, duration: Long): LyricsQuery? {
+            val artist = track.artist.removeSuffix(" - Topic").trim()
+            var title = track.title.replace(mediaLabel, "").trim()
+            val prefix = title.substringBefore(" - ")
+            if (" - " in title && prefix.normal() == artist.normal()) title = title.substringAfter(" - ").trim()
+            val seconds = (duration + 500L) / 1000
+            if (artist.normal().isEmpty() || title.normal().isEmpty() || seconds !in 1L..3600L) return null
+            return LyricsQuery(track.id, title, artist, track.album.orEmpty().trim(), seconds.toInt())
+        }
+    }
+}
+
+internal object LyricsParser {
+    private val time = Regex("""\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
+    private val wordTime = Regex("""<(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?>""")
+    private val shift = Regex("""(?i)\[offset:\s*([+-]?\d+)\s*]""")
+    private fun millis(tag: MatchResult, offset: Long): Long {
+        val (_, minutes, seconds, fraction) = tag.groupValues
+        return ((minutes.toLong() * 60 + seconds.toLong()) * 1000 +
+            fraction.padEnd(3, '0').toLong() - offset).coerceAtLeast(0)
+    }
+
+    fun parse(record: LyricsRecord): Lyrics? {
+        if (record.instrumental) return null
+        val limit = (record.duration * 1000).toLong() + 2000
+        val lrc = record.syncedLyrics.orEmpty()
+        val offset = shift.find(lrc)?.groupValues?.get(1)?.toIntOrNull()?.toLong() ?: 0
+        val lines = mutableListOf<Verse>()
+        for (raw in lrc.lineSequence()) {
+            val line = raw.trim().removePrefix("\uFEFF")
+            var pos = 0
+            val tags = mutableListOf<Long>()
+            while (pos < line.length) {
+                val tag = time.matchAt(line, pos) ?: break
+                tags += millis(tag, offset)
+                pos = tag.range.last + 1
+                if (tags.size > 64) return null
+            }
+            if (tags.isEmpty()) continue
+            val body = line.substring(pos).trim()
+            val text = wordTime.replace(body, "").trimEnd()
+            val words = mutableListOf<WordCue>()
+            var removed = 0
+            var start: Long? = null
+            for (tag in wordTime.findAll(body)) {
+                val through = (tag.range.first - removed).coerceAtMost(text.length)
+                if (start != null && through > (words.lastOrNull()?.through ?: 0)) words += WordCue(start, through)
+                start = millis(tag, offset)
+                removed += tag.value.length
+            }
+            if (start != null && text.length > (words.lastOrNull()?.through ?: 0)) words += WordCue(start, text.length)
+            tags.forEach { at ->
+                if (at <= limit) lines += Verse(text, at, words = words.takeIf {
+                    tags.size == 1 && valid(it, at, limit)
+                }.orEmpty())
+            }
+            if (lines.size > 4000) return null
+        }
+        // Lyricsfile words use absolute milliseconds. Only accept words that reconstruct
+        // the exact line; unsupported YAML falls back to the provider's LRC.
+        if (record.hasWordSync && !record.lyricsfile.isNullOrBlank()) {
+            val detailed = wordLines(record.lyricsfile, limit)
+            if (lines.isEmpty()) lines.addAll(detailed)
+            else {
+                val byText = detailed.groupBy { it.text }
+                for ((i, line) in lines.withIndex()) {
+                    val matching = byText[line.text]?.singleOrNull { abs(it.at!! - line.at!!) <= 10 }
+                    if (matching != null) lines[i] = matching
+                }
+            }
+        }
+        if (lines.any { it.text.isNotBlank() }) {
+            val ordered = lines.sortedBy { it.at }
+            val verses = mutableListOf<Verse>()
+            for (line in ordered) {
+                if (line.text.isBlank()) {
+                    val last = verses.lastOrNull() ?: continue
+                    if (last.end == null && last.at!! < line.at!!) verses[verses.lastIndex] = last.copy(end = line.at)
+                } else verses += line
+            }
+            return Lyrics(verses)
+        }
+        val plain = record.plainLyrics.orEmpty().trim().lineSequence().take(4001).map { Verse(it.trim()) }.toList()
+        return if (plain.size <= 4000 && plain.any { it.text.isNotEmpty() }) Lyrics(plain) else null
+    }
+
+    private fun valid(words: List<WordCue>, at: Long, limit: Long) =
+        words.isNotEmpty() && words.first().at >= at && words.last().at <= limit &&
+            words.zipWithNext().all { (a, b) -> a.at <= b.at && a.through < b.through }
+
+    // Read only flat text/time scalars in the Lyricsfile 1.0 block sequences.
+    // No object construction, aliases, custom YAML tags or external references.
+    private fun wordLines(yaml: String, limit: Long): List<Verse> {
+        val result = mutableListOf<Verse>()
+        var lineIndent = -1
+        var inWords = false
+        var text = ""
+        var start: Long? = null
+        var end: Long? = null
+        var word = ""
+        var wordStart: Long? = null
+        val joined = StringBuilder()
+        val words = mutableListOf<WordCue>()
+        fun finishWord() {
+            if (word.isNotEmpty()) {
+                joined.append(word)
+                words += WordCue(wordStart ?: -1, joined.length)
+            }
+            word = ""
+            wordStart = null
+        }
+        fun finishLine() {
+            finishWord()
+            val at = start
+            val until = end?.takeIf { at != null && it > at && it <= limit }
+            if (at != null && at in 0..limit && text.isNotBlank() && text == joined.toString() &&
+                valid(words, at, until ?: limit)) result += Verse(text, at, until, words.toList())
+            text = ""
+            start = null
+            end = null
+            inWords = false
+            words.clear()
+            joined.clear()
+        }
+        for (raw in yaml.lineSequence().dropWhile { it.trimEnd() != "lines:" }.drop(1)) {
+            val row = raw.trim()
+            if (row.isEmpty() || row.startsWith('#')) continue
+            val indent = raw.indexOfFirst { !it.isWhitespace() }
+            if (indent == 0 && !row.startsWith("- ")) break
+            if (row.startsWith("- ")) {
+                if (lineIndent < 0) lineIndent = indent
+                if (indent == lineIndent) finishLine() else if (inWords) finishWord()
+            }
+            val key = row.removePrefix("- ").substringBefore(':')
+            val value = row.substringAfter(':', "").trim()
+            when (key) {
+                "words" -> inWords = true
+                "start_ms" -> if (inWords) wordStart = value.toLongOrNull() else start = value.toLongOrNull()
+                "end_ms" -> if (!inWords) end = value.toLongOrNull()
+                "text" -> {
+                    val decoded = when {
+                        value.startsWith("'") -> value.removeSurrounding("'").replace("''", "'")
+                        value.startsWith('"') -> runCatching { Json.decodeFromString<String>(value) }.getOrDefault("")
+                        else -> value
+                    }
+                    if (inWords) word = decoded else text = decoded
+                }
+            }
+            if (result.size > 4000) return emptyList()
+        }
+        finishLine()
+        return result
+    }
+}

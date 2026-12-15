@@ -1,0 +1,282 @@
+package com.andrewdebug.astraly.ui
+
+import android.app.Activity
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.andrewdebug.astraly.data.*
+import com.andrewdebug.astraly.playback.PlaybackState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
+@Composable
+internal fun LyricsScreen(
+    model: MusicViewModel, state: PlaybackState, track: Track, artwork: PlayerArtworkState,
+    close: () -> Unit
+) {
+    val appearance = LocalAppearance.current
+    val style = appearance.lyrics
+    var full by rememberSaveable { mutableStateOf(false) }
+    BackHandler { if (full) full = false else close() }
+    val scheme = appearanceScheme(appearance, forceBlack = style.black)
+    val motion = when {
+        !playerMotionEnabled() || style.motion == Motion.OFF -> Motion.OFF
+        LocalMotion.current == Motion.REDUCED || style.motion == Motion.REDUCED -> Motion.REDUCED
+        else -> Motion.NORMAL
+    }
+    LyricsSystemBars(full, scheme.background.luminance() > .5f)
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalMotion provides motion, LocalGlassSource provides rememberGlassSource()) {
+            key(track.id) {
+                LyricsPage(model, state, track, artwork, style, full, { full = !full }, close)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSystemBars(full: Boolean, light: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, full, light) {
+        val window = (view.context as? Activity)?.window ?: return@DisposableEffect onDispose {}
+        val bars = WindowCompat.getInsetsController(window, view)
+        val status = bars.isAppearanceLightStatusBars
+        val navigation = bars.isAppearanceLightNavigationBars
+        val behavior = bars.systemBarsBehavior
+        bars.isAppearanceLightStatusBars = light
+        bars.isAppearanceLightNavigationBars = light
+        if (full) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (full) bars.show(WindowInsetsCompat.Type.systemBars())
+            bars.systemBarsBehavior = behavior
+            bars.isAppearanceLightStatusBars = status
+            bars.isAppearanceLightNavigationBars = navigation
+        }
+    }
+}
+
+@Composable
+private fun LyricsPage(
+    model: MusicViewModel, state: PlaybackState, track: Track, artwork: PlayerArtworkState,
+    style: LyricsStyle, full: Boolean, toggleFull: () -> Unit, close: () -> Unit
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val visible = LocalTabVisible.current
+    val query = remember(track, state.duration) { LyricsQuery.from(track, state.duration.takeIf { it > 0 } ?: track.durationMs) }
+    var result by remember(query) { mutableStateOf<LyricsState>(LyricsState.Loading) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(query, retry, visible, lifecycle) {
+        if (!visible) return@LaunchedEffect
+        if (query == null) {
+            result = LyricsState.Missing
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (result is LyricsState.Ready || result is LyricsState.Instrumental) return@repeatOnLifecycle
+            result = LyricsState.Loading
+            delay(250)
+            result = model.lyricsFor(query, retry > 0)
+        }
+    }
+    val colors = MaterialTheme.colorScheme
+    val black = colors.background == Color.Black
+    val motion = LocalMotion.current != Motion.OFF
+    val spacing = LocalSpacing.current
+    val lyrics = (result as? LyricsState.Ready)?.lyrics
+    val list = rememberLazyListState()
+    var manual by rememberSaveable(style.follow) { mutableStateOf(false) }
+    var jump by remember { mutableIntStateOf(0) }
+    var handled by remember { mutableIntStateOf(0) }
+    val player = model.playback
+    val tick = playerTick()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
+            .playerBackground(artwork, black, motion)
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
+                PlayerArtwork(track, artwork, black, motion, Modifier.size(if (full) 34.dp else 44.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    PlayerTitle(track.title, MaterialTheme.typography.titleMedium, motion)
+                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                IconButton(toggleFull) {
+                    if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
+                    else Icon(Icons.Rounded.Fullscreen, "Tela cheia")
+                }
+            }
+            BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f), Alignment.Center) {
+                if (lyrics == null) {
+                    LyricsMessage(result) { retry++ }
+                } else {
+                    val active = remember(lyrics) { mutableIntStateOf(-1) }
+                    val through = remember(lyrics) { mutableIntStateOf(0) }
+                    if (lyrics.synced) {
+                        LaunchedEffect(lyrics, lifecycle, visible, state.playing) {
+                            if (!visible) return@LaunchedEffect
+                            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                while (isActive) {
+                                    val ms = player.positionMs
+                                    val index = lyrics.indexAt(ms)
+                                    val words = lyrics.lines.getOrNull(index)?.words.orEmpty()
+                                    active.intValue = index
+                                    through.intValue = words.lastOrNull { it.at <= ms }?.through ?: 0
+                                    delay(if (!state.playing) 250L else if (words.isEmpty()) 100L else 50L)
+                                }
+                            }
+                        }
+                        LaunchedEffect(list) {
+                            list.interactionSource.interactions.collect {
+                                if (it is DragInteraction.Start) manual = true
+                            }
+                        }
+                        val follow = style.follow && !manual
+                        val target = if (follow) active.intValue else -1
+                        val animate = LocalMotion.current == Motion.NORMAL
+                        LaunchedEffect(target, follow, jump, animate) {
+                            val requested = handled != jump
+                            handled = jump
+                            if (!follow && !requested) return@LaunchedEffect
+                            val index = if (requested) lyrics.indexAt(player.positionMs) else target
+                            if (index < 0 && player.positionMs >= (lyrics.lines.first().at ?: 0L)) return@LaunchedEffect
+                            val destination = index.coerceAtLeast(0)
+                            if (animate && kotlin.math.abs(destination - list.firstVisibleItemIndex) <= 5)
+                                list.animateScrollToItem(destination)
+                            else list.scrollToItem(destination)
+                        }
+                    }
+                    val pad = if (lyrics.synced) (maxHeight - 88.dp).coerceAtLeast(0.dp) * .32f else spacing.large
+                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(
+                        top = pad, bottom = if (lyrics.synced) maxHeight - pad else 116.dp,
+                        start = spacing.gutter, end = spacing.gutter
+                    )) {
+                        itemsIndexed(lyrics.lines) { index, verse ->
+                            val selected = index == active.intValue
+                            VerseText(verse, style, selected, if (selected) through.intValue else 0, manual) {
+                                if (player.state.value.current?.id == track.id && verse.at != null) {
+                                    tick()
+                                    manual = false
+                                    player.seek(verse.at)
+                                    jump++
+                                }
+                            }
+                        }
+                        item {
+                            Text(if (lyrics.synced) "LRCLIB" else "LRCLIB • Letra sem sincronização",
+                                Modifier.padding(vertical = 20.dp), color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+        GlassPanel(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+            .padding(horizontal = spacing.medium, vertical = if (full) 8.dp else 16.dp)
+            .widthIn(max = 360.dp).fillMaxWidth(), CircleShape, raised = true) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                PlayButton(player, state, motion = motion)
+                IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                if (lyrics?.synced == true && (manual || !style.follow)) {
+                    FilledTonalIconButton({ manual = false; jump++ }) {
+                        Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, through: Int, manual: Boolean, seek: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val inactive = verse.at != null && !selected
+    val accent = if (style.accent) colors.primary else colors.onSurface
+    val target = when {
+        inactive -> colors.onSurface.copy(alpha = style.opacity / 100f)
+        selected -> accent
+        else -> colors.onSurface
+    }
+    val duration = when (LocalMotion.current) {
+        Motion.OFF -> 0
+        Motion.REDUCED -> 90
+        Motion.NORMAL -> 230
+    }
+    val color by animateColorAsState(target, tween(duration), label = "Verso")
+    val soften = inactive && !manual && style.blur && Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null
+    val text = remember(verse, selected, through, accent) {
+        buildAnnotatedString {
+            append(verse.text)
+            if (selected && verse.words.isNotEmpty() && through < length)
+                addStyle(SpanStyle(color = accent.copy(alpha = .57f)), through, length)
+        }
+    }
+    Text(text, Modifier.fillMaxWidth()
+        .then(if (verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
+            else Modifier)
+        .heightIn(min = 48.dp).padding(vertical = 10.dp)
+        .then(if (soften) Modifier.blur(.85.dp) else Modifier),
+        style = MaterialTheme.typography.headlineMedium, fontSize = style.size.sp, lineHeight = (style.size * 1.27f).sp,
+        fontWeight = FontWeight.Bold, textAlign = if (style.centered) TextAlign.Center else TextAlign.Start,
+        color = color)
+}
+
+@Composable
+private fun LyricsMessage(state: LyricsState, retry: () -> Unit) {
+    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter).padding(bottom = 80.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (state is LyricsState.Loading) {
+            if (LocalMotion.current == Motion.NORMAL) CircularProgressIndicator(Modifier.size(28.dp))
+            else Text("Buscando letra…")
+        } else {
+            AstralyStar(Modifier.size(36.dp))
+            Text(when (state) {
+                is LyricsState.Error -> state.message
+                LyricsState.Instrumental -> "Faixa instrumental"
+                else -> "Letra indisponível para esta gravação."
+            }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            if (state is LyricsState.Error || state == LyricsState.Missing)
+                TextButton(retry) { Text("Tentar novamente") }
+        }
+    }
+}

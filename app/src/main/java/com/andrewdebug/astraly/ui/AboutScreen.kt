@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,11 +48,13 @@ internal fun AboutScreen(back: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(space.small)) {
                 AstralyStar(Modifier.size(72.dp))
                 Text("Astraly", style = MaterialTheme.typography.headlineMedium)
-                Text("0.0.2 Nebula", color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                Text("0.0.3 Orbit", color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 Text("Your music, your universe.", color = colors.onSurfaceVariant)
             }
             Setting(Icons.Rounded.OpenInNew, "GitHub", "AndrewDebug/Astraly-V2",
                 Modifier.clickable { open("https://github.com/AndrewDebug/Astraly-V2") })
+            Setting(Icons.Rounded.Lyrics, "Letras • LRCLIB", "Fonte das letras e termos de uso",
+                Modifier.clickable { open("https://lrclib.net/terms") })
             Text("O repositório não declara uma licença para o aplicativo.",
                 Modifier.padding(horizontal = space.gutter, vertical = space.small),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

@@ -21,6 +21,8 @@ import com.andrewdebug.astraly.data.HomeFeed
 import com.andrewdebug.astraly.data.Library
 import com.andrewdebug.astraly.data.LibraryOrder
 import com.andrewdebug.astraly.data.LibraryStore
+import com.andrewdebug.astraly.data.LyricsQuery
+import com.andrewdebug.astraly.data.LyricsRepository
 import com.andrewdebug.astraly.data.MusicCatalog
 import com.andrewdebug.astraly.data.OfflineAlbum
 import com.andrewdebug.astraly.data.Results
@@ -34,6 +36,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
@@ -55,6 +59,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var controller: MediaController? = null
     val playback = app.playback
     val covers = app.offline.covers
+    private val lyrics = LyricsRepository(app.http, application.noBackupFilesDir.resolve("lyrics"))
+    internal suspend fun lyricsFor(query: LyricsQuery, retry: Boolean) =
+        lyrics.get(query, query.id in app.offline.available.value, retry)
     val settings = app.settings
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
@@ -83,6 +90,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         connect()
         save { app.offline.recover() }
+        // Observe completed additions only. Never scan the existing library over the network
+        // at startup or block an audio worker on the availability of lyrics.
+        viewModelScope.launch(Dispatchers.IO) {
+            var previous: Set<String>? = null
+            app.store.library.map { it.downloads }.distinctUntilChanged().collect { tracks ->
+                val known = previous
+                previous = tracks.mapTo(hashSetOf()) { it.id }
+                if (known != null) for (track in tracks) {
+                    if (track.id in known) continue
+                    val query = LyricsQuery.from(track, track.durationMs) ?: continue
+                    lyrics.get(query, downloaded = true)
+                }
+            }
+        }
     }
 
     private fun connect() {

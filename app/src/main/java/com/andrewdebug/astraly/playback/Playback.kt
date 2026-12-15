@@ -68,9 +68,11 @@ class Playback(private val app: Astraly) : Player.Listener {
     private var lastPlayed: QueueEntry? = null
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
+    // Read on the main thread only, at the cadence required by the visible lyrics.
+    internal val positionMs: Long get() = player?.currentPosition?.coerceAtLeast(0) ?: 0L
     val position = flow {
         while (true) {
-            emit(player?.currentPosition?.coerceAtLeast(0) ?: 0L)
+            emit(positionMs)
             delay(350)
         }
     }
