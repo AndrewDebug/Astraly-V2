@@ -11,6 +11,8 @@ import androidx.media3.exoplayer.source.ShuffleOrder
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Artwork
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.RadioSeed
+import com.andrewdebug.astraly.data.catalogOrNull
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -42,6 +44,7 @@ data class PlaybackState(
     val audioInfo: String? = null,
     val failed: Boolean = false,
     val hasNext: Boolean = false,
+    val radio: String? = null,
 )
 
 internal data class AudioDetails(
@@ -65,6 +68,8 @@ class Playback(private val app: Astraly) : Player.Listener {
     private var pendingPlay: (() -> Unit)? = null
     private var timer: Job? = null
     private var continuation: Job? = null
+    private class Station(val seed: RadioSeed, val used: MutableSet<String>, var round: Int = 1)
+    private var station: Station? = null
     private var lastPlayed: QueueEntry? = null
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
@@ -205,6 +210,7 @@ class Playback(private val app: Astraly) : Player.Listener {
         checkpoint = null
         timer?.cancel()
         continuation?.cancel()
+        station = null
         player?.removeListener(this)
         player = null
         lastPlayed = null
@@ -229,6 +235,8 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        continuation?.cancel()
+        if (mediaItem == null) station = null
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) lastPlayed = null
     }
 
@@ -274,44 +282,84 @@ class Playback(private val app: Astraly) : Player.Listener {
             audioLabel = audio?.first, audioInfo = audio?.second,
             failed = exo.playerError != null,
             hasNext = exo.hasNextMediaItem(),
+            radio = station?.seed?.name,
         )
         if (current != null && exo.isPlaying && lastPlayed !== entry) {
             lastPlayed?.active = null
             lastPlayed = entry
             persist { app.store.played(current) }
         }
-        if (ended && current != null && exo.playWhenReady && app.settings.value.autoplay &&
-            events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && !exo.hasNextMediaItem()
-        ) continueAfter(current, exo)
+        val radio = station
+        if (entry == null || !exo.playWhenReady || exo.repeatMode != Player.REPEAT_MODE_OFF || exo.playerError != null) {
+            continuation?.cancel()
+            return
+        }
+        val atEnd = ended && !exo.hasNextMediaItem() && events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)
+        val replenish = radio != null && exo.isPlaying && mutableState.value.upcoming.size <= 1 &&
+            events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
+        if ((replenish || atEnd && (radio != null || app.settings.value.autoplay)) &&
+            continuation?.isActive != true) continueAfter(entry, exo, radio)
     }
 
-    private fun continueAfter(track: Track, exo: ExoPlayer) {
-        continuation?.cancel()
+    private fun continueAfter(entry: QueueEntry, exo: ExoPlayer, radio: Station?) {
+        val ids = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId }
+        val seed = radio?.seed ?: RadioSeed(entry.track)
+        val deadline = app.settings.value.sleepUntil
         continuation = app.scope.launch {
-            val seen = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId }.toSet()
-            val library = app.store.library.first()
-            val local = library.downloads.filterNot { it.id in seen }
-            val suggestions = if (library.downloads.any { it.id == track.id } && local.isNotEmpty()) {
-                local.shuffled()
-            } else {
-                try {
-                    app.catalog.search(track.artist.ifBlank { track.title }).tracks
-                        .filterNot { it.id in seen }
-                        .ifEmpty { app.catalog.trending().filterNot { it.id in seen } }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) { local }
-            }
-            if (exo.playbackState != Player.STATE_ENDED || !exo.playWhenReady ||
-                !app.settings.value.autoplay || exo.currentMediaItem?.mediaId != track.id) return@launch
+            val suggestions = catalogOrNull {
+                val library = app.store.library.first()
+                val blocked = ids.toSet() + radio?.used.orEmpty()
+                app.discovery.next(seed, library, blocked, radio?.round ?: 0)
+            }.orEmpty()
+            val settings = app.settings.value
+            if (player !== exo || station !== radio || exo.currentMediaItem?.entry !== entry ||
+                !exo.playWhenReady || exo.repeatMode != Player.REPEAT_MODE_OFF || exo.playerError != null ||
+                (radio == null && !settings.autoplay) ||
+                (deadline > 0 && deadline <= System.currentTimeMillis()) ||
+                (settings.sleepUntil > 0 && settings.sleepUntil <= System.currentTimeMillis()) ||
+                ids.size != exo.mediaItemCount || ids.indices.any { exo.getMediaItemAt(it).mediaId != ids[it] }
+            ) return@launch
+            val ended = exo.playbackState == Player.STATE_ENDED && !exo.hasNextMediaItem()
+            if (!ended && (radio == null || !exo.isPlaying)) return@launch
             if (suggestions.isEmpty()) {
-                app.messages.tryEmit("Não há mais recomendações disponíveis")
+                if (ended) app.messages.tryEmit("Não há mais recomendações disponíveis")
                 return@launch
             }
-            val start = exo.mediaItemCount
-            exo.addMediaItems(suggestions.take(5).map { it.mediaItem() })
-            playIndex(start)
+            val start = ids.size
+            val order = if (exo.shuffleModeEnabled) exo.shuffledIndices() else null
+            radio?.let { station ->
+                station.round++
+                station.used.addAll(suggestions.map { it.id })
+            }
+            exo.addMediaItems(suggestions.map { it.mediaItem() })
+            if (order != null) {
+                val extra = (start until exo.mediaItemCount).shuffled()
+                exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder((order + extra).toIntArray(), Random.nextLong()))
+                if (ended) playIndex(extra.first())
+            } else if (ended) playIndex(start)
         }
+    }
+
+    // Only the confirmed radio action replaces the queue. Create tagged entries in
+    // the service process just like playAll; the connected controller starts playback.
+    internal fun startRadio(seed: RadioSeed, tracks: List<Track>, controller: Player) {
+        if (tracks.isEmpty()) return
+        continuation?.cancel()
+        withPlayer {
+            station = Station(seed, tracks.mapTo(hashSetOf()) { it.id })
+            setMediaItems(tracks.map { it.mediaItem() }, 0, 0L)
+            if (shuffleModeEnabled) shuffleFrom(0)
+            controller.prepare()
+            controller.play()
+        }
+    }
+
+    internal fun stopRadio() {
+        if (station == null) return
+        station = null
+        continuation?.cancel()
+        mutableState.value = mutableState.value.copy(radio = null)
     }
 
     fun playAll(tracks: List<Track>, start: Int = 0) {
@@ -322,6 +370,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             return
         }
         continuation?.cancel()
+        station = null
         withPlayer {
             setMediaItems(tracks.map { it.mediaItem() }, start, 0L)
             if (shuffleModeEnabled) shuffleFrom(start)
@@ -415,6 +464,7 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     fun clear() = withPlayer {
         continuation?.cancel()
+        station = null
         pause()
         stop()
         clearMediaItems()

@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,7 +22,7 @@ internal sealed interface LyricsState {
     data object Loading : LyricsState
     data object Missing : LyricsState
     data object Instrumental : LyricsState
-    data class Ready(val lyrics: Lyrics) : LyricsState
+    data class Ready(val lyrics: Lyrics, val revision: String = lyrics.revision()) : LyricsState
     data class Error(val message: String) : LyricsState
 }
 
@@ -36,7 +37,8 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
 
     private fun file(query: LyricsQuery): File {
         val identity = listOf(query.id, query.artist, query.title, query.album).joinToString("\u0000")
-        val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+        val key = if (query.selection == 0L) identity else "$identity\u0000${query.selection}"
+        val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
         return File(directory, hash.joinToString("") { "%02x".format(it) } + ".json")
     }
 
@@ -107,17 +109,54 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
             }
         }
 
-    private suspend fun fetch(query: LyricsQuery): Entry = coroutineScope {
-        val now = SystemClock.elapsedRealtime()
-        val busy = LyricsState.Error("O LRCLIB está ocupado. Tente novamente em instantes.")
-        if (now < retryAfter) return@coroutineScope Entry(busy, 0)
-        delay((nextRequest - now).coerceAtLeast(0))
-        val url = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
+    private val alternatives = LinkedHashMap<LyricsQuery, Pair<Long, List<LyricsRecord>>>(8, .75f, true)
+
+    internal suspend fun alternatives(query: LyricsQuery): List<LyricsRecord> = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val base = query.copy(selection = 0)
+            alternatives[base]?.takeIf { it.first > System.currentTimeMillis() }?.let { return@withLock it.second }
+            val url = "https://lrclib.net/api/v2/search".toHttpUrl().newBuilder()
+                .addQueryParameter("track_name", query.title).addQueryParameter("artist_name", query.artist).build()
+            request(url, { throw IOException("LRCLIB ocupado") }) { response, now ->
+                if (response.code == 404) return@request emptyList()
+                if (!response.isSuccessful) throw IOException("LRCLIB indisponível")
+                val records = json.decodeFromString<List<LyricsRecord>>(payload(response))
+                    .filter { it.id > 0 && !it.instrumental && (it.hasPlainLyrics || it.hasSyncedLyrics || it.hasWordSync) }
+                    .distinctBy { it.id }
+                    .sortedWith(compareByDescending<LyricsRecord> { base.matches(it) }
+                        .thenByDescending { it.hasSyncedLyrics }.thenBy { kotlin.math.abs(it.duration - query.seconds) })
+                    .take(20)
+                val until = freshness(response, now).takeUnless { it < 0 } ?: (now + 600_000)
+                if (until > now) {
+                    alternatives[base] = minOf(until, now + 600_000) to records
+                    if (alternatives.size > 8) alternatives.remove(alternatives.keys.first())
+                }
+                records
+            }
+        }
+    }
+
+    private suspend fun fetch(query: LyricsQuery): Entry {
+        val url = if (query.selection > 0) "https://lrclib.net/api/get/${query.selection}".toHttpUrl()
+        else "https://lrclib.net/api/get".toHttpUrl().newBuilder()
             .addQueryParameter("track_name", query.title)
             .addQueryParameter("artist_name", query.artist)
             .addQueryParameter("duration", query.seconds.toString())
-        if (query.album.isNotBlank()) url.addQueryParameter("album_name", query.album)
-        val request = Request.Builder().url(url.build()).header("Accept", "application/json")
+            .apply { if (query.album.isNotBlank()) addQueryParameter("album_name", query.album) }.build()
+        return request(url, { Entry(LyricsState.Error("O LRCLIB está ocupado. Tente novamente em instantes."), 0) }) { response, time ->
+            when (response.code) {
+                404 -> Entry(LyricsState.Missing, time + 600_000)
+                200 -> decode(query, response, time)
+                else -> Entry(LyricsState.Error("LRCLIB indisponível (HTTP ${response.code})."), time + 30_000)
+            }
+        }
+    }
+
+    private suspend fun <T> request(url: HttpUrl, busy: () -> T, parse: (Response, Long) -> T): T = coroutineScope {
+        val now = SystemClock.elapsedRealtime()
+        if (now < retryAfter) return@coroutineScope busy()
+        delay((nextRequest - now).coerceAtLeast(0))
+        val request = Request.Builder().url(url).header("Accept", "application/json")
             .header("User-Agent", "Astraly/0.0.3 (https://github.com/AndrewDebug/Astraly-V2)").build()
         val call = http.newCall(request)
         call.timeout().timeout(12, TimeUnit.SECONDS)
@@ -128,17 +167,15 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
             call.execute().use { response ->
                 val time = System.currentTimeMillis()
                 when (response.code) {
-                    404 -> Entry(LyricsState.Missing, time + 600_000)
                     429, 503 -> {
                         val wait = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, Long.MAX_VALUE / 2000)
                         val delayMs = wait?.times(1000)
                             ?: response.headers.getDate("Retry-After")?.let { (it.time - time).coerceAtLeast(1000) }
                             ?: 60_000L
                         retryAfter = SystemClock.elapsedRealtime() + delayMs + Random.nextLong(200, 800)
-                        Entry(busy, 0)
+                        busy()
                     }
-                    200 -> decode(query, response, time)
-                    else -> Entry(LyricsState.Error("LRCLIB indisponível (HTTP ${response.code})."), time + 30_000)
+                    else -> parse(response, time)
                 }
             }
         } finally {
@@ -147,20 +184,28 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         }
     }
 
-    private fun decode(query: LyricsQuery, response: Response, now: Long): Entry {
+    private fun payload(response: Response): String {
         val body = requireNotNull(response.body)
         require(body.contentType()?.subtype == "json" && !body.source().request(524_289))
-        val record = json.decodeFromString<LyricsRecord>(body.string())
+        return body.string()
+    }
+
+    private fun decode(query: LyricsQuery, response: Response, now: Long): Entry {
+        val record = json.decodeFromString<LyricsRecord>(payload(response))
         if (!query.matches(record)) return Entry(LyricsState.Missing, now + 600_000)
         val state = if (record.instrumental) LyricsState.Instrumental
-            else LyricsParser.parse(record)?.let { LyricsState.Ready(it) } ?: LyricsState.Missing
+            else LyricsParser.parse(record)?.let { LyricsState.Ready(it.copy(sourceId = record.id)) } ?: LyricsState.Missing
+        val expires = freshness(response, now)
+        return Entry(state, if (expires >= 0) minOf(expires, now + 6 * 3600_000) else now + 6 * 3600_000, expires)
+    }
+
+    private fun freshness(response: Response, now: Long): Long {
         val policy = response.cacheControl
-        if (policy.noStore || policy.noCache) return Entry(state, 0)
+        if (policy.noStore || policy.noCache) return 0L
         // Persist only while the source explicitly permits a fresh cached response.
         val age = response.header("Age")?.toLongOrNull()?.coerceAtLeast(0) ?: 0
-        val expires = if (policy.maxAgeSeconds >= 0)
+        return if (policy.maxAgeSeconds >= 0)
             now + (policy.maxAgeSeconds - age).coerceIn(0, 30L * 86400) * 1000
-        else response.headers.getDate("Expires")?.time?.coerceAtMost(now + 30L * 86400_000) ?: 0L
-        return Entry(state, if (expires > 0) minOf(expires, now + 6 * 3600_000) else now + 6 * 3600_000, expires)
+        else response.headers.getDate("Expires")?.time?.coerceAtMost(now + 30L * 86400_000) ?: -1L
     }
 }

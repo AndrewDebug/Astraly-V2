@@ -19,7 +19,7 @@ internal data class CatalogRoute(
 )
 
 internal fun CollectionItem.route(album: Boolean): CatalogRoute {
-    val id = if (album) "VL" + url.substringAfter("list=").substringBefore('&')
+    val id = if (album && url.startsWith("MPRE")) url else if (album) "VL" + url.substringAfter("list=").substringBefore('&')
         else channelId(url) ?: "unavailable"
     return CatalogRoute(id, title, album, cover, subtitle.takeIf { album }, artistId)
 }

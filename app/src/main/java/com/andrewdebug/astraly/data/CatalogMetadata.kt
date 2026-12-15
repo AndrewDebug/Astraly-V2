@@ -197,13 +197,32 @@ internal object CatalogMetadata {
             detail.cover.takeIf { album }))
     }
 
-    fun videoArtist(root: JSONObject, videoId: String): String? {
+    private fun panel(root: JSONObject): List<JSONObject> {
         val tabs = root.child("contents", "singleColumnMusicWatchNextResultsRenderer", "tabbedRenderer",
             "watchNextTabbedResultsRenderer")?.entries("tabs").orEmpty()
         val panel = tabs.firstOrNull()?.child("tabRenderer", "content", "musicQueueRenderer", "content",
-            "playlistPanelRenderer") ?: return null
-        val song = panel.entries("contents").mapNotNull { it.child("playlistPanelVideoRenderer") }
-            .firstOrNull { it.value("videoId") == videoId } ?: return null
+            "playlistPanelRenderer") ?: return emptyList()
+        return panel.entries("contents").mapNotNull { it.child("playlistPanelVideoRenderer") }
+    }
+
+    fun recommendations(root: JSONObject, videoId: String): List<Track> {
+        val queue = panel(root)
+        if (queue.none { it.value("videoId") == videoId }) return emptyList()
+        return queue.mapNotNull { item ->
+            val id = item.value("videoId")?.takeIf { it != videoId && MusicCatalog.videoId.matches(it) }
+                ?: return@mapNotNull null
+            val credits = item.runs("longBylineText")
+            val artist = credits.firstNotNullOfOrNull { it.credit() } ?: return@mapNotNull null
+            val album = credits.firstOrNull { it.browseId()?.startsWith("MPRE") == true }
+            val duration = item.label("lengthText")?.takeIf { it.matches(Regex("""\d{1,3}(:\d{2}){1,2}""")) }
+                ?.split(':')?.fold(0L) { n, part -> n * 60 + part.toLong() }?.times(1000) ?: 0L
+            Track(id, item.label("title") ?: return@mapNotNull null, artist.name, item.image(), duration,
+                artist.id, album?.browseId(), album?.value("text"))
+        }.distinctBy { it.id }
+    }
+
+    fun videoArtist(root: JSONObject, videoId: String): String? {
+        val song = panel(root).firstOrNull { it.value("videoId") == videoId } ?: return null
         return song.runs("longBylineText").firstNotNullOfOrNull { channelId(it.browseId()) }
     }
 }

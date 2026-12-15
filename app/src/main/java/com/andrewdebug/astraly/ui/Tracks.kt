@@ -133,6 +133,11 @@ internal fun TrackActions(
 ) {
     val open = LocalCatalog.current
     val versions = LocalVersions.current
+    var radio by remember(track.id) { mutableStateOf(false) }
+    if (radio) {
+        RadioDialog(model, com.andrewdebug.astraly.data.RadioSeed(track), dismiss)
+        return
+    }
     var picker by remember(track.id) { mutableStateOf(false) }
     if (picker) {
         PlaylistDialog(model, track, dismiss)
@@ -157,6 +162,7 @@ internal fun TrackActions(
                     open(CatalogRoute(id, track.album ?: "Álbum", true, track.cover, track.artist, track.artistId))
                 })
             }
+            DropdownMenuItem({ Text("Iniciar rádio") }, { radio = true })
             DropdownMenuItem({ Text("Encontrar outras versões") }, {
                 dismiss()
                 val base = track.title.replace(versionSuffix, "").trim().ifBlank { track.title }

@@ -2,6 +2,8 @@ package com.andrewdebug.astraly.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,9 +58,12 @@ internal fun Filters(labels: List<String>, selected: Int, select: (Int) -> Unit)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(model: MusicViewModel) {
     val state = model.search
+    var artist by remember { mutableStateOf<CatalogRoute?>(null) }
+    artist?.let { ArtistActions(model, it) { artist = null } }
     val library by model.library.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val open = LocalCatalog.current
@@ -136,7 +141,10 @@ fun SearchScreen(model: MusicViewModel) {
                                     items(results.collections, key = { it.url }) { item ->
                                         val album = "list=" in item.url
                                         val destination = item.route(album)
-                                        Column(Modifier.width(114.dp).clickable { open(destination) },
+                                        Column(Modifier.width(114.dp).combinedClickable(
+                                            onClick = { open(destination) },
+                                            onLongClick = if (album) null else ({ artist = destination })
+                                        ),
                                             horizontalAlignment = Alignment.CenterHorizontally) {
                                             Cover(item.cover, Modifier.size(102.dp).sharedCover(destination.id),
                                                 shape = if (album) MaterialTheme.shapes.medium else CircleShape)
@@ -162,6 +170,9 @@ fun SearchScreen(model: MusicViewModel) {
                                         val shape = if (album) MaterialTheme.shapes.small else CircleShape
                                         Cover(item.cover, Modifier.size(52.dp).sharedCover(destination.id), shape = shape)
                                     },
+                                    trailingContent = if (album) null else ({
+                                        IconButton({ artist = destination }) { Icon(Icons.Default.MoreVert, "Ações do artista") }
+                                    }),
                                     modifier = Modifier.clickable { open(destination) }
                                 )
                             }
@@ -203,6 +214,15 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
         item {
             Heading("Fila", page = true) {
                 TextButton(player::clear, enabled = state.current != null) { Text("Limpar fila") }
+            }
+        }
+        state.radio?.let { seed ->
+            item("station") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Rádio • $seed", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(player::stopRadio) { Text("Encerrar rádio") }
+                }
             }
         }
         val current = state.current

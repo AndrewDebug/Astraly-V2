@@ -1,6 +1,8 @@
 package com.andrewdebug.astraly
 
 import android.app.Application
+import com.andrewdebug.astraly.data.CatalogRepository
+import com.andrewdebug.astraly.data.Discovery
 import com.andrewdebug.astraly.data.LibraryStore
 import com.andrewdebug.astraly.data.MusicCatalog
 import com.andrewdebug.astraly.data.OfflineLibrary
@@ -27,6 +29,8 @@ class Astraly : Application() {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
     val catalog = MusicCatalog()
+    internal val metadata by lazy { CatalogRepository(http, catalog) }
+    internal val discovery by lazy { Discovery(catalog, metadata) }
     val store by lazy { LibraryStore(this) }
     val offline by lazy { OfflineLibrary(this) }
     val playback by lazy { Playback(this) }

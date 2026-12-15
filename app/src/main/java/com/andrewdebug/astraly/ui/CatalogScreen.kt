@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,8 @@ private enum class Load { LOADING, FAILED, MISSING }
 @Composable
 internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () -> Unit) {
     val repo = model.metadata
+    var radio by remember(route.id) { mutableStateOf<RadioSeed?>(null) }
+    radio?.let { RadioDialog(model, it) { radio = null } }
     val scope = rememberCoroutineScope()
     var detail by remember(route) { mutableStateOf(repo.cached(route.id)) }
     var initial by remember(route) { mutableStateOf(Load.LOADING) }
@@ -153,6 +156,11 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                     }
                     FilledTonalIconButton({ model.playback.playAll(tracks.shuffled()) }, enabled = complete) {
                         Icon(Icons.Rounded.Shuffle, "Reprodução aleatória")
+                    }
+                    if (!route.album) {
+                        FilledTonalIconButton({
+                            radio = RadioSeed(page.name, page.artists.firstOrNull()?.id ?: route.id)
+                        }) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
                     }
                     if (route.album) {
                         FilledTonalIconButton({

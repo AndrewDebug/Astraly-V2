@@ -94,6 +94,13 @@ internal class CatalogRepository(private val http: OkHttpClient, private val cat
         return merged
     }
 
+    suspend fun recommendations(videoId: String): List<Track> = withContext(Dispatchers.Default) {
+        require(MusicCatalog.videoId.matches(videoId))
+        val root = request(video = videoId)
+        CatalogMetadata.videoArtist(root, videoId)?.let { credits.put("video:$videoId", it) }
+        CatalogMetadata.recommendations(root, videoId)
+    }
+
     // Same WEB_REMIX client and locale as NewPipe's YouTube Music extractor.
     // Only metadata endpoints are used here. No player or stream requests.
     private suspend fun request(page: BrowsePage? = null, video: String? = null): JSONObject {

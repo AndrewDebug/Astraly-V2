@@ -56,7 +56,7 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, appearance: () -> U
             Modifier.clickable { showQuality = true }
         ) { Icon(Icons.Rounded.ChevronRight, null) }
         Setting(
-            Icons.Rounded.AllInclusive, "Reprodução contínua", "Tocar recomendações ao terminar a fila",
+            Icons.Rounded.AllInclusive, "Reprodução contínua", "Ao fim da fila, tocar faixas relacionadas ao que você ouve",
             Modifier.toggleable(settings.autoplay, role = Role.Switch) { enabled -> model.save { autoplay(enabled) } }
         ) { Switch(settings.autoplay, onCheckedChange = null) }
         Setting(

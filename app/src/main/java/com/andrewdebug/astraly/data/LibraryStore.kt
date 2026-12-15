@@ -108,6 +108,36 @@ class LibraryStore(context: Context) {
         copy(downloads = downloads.filterNot { it.id == id })
     }
 
+    internal fun lyricChoice(id: String) = data.map { it[longPreferencesKey("lyrics_choice_$id")] ?: 0L }
+        .distinctUntilChanged()
+
+    internal suspend fun chooseLyrics(id: String, choice: Long) {
+        val key = longPreferencesKey("lyrics_choice_$id")
+        store.edit { if (choice > 0) it[key] = choice else it.remove(key) }
+    }
+
+    internal suspend fun calibration(id: String, revision: String) =
+        (data.first()[intPreferencesKey("lyrics_ms_${id}_$revision")] ?: 0).coerceIn(-10000, 10000)
+
+    internal suspend fun calibrate(id: String, revision: String, ms: Int) {
+        val key = intPreferencesKey("lyrics_ms_${id}_$revision")
+        store.edit { if (ms == 0) it.remove(key) else it[key] = ms.coerceIn(-10000, 10000) }
+    }
+
+    internal suspend fun saveMix(name: String, tracks: List<Track>): String {
+        val songs = tracks.distinctBy { it.id }
+        var title = name
+        update {
+            var suffix = 2
+            while (title in playlists) {
+                if (playlists[title]?.map { it.id } == songs.map { it.id }) return@update this
+                title = "$name (${suffix++})"
+            }
+            copy(playlists = playlists + (title to songs))
+        }
+        return title
+    }
+
     suspend fun quality(value: AudioQuality) { store.edit { it[bitrateKey] = value.kbps } }
     suspend fun autoplay(enabled: Boolean) { store.edit { it[autoplayKey] = enabled } }
     internal val appearance = data.map(AppearanceKeys::read).distinctUntilChanged()

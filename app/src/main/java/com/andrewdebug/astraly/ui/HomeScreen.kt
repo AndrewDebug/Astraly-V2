@@ -46,6 +46,12 @@ fun HomeScreen(
     val open = LocalCatalog.current
     val home = model.home
     var selected by remember { mutableStateOf<Track?>(null) }
+    var selectedArtist by remember { mutableStateOf<CatalogRoute?>(null) }
+    val personalized by home.hasTaste.collectAsStateWithLifecycle()
+    val becauseOf by home.becauseOf.collectAsStateWithLifecycle()
+    val mixes by home.mixes.collectAsStateWithLifecycle()
+    val weekly by home.weekly.state.collectAsStateWithLifecycle()
+    val because by home.because.state.collectAsStateWithLifecycle()
     val play = model.playback::playNow
     val options: (Track) -> Unit = { selected = it }
     val spacing = LocalSpacing.current
@@ -54,7 +60,7 @@ fun HomeScreen(
     val albums by home.albums.state.collectAsStateWithLifecycle()
     val artists by home.artists.state.collectAsStateWithLifecycle()
     var pulled by remember { mutableStateOf(false) }
-    val refreshing = personal.loading || charts.loading || albums.loading || artists.loading
+    val refreshing = personal.loading || charts.loading || albums.loading || artists.loading || weekly.loading || because.loading
     LaunchedEffect(pulled, refreshing) {
         if (pulled && !refreshing) {
             delay(350)
@@ -75,8 +81,12 @@ fun HomeScreen(
             item("personal") {
                 SongShelf("Feito para você", home.madeForYou, play, options)
             }
-            item("brasil") {
-                SongShelf("Em alta no Brasil", home.trending, play, options)
+            if (mixes.isNotEmpty()) item("mixes") { MixShelf(model, mixes) }
+            becauseOf?.let { seed ->
+                item("because") { SongShelf("Porque você ouviu ${seed.title}", home.because, play, options) }
+            }
+            if (personalized) item("weekly") {
+                SongShelf("Descobertas da semana", home.weekly, play, options)
             }
             item("albums") {
                 Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
@@ -86,13 +96,18 @@ fun HomeScreen(
                 }
             }
             item("artists") {
-                Shelf("Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
+                Shelf(if (personalized) "Seus artistas favoritos" else "Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
                     HomeCard(width, artist.title, null, artist.cover,
-                        sharedId = artist.route(false).id, onClick = { open(artist.route(false)) })
+                        sharedId = artist.route(false).id, onClick = { open(artist.route(false)) },
+                        onLongClick = { selectedArtist = artist.route(false) })
                 }
+            }
+            item("brasil") {
+                SongShelf("Em alta no Brasil", home.trending, play, options)
             }
         }
     }
+    selectedArtist?.let { ArtistActions(model, it) { selectedArtist = null } }
     selected?.let { track ->
         TrackActions(model, track, null, { selected = null }) { play(track) }
     }
@@ -142,7 +157,7 @@ private fun SectionTitle(title: String, retry: (() -> Unit)? = null) {
         Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Text(title, Modifier.weight(1f).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
         if (retry != null) IconButton(retry) { Icon(Icons.Default.Refresh, "Atualizar $title") }
     }
 }
@@ -151,7 +166,7 @@ private fun SectionTitle(title: String, retry: (() -> Unit)? = null) {
 @Composable
 private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Track) -> Unit) {
     val spacing = LocalSpacing.current
-    SectionTitle("Tocados recentemente")
+    SectionTitle("Tocadas recentemente")
     if (tracks != null && tracks.isEmpty()) {
         Text(
             "As músicas que você ouvir aparecerão aqui.",

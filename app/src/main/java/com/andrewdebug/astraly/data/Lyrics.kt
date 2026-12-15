@@ -15,7 +15,12 @@ internal data class Verse(
 )
 
 @Serializable
-internal data class Lyrics(val lines: List<Verse>) {
+internal data class Lyrics(val lines: List<Verse>, val sourceId: Long = 0) {
+    // The same LRCLIB record can be edited. Include both text and all original cues.
+    fun revision(): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(Json.encodeToString(serializer(), this).toByteArray())
+        .joinToString("") { "%02x".format(it) }
+
     val synced get() = lines.firstOrNull()?.at != null
 
     // Upper bound also works before the first line and after a backward seek.
@@ -38,7 +43,8 @@ internal data class LyricsRecord(
     val trackName: String, val artistName: String, val albumName: String = "",
     val duration: Double, val instrumental: Boolean = false,
     val syncedLyrics: String? = null, val plainLyrics: String? = null,
-    val hasWordSync: Boolean = false, val lyricsfile: String? = null
+    val hasWordSync: Boolean = false, val lyricsfile: String? = null,
+    val id: Long = 0, val hasSyncedLyrics: Boolean = false, val hasPlainLyrics: Boolean = false
 )
 
 private val separators = Regex("""[^\p{L}\p{N}]+""")
@@ -47,14 +53,21 @@ private val version = Regex("""\b(live|ao vivo|en vivo|acoustic|acustic[oa]|rema
 private fun String.normal() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
     .replace(Regex("""\p{M}+"""), "").replace(separators, " ").trim()
 
-internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int) {
+internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int, val selection: Long = 0) {
     fun matches(record: LyricsRecord): Boolean {
         if (!record.duration.isFinite() || abs(record.duration - seconds) > 2) return false
         // Preserve edition qualifiers, venues and dates. Never remove them to force a hit.
         if (artist.normal() != record.artistName.normal() || title.normal() != record.trackName.normal()) return false
-        if (album.isNotBlank()) return album.normal() == record.albumName.normal()
+        if (selection > 0 && record.id != selection) return false
+        if (album.isNotBlank()) {
+            if (album.normal() == record.albumName.normal()) return true
+            // Manual selection may cross releases of a studio recording, never editions.
+            if (selection == 0L || version.containsMatchIn((title + " " + album + " " + record.albumName).normal())) return false
+        }
         val tags = version.findAll(title.normal()).map { it.value }.toSet()
-        return version.findAll(record.albumName.normal()).all { it.value in tags }
+        if (version.findAll(record.albumName.normal()).any { it.value !in tags }) return false
+        val years = Regex("""\b(?:19|20)\d{2}\b""")
+        return tags.isEmpty() || years.findAll(record.albumName).all { it.value in title }
     }
 
     companion object {

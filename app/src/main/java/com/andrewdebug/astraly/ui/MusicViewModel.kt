@@ -14,7 +14,6 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Appearance
-import com.andrewdebug.astraly.data.CatalogRepository
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.DownloadAction
 import com.andrewdebug.astraly.data.HomeFeed
@@ -26,6 +25,7 @@ import com.andrewdebug.astraly.data.LyricsRepository
 import com.andrewdebug.astraly.data.MusicCatalog
 import com.andrewdebug.astraly.data.OfflineAlbum
 import com.andrewdebug.astraly.data.Results
+import com.andrewdebug.astraly.data.RadioSeed
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.PlaybackService
 import com.andrewdebug.astraly.playback.QueueItem
@@ -62,6 +62,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyrics = LyricsRepository(app.http, application.noBackupFilesDir.resolve("lyrics"))
     internal suspend fun lyricsFor(query: LyricsQuery, retry: Boolean) =
         lyrics.get(query, query.id in app.offline.available.value, retry)
+    internal fun lyricChoice(id: String) = app.store.lyricChoice(id)
+    internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
+    internal suspend fun alternatives(query: LyricsQuery) = lyrics.alternatives(query)
     val settings = app.settings
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
@@ -83,7 +86,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var audioBytes by mutableStateOf(0L)
         private set
-    internal val metadata = CatalogRepository(app.http, app.catalog)
+    internal val metadata = app.metadata
     private var pages: MusicCatalog.SearchPages? = null
     private var searchJob: Job? = null
 
@@ -100,7 +103,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (known != null) for (track in tracks) {
                     if (track.id in known) continue
                     val query = LyricsQuery.from(track, track.durationMs) ?: continue
-                    lyrics.get(query, downloaded = true)
+                    lyrics.get(query.copy(selection = app.store.lyricChoice(track.id).first()), downloaded = true)
                 }
             }
         }
@@ -116,6 +119,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 messages.tryEmit("Não foi possível iniciar o serviço de áudio")
             }
         }
+    }
+
+    internal suspend fun radioTracks(seed: RadioSeed): List<Track> {
+        val suggestions = app.discovery.next(seed, app.store.library.first(), setOfNotNull(seed.song?.id), 0)
+        if (suggestions.isEmpty()) return emptyList()
+        return (listOfNotNull(seed.song) + suggestions).distinctBy { it.id }
+    }
+
+    internal fun startRadio(seed: RadioSeed, tracks: List<Track>) {
+        val session = controller
+        if (session == null || !session.isConnected) {
+            messages.tryEmit("Aguarde a conexão com o player.")
+            return
+        }
+        playback.startRadio(seed, tracks, session)
     }
 
     // Unlike the Previous button, a swipe should never restart the current song.
