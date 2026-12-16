@@ -14,6 +14,8 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Appearance
+import com.andrewdebug.astraly.data.EchoSettings
+import com.andrewdebug.astraly.data.Welcome
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.DownloadAction
 import com.andrewdebug.astraly.data.HomeFeed
@@ -84,6 +86,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
     internal suspend fun alternatives(query: LyricsQuery, sources: Set<LyricSource>) = lyrics.alternatives(query, sources)
     val settings = app.settings
+    internal val audio = app.store.audio.stateIn(viewModelScope, SharingStarted.Eagerly, EchoSettings())
+    internal fun effect(change: EchoSettings.() -> EchoSettings) = save { updateAudio(change) }
+    internal var welcome by mutableStateOf<Welcome?>(null)
+        private set
+
+    internal fun finishWelcome() {
+        viewModelScope.launch {
+            try { app.store.completeWelcome() }
+            catch (_: IOException) { messages.tryEmit("Não foi possível salvar a conclusão da apresentação") }
+            welcome = Welcome.DONE
+        }
+    }
+
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages
@@ -115,6 +130,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            welcome = try { app.store.welcome(app) } catch (_: IOException) { Welcome.DONE }
+        }
         connect()
         save { app.offline.recover() }
         // Observe completed additions only. Never scan the existing library over the network

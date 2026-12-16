@@ -59,6 +59,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.andrewdebug.astraly.data.Welcome
 import com.andrewdebug.astraly.data.Glass
 import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.data.PlayerBackdrop
@@ -123,7 +124,13 @@ fun AstralyApp(model: MusicViewModel) {
     val covers by model.covers.collectAsStateWithLifecycle()
     val appearance by model.appearance.collectAsStateWithLifecycle()
     NebulaTheme(appearance) {
-        CompositionLocalProvider(LocalCovers provides covers) { AppNavigation(model) }
+        CompositionLocalProvider(LocalCovers provides covers) {
+            when (model.welcome) {
+                null -> Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
+                Welcome.DONE -> AppNavigation(model)
+                else -> EchoTour(model, model.welcome == Welcome.UPDATE, model::finishWelcome)
+            }
+        }
     }
 }
 

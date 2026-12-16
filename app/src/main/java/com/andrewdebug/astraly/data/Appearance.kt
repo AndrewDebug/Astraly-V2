@@ -3,7 +3,7 @@ package com.andrewdebug.astraly.data
 import androidx.datastore.preferences.core.*
 
 internal enum class ThemeMode(val label: String) {
-    DARK("Nebula Dark"), AMOLED("AMOLED"), SYSTEM("Sistema")
+    DARK("Nebula Dark"), LIGHT("Claro"), AMOLED("AMOLED"), SYSTEM("Sistema")
 }
 
 internal enum class Palette(val label: String, val rgb: Int = 0xC5A3FF) {

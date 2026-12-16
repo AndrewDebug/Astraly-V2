@@ -48,9 +48,12 @@ internal fun AboutScreen(back: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(space.small)) {
                 AstralyStar(Modifier.size(72.dp))
                 Text("Astraly", style = MaterialTheme.typography.headlineMedium)
-                Text("0.0.3 Orbit", color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                Text("0.0.4 Echo", color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 Text("Your music, your universe.", color = colors.onSurfaceVariant)
             }
+            SettingsSection("Echo")
+            Text("Feel every frequency. Equalizador de dez bandas, normalização de volume e transições entre faixas.",
+                Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
             SettingsSection("Orbit")
             Text("Letras sincronizadas e importação de LRC e TTML, mixes personalizados, rádio, playlists inteligentes e Astraly Recap.",
                 Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)

@@ -112,6 +112,9 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     val black = MaterialTheme.colorScheme.background == Color.Black
     val adaptive = !black && LocalAppearance.current.backdrop == PlayerBackdrop.ART
     val artwork = remember { PlayerArtworkState() }
+    var effects by rememberSaveable { mutableStateOf(false) }
+    val openEffects = { effects = true }
+    if (effects) AudioCenter(model) { effects = false }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     val openLyrics = { lyricsOpen = true }
     var radio by remember(track.id) { mutableStateOf(false) }
@@ -133,8 +136,8 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     ) {
         val spacing = LocalSpacing.current
         val fontScale = LocalDensity.current.fontScale
-        // Reserve four 48 dp actions above the artwork, even in split screen.
-        val landscape = maxWidth >= 500.dp && maxWidth > maxHeight
+        // Reserve five 48 dp actions above the artwork, even in split screen.
+        val landscape = maxWidth >= 610.dp && maxWidth > maxHeight
         val compact = maxHeight < 560.dp || maxWidth < 350.dp || fontScale > 1.4f
         val inset = if (compact) spacing.medium else spacing.section
         val cover: @Composable () -> Unit = {
@@ -160,7 +163,6 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
             }
         }
         if (landscape) {
-            val showTitle = maxWidth >= 620.dp && fontScale <= 1.3f
             val compactControls = maxHeight < 340.dp || fontScale > 1.4f
             val controlsWidth = ((maxWidth - inset * 2 - spacing.section) * .57f).coerceAtLeast(252.dp)
             Row(
@@ -169,7 +171,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 horizontalArrangement = Arrangement.spacedBy(spacing.section)
             ) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    PlayerHeader(back, queue, openLyrics, openRadio, showTitle)
+                    PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
                     Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { cover() }
                 }
                 PlayerControls(model, state, track, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
@@ -181,6 +183,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar") }
                     Box(Modifier.weight(1f).height(48.dp), Alignment.Center) { cover() }
+                    IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos") }
                     IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
                     IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
                     IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
@@ -198,7 +201,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = inset, vertical = spacing.small),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PlayerHeader(back, queue, openLyrics, openRadio)
+                PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { cover() }
                 PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact, motion, gap)
             }
@@ -207,14 +210,13 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
 }
 
 @Composable
-private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> Unit, openRadio: () -> Unit, showTitle: Boolean = true) {
+private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> Unit, openRadio: () -> Unit, openEffects: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar", Modifier.size(30.dp)) }
         IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
-        Text(
-            if (showTitle) "Tocando agora" else "", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
-            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos", tint = MaterialTheme.colorScheme.primary) }
+        }
         IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
         IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
     }
