@@ -46,6 +46,15 @@ class LibraryStore(context: Context) {
     private fun nativeAudio(raw: String?, previous: String?) = if (raw != null) effects(raw)
         else effects(previous).copy(equalizer = false, gapless = false, normalize = false, crossfade = false)
 
+    private val tidalKey = stringPreferencesKey("tidal_audio_v1")
+    private fun tidalSettings(raw: String?) = runCatching {
+        json.decodeFromString<TidalSettings>(raw.orEmpty())
+    }.getOrDefault(TidalSettings())
+    internal val tidalAudio = data.map { it[tidalKey] }.distinctUntilChanged().map(::tidalSettings)
+    internal suspend fun updateTidal(change: TidalSettings.() -> TidalSettings) {
+        store.edit { it[tidalKey] = json.encodeToString(tidalSettings(it[tidalKey]).change()) }
+    }
+
     private val labKey = stringPreferencesKey("echo_visualizer")
     private val compatibilityKey = booleanPreferencesKey("echo_compatibility")
     private fun lab(raw: String?) = raw?.let {

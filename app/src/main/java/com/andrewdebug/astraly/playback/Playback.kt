@@ -11,6 +11,11 @@ import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Artwork
 import com.andrewdebug.astraly.data.ListenEnd
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.isTidal
+import com.andrewdebug.astraly.data.ManifestAccess
+import com.andrewdebug.astraly.data.TidalFailure
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import com.andrewdebug.astraly.data.RadioSeed
 import com.andrewdebug.astraly.data.catalogOrNull
 import java.io.IOException
@@ -49,11 +54,15 @@ data class PlaybackState(
 
 internal data class AudioDetails(
     val bytes: Long, val container: String, val nominalKbps: Int = 0, val itag: Int? = null,
-    val fallback: Boolean = false, val reportedBps: Int = 0, val sampleRate: Int = 0
+    val fallback: Boolean = false, val reportedBps: Int = 0, val sampleRate: Int = 0,
+    val tidalRequest: String? = null, val manifestFormat: String? = null
 )
 
 // Each queue entry has its own loader, including repeats of the same video and preloaded tracks.
 internal class QueueEntry(val track: Track) {
+    private var prepared: ManifestAccess? = null
+    @Synchronized fun stage(access: ManifestAccess?) { prepared = access }
+    @Synchronized fun consume(): ManifestAccess? = prepared.also { prepared = null }
     @Volatile var details: AudioDetails? = null
     @Volatile var active: StreamAttempts? = null
     @Volatile var retry: StreamAttempts? = null
@@ -65,6 +74,7 @@ internal val MediaItem.entry get() = localConfiguration?.tag as? QueueEntry
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Playback(private val app: Astraly) : Player.Listener {
     private var player: ExoPlayer? = null
+    private var verifying: Job? = null
     private var pendingPlay: (() -> Unit)? = null
     private var timer: Job? = null
     private var continuation: Job? = null
@@ -156,15 +166,15 @@ class Playback(private val app: Astraly) : Player.Listener {
         }
     }
 
-    private fun Track.mediaItem(): MediaItem {
-        val artwork = app.offline.covers.value[id] ?: Artwork.candidates(cover, id).first()
+    private fun Track.mediaItem(access: ManifestAccess? = null): MediaItem {
+        val artwork = app.offline.covers.value[id] ?: Artwork.candidates(cover, id).firstOrNull()
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri("astraly://track/$id")
-            .setTag(QueueEntry(this))
+            .setTag(QueueEntry(this).also { it.stage(access) })
             .setMediaMetadata(
                 MediaMetadata.Builder().setTitle(title).setArtist(artist)
-                    .setArtworkUri(Uri.parse(artwork)).build()
+                    .setArtworkUri(artwork?.let(Uri::parse)).build()
             ).build()
     }
 
@@ -201,6 +211,7 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     fun detach() {
+        verifying?.cancel()
         saveSession()
         meter.detach()
         restoreJob?.cancel()
@@ -296,7 +307,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             persist { app.store.played(current) }
         }
         val radio = station
-        if (entry == null || !exo.playWhenReady || exo.repeatMode != Player.REPEAT_MODE_OFF || exo.playerError != null) {
+        if (entry == null || entry.track.isTidal || !exo.playWhenReady || exo.repeatMode != Player.REPEAT_MODE_OFF || exo.playerError != null) {
             continuation?.cancel()
             return
         }
@@ -368,31 +379,71 @@ class Playback(private val app: Astraly) : Player.Listener {
         mutableState.value = mutableState.value.copy(radio = null)
     }
 
+    private fun permitted(track: Track): Boolean {
+        if (!track.isTidal) return true
+        if (app.tidal.native && app.tidal.connection.value == com.andrewdebug.astraly.data.Connection.CONNECTED) return true
+        app.messages.tryEmit("O TIDAL requer uma sessão autorizada para a reprodução integral.")
+        return false
+    }
+
+    // Reject previews and access errors before touching an existing queue. The signed
+    // manifest belongs to this one load and never enters a Track or MediaMetadata.
+    private fun verify(track: Track, action: (ManifestAccess?) -> Unit) {
+        verifying?.cancel()
+        if (!track.isTidal) return action(null)
+        val owner = player ?: return
+        val original = owner.currentMediaItem?.entry
+        val playing = owner.playWhenReady
+        verifying = app.scope.launch {
+            val grant = try {
+                runInterruptible(Dispatchers.IO) { app.tidal.manifest(track.id) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                app.messages.tryEmit((e as? TidalFailure)?.reason ?: "Não foi possível confirmar a faixa no TIDAL.")
+                return@launch
+            }
+            if (owner === player && original === owner.currentMediaItem?.entry &&
+                playing == owner.playWhenReady && permitted(track)) {
+                verifying = null
+                action(grant)
+            }
+        }
+    }
+
     fun playAll(tracks: List<Track>, start: Int = 0) {
-        if (start !in tracks.indices) return
+        if (start !in tracks.indices || !permitted(tracks[start])) return
         // Cached Home cards can be tapped before the service finishes binding.
         if (player == null) {
             pendingPlay = { playAll(tracks, start) }
             return
         }
-        continuation?.cancel()
-        station = null
-        withPlayer {
-            setMediaItems(tracks.map { it.mediaItem() }, start, 0L)
-            if (shuffleModeEnabled) shuffleFrom(start)
-            prepare()
-            play()
+        verify(tracks[start]) { grant ->
+            continuation?.cancel()
+            station = null
+            withPlayer {
+                setMediaItems(tracks.mapIndexed { i, track -> track.mediaItem(if (i == start) grant else null) }, start, 0L)
+                if (shuffleModeEnabled) shuffleFrom(start)
+                prepare()
+                play()
+            }
         }
     }
 
     fun playNow(track: Track) {
+        if (!permitted(track)) return
         if (state.value.current == null) return playAll(listOf(track))
-        val index = (player?.currentMediaItemIndex ?: return) + 1
-        enqueue(track, next = true)
-        playIndex(index)
+        verify(track) { grant ->
+            val index = (player?.currentMediaItemIndex ?: return@verify) + 1
+            insert(track, true, grant)
+            playIndex(index)
+        }
     }
 
     fun enqueue(track: Track, next: Boolean = false) {
+        if (permitted(track)) insert(track, next, null)
+    }
+
+    private fun insert(track: Track, next: Boolean, grant: ManifestAccess?) {
         continuation?.cancel()
         withPlayer {
             if (mediaItemCount == 0) {
@@ -402,7 +453,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             val index = if (next) currentMediaItemIndex + 1 else mediaItemCount
             val upcoming = upcomingIndices()
             val current = currentMediaItemIndex
-            addMediaItem(index, track.mediaItem())
+            addMediaItem(index, track.mediaItem(grant))
             if (shuffleModeEnabled) {
                 // ExoPlayer otherwise inserts new items at a random point in the shuffle order.
                 val rest = upcoming.map { if (it >= index) it + 1 else it }
@@ -414,6 +465,8 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     private fun withPlayer(action: ExoPlayer.() -> Unit) {
+        verifying?.cancel()
+        verifying = null
         val exo = player
         if (exo == null) app.messages.tryEmit("Conectando ao serviço de áudio. Tente novamente.")
         else {

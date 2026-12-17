@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.LevelMode
+import com.andrewdebug.astraly.data.TidalSettings
+import com.andrewdebug.astraly.data.isTidal
 import com.andrewdebug.astraly.playback.Output
 import com.andrewdebug.astraly.playback.UNKNOWN_AUDIO
 
@@ -31,7 +33,11 @@ internal fun AudioReport(model: MusicViewModel, diagnostics: Boolean, close: () 
     val route by model.outputRoute.collectAsStateWithLifecycle()
     val preferences by model.settings.collectAsStateWithLifecycle()
     val audio by model.audio.collectAsStateWithLifecycle()
+    val options by model.tidalAudio.collectAsStateWithLifecycle(TidalSettings())
+    val tidal = state.current?.isTidal == true
+    val hifi = options.hifi && tidal
     val effects = when {
+        hifi -> "Hi-Fi ativo · processamento interno suspenso"
         compatible -> "Modo de compatibilidade · processamento interno suspenso"
         original -> "Comparação A · som original"
         status.output == Output.UNSUPPORTED -> "Efeitos indisponíveis nesta sessão"
@@ -53,6 +59,7 @@ internal fun AudioReport(model: MusicViewModel, diagnostics: Boolean, close: () 
         }.joinToString("\n")
     }
     val fade = when {
+        hifi || options.hifi && state.upcoming.firstOrNull()?.track?.isTidal == true -> "Suspenso pelo modo Hi-Fi"
         status.overlapping -> "Sobreposição em andamento"
         audio.crossfade -> "Habilitado · ${audio.seconds} s · ${audio.fade.label}"
         else -> "Desligado"
@@ -60,10 +67,10 @@ internal fun AudioReport(model: MusicViewModel, diagnostics: Boolean, close: () 
     // Whitelist only controlled labels and numbers. No track names, raw errors, URIs or device names.
     val sections = buildList {
         add("Reprodução" to "Media3 · ${session.state}\nSessão · ${session.id.takeIf { it > 0 } ?: UNKNOWN_AUDIO}\n" +
-            "Preferência · ${preferences.quality.label}\nEm uso · ${state.audioLabel ?: UNKNOWN_AUDIO}")
+            (if (tidal) "" else "Preferência · ${preferences.quality.label}\n") + "Em uso · ${state.audioLabel ?: UNKNOWN_AUDIO}")
         add("Fonte" to (state.audioInfo ?: UNKNOWN_AUDIO))
         add("Saída do Android" to "Rota de mídia · ${route?.label ?: UNKNOWN_AUDIO}\nAudioTrack · ${session.output ?: UNKNOWN_AUDIO}")
-        add("Processamento" to "$effects\nCrossfade · $fade")
+        add("Processamento" to "Hi-Fi · ${if (hifi) "Ativo" else "Inativo"}\n$effects\nCrossfade · $fade")
         if (diagnostics) add("Erros recentes do player" to errors.joinToString("\n").ifEmpty { "Nenhum nesta execução." })
     }
     GlassSheet(close) {

@@ -30,7 +30,7 @@ object Artwork {
 
     // Both Coil and the offline worker try these URLs in the same order.
     fun candidates(url: String?, id: String? = null, streamCover: String? = null): List<String> {
-        val originals = listOfNotNull(url, streamCover, id?.let(::maximum))
+        val originals = listOfNotNull(url, streamCover, id?.takeIf { MusicCatalog.videoId.matches(it) }?.let(::maximum))
             .filter { it.isNotBlank() }.map(::highResolution).distinct()
         val fallbacks = originals.filter {
             it.startsWith("https://i.ytimg.com/vi/") && it.endsWith("/maxresdefault.jpg")

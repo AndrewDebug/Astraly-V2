@@ -7,6 +7,13 @@ plugins {
 
 val youtubeEnabled = providers.gradleProperty("astralyYoutube").orNull == "true"
 
+// Set only for an approved TIDAL application. Native requires a separate written
+// license for non-SDK Media3 playback, processing and mixed queues.
+val tidalApproval = providers.gradleProperty("astralyTidalApproval").orNull
+val tidalClient = providers.gradleProperty("astralyTidalClientId").orNull.orEmpty()
+val tidalEnabled = tidalApproval in listOf("catalog", "native") && tidalClient.matches(Regex("[A-Za-z0-9_-]{4,128}"))
+val tidalNative = tidalEnabled && tidalApproval == "native"
+
 android {
     namespace = "com.andrewdebug.astraly"
     compileSdk = 35
@@ -15,7 +22,10 @@ android {
         applicationId = "com.andrewdebug.astraly"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
+        versionCode = 9
+        manifestPlaceholders["tidalMode"] = if (tidalNative) "native" else if (tidalEnabled) "catalog" else "off"
+        manifestPlaceholders["tidalClient"] = if (tidalEnabled) "id-$tidalClient" else "off"
+        manifestPlaceholders["tidalEnabled"] = tidalEnabled.toString()
         versionName = "0.0.4"
     }
 
@@ -47,6 +57,7 @@ dependencies {
     implementation(libs.compose.icons)
     implementation(libs.coil)
     implementation(libs.media3.exoplayer)
+    if (tidalNative) implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
     implementation(libs.media3.session)
     implementation(libs.media3.okhttp)
     implementation(libs.datastore)

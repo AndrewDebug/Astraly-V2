@@ -35,6 +35,7 @@ import com.andrewdebug.astraly.data.Artwork
 import com.andrewdebug.astraly.data.DownloadAction
 import com.andrewdebug.astraly.data.PlayEvent
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.isTidal
 
 @Composable
 fun Cover(track: Track, modifier: Modifier) = Cover(track.cover, modifier, track.id)
@@ -162,11 +163,15 @@ internal fun TrackActions(
                     open(CatalogRoute(id, track.album ?: "Álbum", true, track.cover, track.artist, track.artistId))
                 })
             }
-            DropdownMenuItem({ Text("Iniciar rádio") }, { radio = true })
+            if (!track.isTidal) DropdownMenuItem({ Text("Iniciar rádio") }, { radio = true })
             DropdownMenuItem({ Text("Encontrar outras versões") }, {
                 dismiss()
                 val base = track.title.replace(versionSuffix, "").trim().ifBlank { track.title }
-                versions("${track.artist} $base".trim())
+                versions("${track.artist} $base".trim(), null)
+            })
+            if (!track.isTidal) DropdownMenuItem({ Text("Buscar no TIDAL") }, {
+                dismiss()
+                versions("${track.title} ${track.artist}".trim(), track)
             })
             DropdownMenuItem({ Text("Tocar a seguir") }, { dismiss(); model.playback.enqueue(track, next = true) })
             DropdownMenuItem({ Text("Adicionar à fila") }, { dismiss(); model.playback.enqueue(track) })
@@ -199,6 +204,7 @@ fun FavoriteButton(model: MusicViewModel, track: Track) {
 
 @Composable
 fun DownloadButton(model: MusicViewModel, track: Track) {
+    if (track.isTidal) return
     val transfers by model.transfers.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
     val transfer by remember(track.id) { derivedStateOf { transfers[track.id] } }

@@ -48,6 +48,7 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
         YouTubeAccountSetting()
+        TidalSetting(model)
         Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
             Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
         val look = LocalAppearance.current

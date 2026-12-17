@@ -89,7 +89,7 @@ private inline fun Motion.exit(normal: () -> ExitTransition) = when (this) {
 }
 
 private val LocalReselect = compositionLocalOf<MutableSharedFlow<Unit>?> { null }
-internal val LocalVersions = compositionLocalOf<(String) -> Unit> { error("Missing search") }
+internal val LocalVersions = compositionLocalOf<(String, com.andrewdebug.astraly.data.Track?) -> Unit> { error("Missing search") }
 internal val LocalTabVisible = compositionLocalOf { true }
 
 @Composable
@@ -190,8 +190,9 @@ private fun AppNavigation(model: MusicViewModel) {
     val source = if (route == "player") null else rememberGlassSource()
     CompositionLocalProvider(
         LocalGlassSource provides source, LocalCatalog provides { nav.openDetail(it) },
-        LocalVersions provides { query ->
-            model.submit(query, com.andrewdebug.astraly.data.Category.ALL)
+        LocalVersions provides { query, reference ->
+            if (reference == null) model.searchFrom(com.andrewdebug.astraly.data.MusicSource.YOUTUBE, query, com.andrewdebug.astraly.data.Category.ALL)
+            else model.searchFrom(com.andrewdebug.astraly.data.MusicSource.TIDAL, query, com.andrewdebug.astraly.data.Category.SONGS, reference)
             navigate(Page.SEARCH, root = true)
         },
         LocalGlassPreview provides preview

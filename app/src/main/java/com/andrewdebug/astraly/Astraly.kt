@@ -28,6 +28,7 @@ class Astraly : Application() {
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
+    internal val tidal by lazy { com.andrewdebug.astraly.data.TidalClient(this) }
     val catalog = MusicCatalog()
     internal val metadata by lazy { CatalogRepository(http, catalog) }
     internal val discovery by lazy { Discovery(catalog, metadata) }

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.Category
+import com.andrewdebug.astraly.data.MusicSource
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.playback.QueueItem
 import kotlin.math.abs
@@ -77,7 +78,7 @@ fun SearchScreen(model: MusicViewModel) {
         TextField(
             value = state.query,
             onValueChange = model::editQuery,
-            placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("Buscar · ${model.source.label}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             shape = CircleShape,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = colors.surfaceContainerHigh,
@@ -95,15 +96,22 @@ fun SearchScreen(model: MusicViewModel) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() })
         )
+        Filters(MusicSource.entries.map { it.label }, model.source.ordinal) { index ->
+            focus.clearFocus()
+            if (model.source.ordinal != index) model.searchFrom(MusicSource.entries[index])
+        }
         Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
             focus.clearFocus()
             model.submit(category = Category.entries[index])
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
-        key(state.query, state.category) {
+        val tidal = if (model.source != MusicSource.YOUTUBE) tidalSection(model) else null
+        key(model.source, state.query, state.category) {
             LazyColumn(Modifier.fillMaxSize(), state = rootListState(), contentPadding = PaddingValues(top = spacing.small, bottom = LocalBottomSpace.current + spacing.small)) {
-                when {
+                if (tidal != null) tidal()
+                if (model.source == MusicSource.BOTH) item { SettingsSection("YouTube Music") }
+                if (model.source != MusicSource.TIDAL) when {
                     state.error && results == null -> item { Empty("Não foi possível consultar o YouTube Music.", model::retry) }
                     state.loading && results == null -> items(5) { TrackSkeleton() }
                     results == null -> {

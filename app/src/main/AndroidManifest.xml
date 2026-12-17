@@ -19,6 +19,18 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <meta-data android:name="astraly.tidal.mode" android:value="${tidalMode}" />
+        <meta-data android:name="astraly.tidal.client" android:value="${tidalClient}" />
+        <activity android:name=".TidalCallback" android:enabled="${tidalEnabled}"
+            android:exported="true" android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.andrewdebug.astraly" android:host="tidal" android:path="/callback" />
+            </intent-filter>
+        </activity>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.recap"

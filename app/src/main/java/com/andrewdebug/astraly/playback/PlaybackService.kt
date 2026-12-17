@@ -7,6 +7,10 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.ResolvingDataSource
+import com.andrewdebug.astraly.data.isTidal
+import com.andrewdebug.astraly.data.TidalFailure
+import java.io.IOException
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -74,8 +78,14 @@ class PlaybackService : MediaSessionService() {
         }
         settingsJob = app.scope.launch {
             var externalJob: Job? = null
-            combine(app.store.audio, app.playback.compareOriginal, app.store.compatibility) { audio, original, external ->
-                val effective = if (original || external) audio.copy(equalizer = false, normalize = false) else audio
+            val bypass = combine(app.store.tidalAudio, app.playback.state.map { state ->
+                (state.current?.isTidal == true) to (state.upcoming.firstOrNull()?.track?.isTidal == true)
+            }.distinctUntilChanged()) { prefs, tracks ->
+                (prefs.hifi && tracks.first) to (prefs.hifi && (tracks.first || tracks.second))
+            }.distinctUntilChanged()
+            combine(app.store.audio, app.playback.compareOriginal, app.store.compatibility, bypass) { audio, original, external, hifi ->
+                val processing = if (original || external || hifi.first) audio.copy(equalizer = false, normalize = false) else audio
+                val effective = if (hifi.second) processing.copy(crossfade = false) else processing
                 effective to external
             }.distinctUntilChanged().collect { (options, external) ->
                 if (!external) {
@@ -151,6 +161,32 @@ class PlaybackService : MediaSessionService() {
         }
         return object : MediaSource.Factory by DefaultMediaSourceFactory(this) {
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val entry = mediaItem.entry
+                if (entry != null && entry.track.isTidal && app.tidal.native) {
+                    // DASH resolves lazily, including standby/preload. Only the manifest request
+                    // goes through the authorized API. Media requests never inherit OAuth headers.
+                    val media = OkHttpDataSource.Factory(app.http.newBuilder().followSslRedirects(false).build())
+                    val resolver = ResolvingDataSource.Factory(media) { spec ->
+                        if (app.tidal.connection.value != com.andrewdebug.astraly.data.Connection.CONNECTED)
+                            throw IOException("Sessão TIDAL encerrada")
+                        if (spec.uri.scheme == "https") spec
+                        else {
+                            if (spec.uri.scheme != "astraly") throw IOException("Esquema inválido")
+                            try {
+                                val access = entry.consume() ?: app.tidal.manifest(entry.track.id)
+                                entry.details = AudioDetails(-1, "", tidalRequest = access.requested.label,
+                                    manifestFormat = access.supplied)
+                                spec.withUri(android.net.Uri.parse(access.uri.toString()))
+                            } catch (e: Exception) {
+                                val reason = (e as? TidalFailure)?.reason ?: "Falha ao obter o manifesto do TIDAL."
+                                app.messages.tryEmit(reason)
+                                throw IOException(reason)
+                            }
+                        }
+                    }
+                    return DefaultMediaSourceFactory(resolver).setLoadErrorHandlingPolicy(policy)
+                        .createMediaSource(mediaItem.buildUpon().setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD).build())
+                }
                 val dataSources = DataSource.Factory {
                     StreamDataSource(app, upstream.createDataSource(), mediaItem.entry)
                 }

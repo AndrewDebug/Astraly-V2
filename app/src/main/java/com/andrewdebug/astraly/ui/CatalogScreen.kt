@@ -36,6 +36,10 @@ private enum class Load { LOADING, FAILED, MISSING }
 
 @Composable
 internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () -> Unit) {
+    if (route.id.startsWith("tidal:")) {
+        TidalDetail(model, route, back)
+        return
+    }
     val repo = model.metadata
     var radio by remember(route.id) { mutableStateOf<RadioSeed?>(null) }
     radio?.let { RadioDialog(model, it) { radio = null } }

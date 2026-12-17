@@ -59,23 +59,38 @@ internal fun ExoPlayer.describeSource(details: AudioDetails?): Pair<String, Stri
     val reported = kbps(details?.reportedBps ?: 0)
     val effective = average ?: estimate ?: reported?.let { "$it informado" } ?: nominal?.let { "$it nominal" }
     val label = listOfNotNull(codec, effective).joinToString(" · ")
+    val tidal = currentMediaItem?.mediaId?.startsWith("tidal:") == true
+    // STREAMINFO packs the original sample depth in bits 4..8 of bytes 12 and 13.
+    val streamInfo = format.initializationData.firstOrNull()?.takeIf {
+        codec == "FLAC" && it.size >= 42 && it[0] == 102.toByte() && it[1] == 76.toByte() &&
+            it[2] == 97.toByte() && it[3] == 67.toByte() && it[4].toInt() and 127 == 0
+    }
+    val depth = streamInfo?.let { (((it[20].toInt() and 1) shl 4) or ((it[21].toInt() and 255) shr 4)) + 1 }
+    val classification = when (codec) {
+        "FLAC" -> if (depth != null && depth >= 24 && rate > 48000) "Hi-Res · Lossless" else "Lossless"
+        "Opus", "AAC", "Vorbis", "MP3" -> "Lossy"
+        else -> UNKNOWN_AUDIO
+    }
     val origin = when {
+        tidal -> "Online · TIDAL"
         details == null -> UNKNOWN_AUDIO
         details.itag == null -> "Arquivo offline"
         details.fallback -> "Online · formato alternativo"
         else -> "Online"
     }
     // Only controlled labels and typed numeric fields may enter the copied report.
-    return label to listOf(
-        "Origem · $origin", "Codec · $codec", "Contêiner · $container",
-        "Formato do stream · ${details?.itag?.let { "itag $it" } ?: UNKNOWN_AUDIO}",
+    return label to listOfNotNull(
+        if (tidal) "TIDAL" else "YouTube Music",
+        "Origem · $origin", "Classificação · $classification",
+        details?.tidalRequest?.let { "Qualidade solicitada · $it" }, "Codec · $codec", "Contêiner · $container",
+        "Formato do stream · ${details?.manifestFormat ?: details?.itag?.let { "itag $it" } ?: UNKNOWN_AUDIO}",
         "Média do formato · ${average ?: UNKNOWN_AUDIO}",
         "Média com contêiner · ${estimate ?: UNKNOWN_AUDIO}",
         "Bitrate informado pelo provedor · ${reported ?: UNKNOWN_AUDIO}",
         "Referência nominal · ${nominal ?: UNKNOWN_AUDIO}",
         "Amostragem · ${hz(rate)}",
         "Canais · ${format.channelCount.takeIf { it > 0 } ?: UNKNOWN_AUDIO}",
-        "Profundidade original · ${pcm(format.pcmEncoding) ?: UNKNOWN_AUDIO}"
+        "Profundidade original · ${depth?.let { "$it bits" } ?: pcm(format.pcmEncoding) ?: UNKNOWN_AUDIO}"
     ).joinToString("\n")
 }
 

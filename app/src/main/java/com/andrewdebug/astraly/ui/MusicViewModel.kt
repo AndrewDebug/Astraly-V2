@@ -28,7 +28,11 @@ import com.andrewdebug.astraly.data.LyricSources
 import com.andrewdebug.astraly.data.isImport
 import com.andrewdebug.astraly.data.LyricsQuery
 import com.andrewdebug.astraly.data.LyricsRepository
-import com.andrewdebug.astraly.data.MusicCatalog
+import com.andrewdebug.astraly.data.CatalogPages
+import com.andrewdebug.astraly.data.MusicSource
+import com.andrewdebug.astraly.data.TidalItem
+import com.andrewdebug.astraly.data.TidalFailure
+import com.andrewdebug.astraly.data.isTidal
 import com.andrewdebug.astraly.data.OfflineAlbum
 import com.andrewdebug.astraly.data.Results
 import com.andrewdebug.astraly.data.RadioSeed
@@ -64,6 +68,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
     private var controller: MediaController? = null
     val playback = app.playback
+    internal val tidal get() = app.tidal
+    internal val tidalAudio = app.store.tidalAudio
+    internal var source by mutableStateOf(MusicSource.YOUTUBE)
+        private set
+    internal var tidalSearch by mutableStateOf(TidalSearch())
+        private set
+    private var tidalJob: Job? = null
+    private var tidalPages: CatalogPages<List<TidalItem>>? = null
     val covers = app.offline.covers
     private val lyrics = LyricsRepository(app.http, application.noBackupFilesDir.resolve("lyrics"))
     internal val sources = app.store.sources
@@ -140,7 +152,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     var audioBytes by mutableStateOf(0L)
         private set
     internal val metadata = app.metadata
-    private var pages: MusicCatalog.SearchPages? = null
+    private var pages: CatalogPages<Results>? = null
     private var searchJob: Job? = null
 
     init {
@@ -234,18 +246,56 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editQuery(query: String) {
         searchJob?.cancel()
+        clearTidal()
         pages = null
         search = SearchState(query, search.category)
     }
 
     fun submit(query: String = search.query, category: Category = search.category) {
+        searchFrom(source, query, category)
+    }
+
+    internal fun clearTidal() {
+        tidalJob?.cancel()
+        tidalPages = null
+        tidalSearch = TidalSearch()
+    }
+
+    internal fun moreTidal() {
+        val cursor = tidalPages ?: return
+        if (tidalSearch.loading || !cursor.hasMore) return
+        tidalSearch = tidalSearch.copy(loading = true, error = null)
+        tidalJob = viewModelScope.launch {
+            try {
+                val page = cursor.next()
+                if (tidalPages === cursor) tidalSearch = tidalSearch.copy(
+                    rows = (tidalSearch.rows + page).distinctBy { it.kind to it.id },
+                    more = cursor.hasMore, loading = false)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (tidalPages === cursor) tidalSearch = tidalSearch.copy(loading = false, more = true,
+                    error = (e as? TidalFailure)?.reason ?: "Não foi possível consultar o TIDAL.")
+            }
+        }
+    }
+
+    internal fun searchFrom(origin: MusicSource, query: String = search.query, category: Category = search.category,
+        reference: Track? = null) {
+        clearTidal()
+        source = origin
         val text = query.trim()
         searchJob?.cancel()
         search = SearchState(text, category)
         pages = null
         if (text.isBlank()) return
+        if (origin != MusicSource.YOUTUBE) {
+            tidalSearch = TidalSearch(reference = reference, submitted = true)
+            tidalPages = tidal.pages(text, category)
+            if (tidal.connection.value == com.andrewdebug.astraly.data.Connection.CONNECTED) moreTidal()
+            if (origin == MusicSource.TIDAL) return
+        }
         save { searched(text) }
-        val source = app.catalog.SearchPages(text, category)
+        val source = app.catalog.pages(text, category)
         pages = source
         moreResults(source.firstPages)
     }
@@ -276,7 +326,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(tracks: List<Track>, album: OfflineAlbum? = null) = save {
-        app.offline.enqueue(tracks, album)
+        if (tracks.none { it.isTidal }) app.offline.enqueue(tracks, album)
     }
 
     fun removeDownload(track: Track) = save { app.offline.remove(track.id) }

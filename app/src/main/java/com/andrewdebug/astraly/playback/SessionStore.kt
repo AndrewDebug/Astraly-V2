@@ -24,7 +24,7 @@ internal data class SessionSnapshot(
     val order: List<Int>, val listenId: String? = null
 ) {
     fun valid() = index in queue.indices && position >= 0 && repeat in 0..2 &&
-        queue.all { MusicCatalog.videoId.matches(it.id) } &&
+        queue.all { MusicCatalog.videoId.matches(it.id) || com.andrewdebug.astraly.data.tidalId.matches(it.id) } &&
         (!shuffle || order.sorted() == queue.indices.toList())
 }
 

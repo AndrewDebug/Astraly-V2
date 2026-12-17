@@ -32,7 +32,8 @@ data class AudioSource(
     val nominalKbps: Int = 0,
 )
 
-class MusicCatalog {
+class MusicCatalog : CatalogProvider<Results> {
+    override fun pages(query: String, category: Category) = SearchPages(query, category)
     suspend fun trending(): List<Track> = runInterruptible(Dispatchers.IO) {
         val charts = YouTube.kioskList.getExtractorById(YoutubeTrendingMusicLinkHandlerFactory.KIOSK_ID, null)
         charts.fetchPage()
@@ -43,7 +44,7 @@ class MusicCatalog {
         SearchPages(query, category).next()
 
     // NewPipe exposes songs and videos separately. Version labels require title evidence.
-    inner class SearchPages(query: String, private val category: Category) {
+    inner class SearchPages(query: String, private val category: Category) : CatalogPages<Results> {
         private val evidence = when (category) {
             Category.LIVE -> Regex("""\b(live|ao vivo|en vivo|concert|concerto|konzert)\b""", RegexOption.IGNORE_CASE)
             Category.ACOUSTIC -> Regex("""\b(acoustic|ac[uú]stic[oa]|unplugged)\b""", RegexOption.IGNORE_CASE)
@@ -60,7 +61,7 @@ class MusicCatalog {
         private val pending = ArrayDeque<Pair<String, org.schabi.newpipe.extractor.Page?>>()
         private val visited = mutableSetOf<String>()
         private var accumulated = Results()
-        val hasMore get() = pending.isNotEmpty()
+        override val hasMore get() = pending.isNotEmpty()
 
         init {
             val filters = when (category) {
@@ -73,9 +74,9 @@ class MusicCatalog {
             filters.forEach { pending.addLast(it to null) }
         }
 
-        val firstPages get() = pending.count { it.second == null }
+        override val firstPages get() = pending.count { it.second == null }
 
-        suspend fun next(): Results = runInterruptible(Dispatchers.IO) {
+        override suspend fun next(): Results = runInterruptible(Dispatchers.IO) {
             val (filter, cursor) = pending.first()
             val extractor = YouTube.getSearchExtractor(text, listOf(filter), "")
             val page = if (cursor == null) {
@@ -101,7 +102,7 @@ class MusicCatalog {
             accumulated
         }
 
-        fun deferFailedPage() { pending.addLast(pending.removeFirst()) }
+        override fun deferFailedPage() { pending.addLast(pending.removeFirst()) }
     }
 
     suspend fun album(url: String): List<Track> = runInterruptible(Dispatchers.IO) {

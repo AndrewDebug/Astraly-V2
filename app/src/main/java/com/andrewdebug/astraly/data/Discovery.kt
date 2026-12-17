@@ -48,7 +48,7 @@ internal class Taste(val library: Library) {
     }
     private val albums = library.history.filter { it.releaseKey != null }.groupBy { it.releaseKey }
         .mapValues { (_, songs) -> songs.sumOf { affinity.getValue(it.id) } }
-    val seeds = familiar.filter { it.artist.isNotBlank() }.sortedByDescending { affinity[it.id] }
+    val seeds = familiar.filter { !it.isTidal && it.artist.isNotBlank() }.sortedByDescending { affinity[it.id] }
         .distinctBy { it.artistKey }.sortedByDescending { artistWeights[it.artistKey] }.take(6)
     val known = affinity.keys
     val recentIds = library.history.take(12).mapTo(hashSetOf()) { it.id }
@@ -130,6 +130,7 @@ internal class Discovery(private val catalog: MusicCatalog, private val metadata
     }
 
     suspend fun related(seed: RadioSeed, round: Int = 0): List<Track> {
+        if (seed.song?.isTidal == true || seed.artistId?.startsWith("tidal:") == true) return emptyList()
         val direct = seed.song?.let { song ->
             cached("song:${song.id}") { metadata.recommendations(song.id) }
         }.orEmpty()
