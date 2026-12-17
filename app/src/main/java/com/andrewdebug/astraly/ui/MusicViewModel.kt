@@ -14,6 +14,8 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Appearance
+import com.andrewdebug.astraly.data.EchoSettings
+import com.andrewdebug.astraly.data.Welcome
 import com.andrewdebug.astraly.data.Category
 import com.andrewdebug.astraly.data.DownloadAction
 import com.andrewdebug.astraly.data.HomeFeed
@@ -22,6 +24,7 @@ import com.andrewdebug.astraly.data.LibraryOrder
 import com.andrewdebug.astraly.data.LibraryStore
 import com.andrewdebug.astraly.data.ListeningPeriod
 import com.andrewdebug.astraly.data.LyricSource
+import com.andrewdebug.astraly.data.LyricSources
 import com.andrewdebug.astraly.data.isImport
 import com.andrewdebug.astraly.data.LyricsQuery
 import com.andrewdebug.astraly.data.LyricsRepository
@@ -84,6 +87,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
     internal suspend fun alternatives(query: LyricsQuery, sources: Set<LyricSource>) = lyrics.alternatives(query, sources)
     val settings = app.settings
+    internal val audio = app.store.audio.stateIn(viewModelScope, SharingStarted.Eagerly, EchoSettings())
+    internal fun effect(change: EchoSettings.() -> EchoSettings) = save { updateAudio(change) }
+    internal var welcome by mutableStateOf<Welcome?>(null)
+        private set
+
+    internal var reviewingWelcome by mutableStateOf(false)
+
+    private var selectedSources: Set<LyricSource> = emptySet()
+
+    internal fun setWelcomeLyrics(current: LyricSources, active: Boolean) {
+        if (!active) selectedSources = current.enabled
+        val enabled = if (active) selectedSources.ifEmpty { current.order.toSet() } else emptySet()
+        save { setSources(current.copy(enabled = enabled)) }
+    }
+
+    internal fun finishWelcome() {
+        reviewingWelcome = false
+        if (welcome == Welcome.DONE) return
+        welcome = Welcome.DONE
+        save { completeWelcome() }
+    }
+
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages
@@ -115,6 +140,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            welcome = try {
+                kotlinx.coroutines.withTimeoutOrNull(2500) { app.store.welcome(app) } ?: Welcome.DONE
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { Welcome.DONE }
+        }
         connect()
         save { app.offline.recover() }
         // Observe completed additions only. Never scan the existing library over the network

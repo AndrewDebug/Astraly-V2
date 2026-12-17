@@ -199,7 +199,7 @@ private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: Boolean, change: (Boolean) -> Unit) {
+internal fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: Boolean, change: (Boolean) -> Unit) {
     Setting(icon, title, subtitle, Modifier.toggleable(checked, role = Role.Switch, onValueChange = change)) {
         Switch(checked, onCheckedChange = null)
     }
@@ -207,7 +207,7 @@ private fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choices(options: List<T>, selected: T, name: (T) -> String, choose: (T) -> Unit) {
+internal fun <T> Choices(options: List<T>, selected: T, name: (T) -> String, choose: (T) -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -220,7 +220,7 @@ private fun <T> Choices(options: List<T>, selected: T, name: (T) -> String, choo
 }
 
 @Composable
-private fun PaletteGrid(value: Appearance, choose: (Palette) -> Unit) {
+internal fun PaletteGrid(value: Appearance, choose: (Palette) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val options = Palette.entries.filter { it != Palette.DYNAMIC }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter)) {
@@ -272,7 +272,7 @@ private fun PaletteGrid(value: Appearance, choose: (Palette) -> Unit) {
 }
 
 @Composable
-private fun PlayerSample(value: Appearance) {
+internal fun PlayerSample(value: Appearance) {
     val colors = appearanceScheme(value, forceBlack = value.backdrop == PlayerBackdrop.BLACK)
     val background = when {
         colors.background == Color.Black -> Color.Black
@@ -328,7 +328,7 @@ private fun Adjust(
 }
 
 @Composable
-private fun ColorPicker(initial: Int, dismiss: () -> Unit, apply: (Int) -> Unit) {
+internal fun ColorPicker(initial: Int, dismiss: () -> Unit, apply: (Int) -> Unit) {
     fun hex(rgb: Int) = rgb.toString(16).padStart(6, '0').uppercase()
     var input by rememberSaveable { mutableStateOf(hex(initial)) }
     val rgb = input.toIntOrNull(16) ?: 0

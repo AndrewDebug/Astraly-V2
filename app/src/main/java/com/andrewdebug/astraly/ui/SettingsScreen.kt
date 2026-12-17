@@ -30,6 +30,8 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
+    var effects by remember { mutableStateOf(false) }
+    if (effects) AudioCenter(model) { effects = false }
     var providers by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var timer by remember { mutableStateOf(false) }
@@ -45,6 +47,8 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
     OnReselect { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
+        Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
+            Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
         val look = LocalAppearance.current
         Setting(
             Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
@@ -74,7 +78,9 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
         Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
             TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
         }
-        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Orbit", Modifier.clickable(onClick = about)) {
+        Setting(Icons.Rounded.AutoAwesome, "Conhecer o Echo", "Rever a configuração e as novidades",
+            Modifier.clickable { model.reviewingWelcome = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Echo", Modifier.clickable(onClick = about)) {
             Icon(Icons.Rounded.ChevronRight, null)
         }
     }

@@ -32,6 +32,41 @@ class LibraryStore(context: Context) {
         if (it is IOException) emit(emptyPreferences()) else throw it
     }
 
+    private val previousEffects = stringPreferencesKey("echo_audio")
+    private val effectsKey = stringPreferencesKey("echo_native_audio")
+    private val introKey = intPreferencesKey("welcome_version")
+    private val upgradeKey = booleanPreferencesKey("welcome_upgrade_v6")
+    private fun effects(raw: String?) = raw?.let {
+        runCatching { json.decodeFromString<EchoSettings>(it).safe() }.getOrNull()
+    } ?: EchoSettings()
+
+    // Keep the old curve and duration, but require consent for the new native processing.
+    private fun nativeAudio(raw: String?, previous: String?) = if (raw != null) effects(raw)
+        else effects(previous).copy(equalizer = false, gapless = false, normalize = false, crossfade = false)
+
+    internal val audio = data.map { it[effectsKey] to it[previousEffects] }.distinctUntilChanged()
+        .map { (raw, previous) -> nativeAudio(raw, previous) }
+    internal suspend fun updateAudio(change: EchoSettings.() -> EchoSettings) {
+        store.edit { it[effectsKey] = json.encodeToString(nativeAudio(it[effectsKey], it[previousEffects]).change().safe()) }
+    }
+
+    // Persist the initial classification even if setup is interrupted after changing preferences.
+    internal suspend fun welcome(context: Context): Welcome = withContext(Dispatchers.IO) {
+        val prefs = store.data.first()
+        if ((prefs[introKey] ?: 0) >= ECHO_VERSION) return@withContext Welcome.DONE
+        val upgrade = prefs[upgradeKey] ?: run {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val existing = info.firstInstallTime < info.lastUpdateTime || prefs[introKey] != null ||
+                prefs[libraryKey] != null || prefs[previousEffects] != null
+            store.edit { it[upgradeKey] = existing }
+            existing
+        }
+        if (upgrade) Welcome.UPDATE else Welcome.NEW
+    }
+    internal suspend fun completeWelcome() {
+        store.edit { it[introKey] = ECHO_VERSION }
+    }
+
     val library = data.map { it[libraryKey] }.distinctUntilChanged()
         .map { decode(it) }.flowOn(Dispatchers.Default)
 

@@ -19,6 +19,8 @@ import androidx.media3.session.MediaSessionService
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.MainActivity
 import com.andrewdebug.astraly.data.PipeDownloader
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -26,23 +28,58 @@ class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private lateinit var player: ExoPlayer
 
+    private var settingsJob: Job? = null
+    private var transitions: EchoTransitions? = null
+    private val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+
+    // Keep Orbit's default renderers, sink and source factory on both players.
+    private fun buildPlayer(primary: Boolean) = ExoPlayer.Builder(this)
+        .setMediaSourceFactory(audioSources())
+        .setAudioAttributes(attributes, primary)
+        .setHandleAudioBecomingNoisy(primary)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
+        .build()
+
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(audioSources())
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
+        player = buildPlayer(true)
         val activity = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         session = MediaSession.Builder(this, player).setSessionActivity(activity).build()
         app.playback.attach(player)
+        settingsJob = app.scope.launch {
+            app.store.audio.collect { options ->
+                if (options.equalizer || options.normalize || options.crossfade || options.gapless) {
+                    val active = transitions ?: EchoTransitions(
+                        app.playback, { buildPlayer(false) }, ::promote
+                    ).also { transitions = it; it.bind(player) }
+                    active.configure(options)
+                } else {
+                    transitions?.release()
+                    transitions = null
+                }
+            }
+        }
+    }
+
+    private fun promote(incoming: ExoPlayer): Boolean {
+        val outgoing = player
+        try {
+            session.setPlayer(incoming)
+        } catch (_: RuntimeException) {
+            if (session.player !== incoming) return false
+        }
+        player = incoming
+        app.playback.handoff(incoming)
+        outgoing.setHandleAudioBecomingNoisy(false)
+        outgoing.setAudioAttributes(attributes, false)
+        incoming.setHandleAudioBecomingNoisy(true)
+        incoming.setAudioAttributes(attributes, true)
+        outgoing.release()
+        return true
     }
 
     private fun audioSources(): MediaSource.Factory {
@@ -72,6 +109,8 @@ class PlaybackService : MediaSessionService() {
         session.takeIf { controllerInfo.packageName == packageName || controllerInfo.isTrusted }
 
     override fun onDestroy() {
+        settingsJob?.cancel()
+        transitions?.release()
         app.playback.detach()
         session.release()
         player.release()

@@ -134,7 +134,7 @@ private fun tonalScheme(seed: Color, light: Boolean, black: Boolean): ColorSchem
 
 @Composable
 internal fun appearanceScheme(value: Appearance, forceBlack: Boolean = false): ColorScheme {
-    val light = !forceBlack && value.theme == ThemeMode.SYSTEM && !isSystemInDarkTheme()
+    val light = !forceBlack && (value.theme == ThemeMode.LIGHT || value.theme == ThemeMode.SYSTEM && !isSystemInDarkTheme())
     val black = forceBlack || value.theme == ThemeMode.AMOLED
     val palette = value.palette
     val dynamic = palette == Palette.DYNAMIC && Build.VERSION.SDK_INT >= 31
