@@ -70,10 +70,10 @@ internal class ListeningMeter(private val app: Astraly) : Player.Listener {
         }
     }
 
-    fun detach(completed: Boolean = false) {
-        if (completed) {
+    fun detach(end: ListenEnd? = null) {
+        if (end != null) {
             player?.let { sample(it.currentPosition) }
-            flush(ListenEnd.COMPLETE)
+            flush(end)
         } else checkpoint()
         player?.removeListener(this)
         player = null

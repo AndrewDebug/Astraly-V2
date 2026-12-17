@@ -8,31 +8,36 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import com.andrewdebug.astraly.data.EchoSettings
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import com.andrewdebug.astraly.data.FadeCurve
+import com.andrewdebug.astraly.data.LevelSource
 import kotlin.random.Random
 
 @Suppress("DEPRECATION")
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun Player.trackGain(): Double? {
+private fun Player.replayGain(source: LevelSource): ReplayGain? {
     val audio = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return null
     val index = (0 until audio.length).firstOrNull { audio.isTrackSelected(it) } ?: return null
     val tags = audio.getTrackFormat(index).metadata ?: return null
+    var track: ReplayGain? = null
     for (i in 0 until tags.length()) {
-        val raw = when (val tag = tags[i]) {
-            is androidx.media3.extractor.metadata.flac.VorbisComment ->
-                tag.value.takeIf { tag.key.equals("REPLAYGAIN_TRACK_GAIN", true) }
-            is TextInformationFrame -> tag.values.firstOrNull()?.takeIf {
-                tag.id == "TXXX" && tag.description.equals("REPLAYGAIN_TRACK_GAIN", true)
-            }
-            else -> null
+        val (key, raw) = when (val tag = tags[i]) {
+            is androidx.media3.extractor.metadata.flac.VorbisComment -> tag.key to tag.value
+            is TextInformationFrame -> if (tag.id == "TXXX")
+                tag.description to tag.values.firstOrNull() else continue
+            else -> continue
         }
-        raw?.trim()?.lowercase()?.removeSuffix("db")?.trim()?.toDoubleOrNull()
-            ?.takeIf { it in -40.0..40.0 }?.let { return it }
+        val album = key.equals("REPLAYGAIN_ALBUM_GAIN", true)
+        if (album && source != LevelSource.ALBUM || !album && !key.equals("REPLAYGAIN_TRACK_GAIN", true)) continue
+        val db = raw?.trim()?.lowercase()?.removeSuffix("db")?.trim()?.toFloatOrNull()
+            ?.takeIf { it in -40f..40f } ?: continue
+        if (album) return ReplayGain(db, true)
+        track = ReplayGain(db, false)
     }
-    return null
+    return track
 }
+
+// Use explicit album designations only. A song title containing "live" is ambiguous.
+private val liveAlbum = Regex("""(?i)(?:\b(?:ao vivo|en vivo|live (?:at|in|from|on))\b|[\[(]live[\])]|^live$|[-–—:]\s*live$)""")
 
 // Only the service player owns the queue and audio focus. The muted standby receives
 // one independent item. It inherits the queue at handoff without restarting its decoder.
@@ -40,7 +45,7 @@ private fun Player.trackGain(): Double? {
 internal class EchoTransitions(
     private val playback: Playback,
     private val create: () -> ExoPlayer,
-    private val promote: (ExoPlayer) -> Boolean
+    private val promote: (ExoPlayer, Boolean) -> Boolean
 ) : Player.Listener, Runnable {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var main: ExoPlayer
@@ -54,6 +59,10 @@ internal class EchoTransitions(
     private var master = 1f
     private var written = 1f
     private var window = 0L
+    private var manualFade = false
+    private var fadeStart = 0L
+    private var curve = FadeCurve.SMOOTH
+    private var preload = false
 
     private var preloadFailed = false
 
@@ -63,14 +72,14 @@ internal class EchoTransitions(
         main = player
         effects = engine
         main.addListener(this)
+        playback.mixNext = ::manualNext
+        preload = false
         update(main, effects)
         status()
     }
 
     fun configure(value: EchoSettings) {
         val changed = value.crossfade != options.crossfade || !fading && value.seconds != options.seconds
-        val preload = value.gapless && !value.crossfade
-        if (preload != (options.gapless && !options.crossfade)) setPreload(preload)
         options = value
         if (changed) cancel()
         update(main, effects)
@@ -81,14 +90,28 @@ internal class EchoTransitions(
 
     private fun update(player: ExoPlayer, engine: EchoEngine) {
         val ready = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
-        val session = if (ready && (options.normalize || options.equalizer)) player.audioSessionId else 0
-        val db = if (session > 0 && options.normalize) {
-            try { player.trackGain()?.toFloat() } catch (_: RuntimeException) { null }
+        val session = if (ready && (options.leveling || options.equalizer)) player.audioSessionId else 0
+        val db = if (session > 0 && options.leveling) {
+            try { player.replayGain(options.source) } catch (_: RuntimeException) { null }
         } else null
         engine.update(session, options, db)
     }
 
+    private fun continuousAlbum(): Boolean {
+        val id = main.currentMediaItem?.entry?.track?.albumId?.takeIf { it.isNotBlank() } ?: return false
+        return main.nextMediaItemIndex == main.currentMediaItemIndex + 1 && nextEntry()?.track?.albumId == id
+    }
+
+    private fun skipMix(): Boolean {
+        if ((options.skipAlbum || options.albumGapless) && continuousAlbum()) return true
+        if (!options.skipLive) return false
+        return liveAlbum.containsMatchIn(main.currentMediaItem?.entry?.track?.album.orEmpty().trim()) ||
+            liveAlbum.containsMatchIn(nextEntry()?.track?.album.orEmpty().trim())
+    }
+
     private fun setPreload(enabled: Boolean) {
+        if (preload == enabled) return
+        preload = enabled
         preloadFailed = try {
             main.preloadConfiguration = if (enabled) ExoPlayer.PreloadConfiguration(3_000_000L)
                 else ExoPlayer.PreloadConfiguration.DEFAULT
@@ -119,9 +142,10 @@ internal class EchoTransitions(
 
     fun release() {
         main.removeListener(this)
+        playback.mixNext = null
         cancel()
         effects.release()
-        if (options.gapless && !options.crossfade) setPreload(false)
+        setPreload(false)
         playback.echoStatus.value = EchoStatus()
     }
 
@@ -160,9 +184,40 @@ internal class EchoTransitions(
 
     private fun schedule() {
         handler.removeCallbacks(this)
-        if (!options.crossfade) return
+        val skip = options.crossfade && !fading && skipMix()
+        if (skip && incoming != null) cancel()
+        setPreload(options.gapless && (!options.crossfade || skip) ||
+            skip && options.albumGapless && continuousAlbum())
+        status()
+        if (!options.crossfade || skip) return
         if (main.isPlaying) handler.post(this)
         else if (incoming != null) handler.postDelayed(this, 30_000L)
+    }
+
+    // An explicit Next never waits for the network or starts a third player.
+    // Without a prepared decoder the existing immediate seek remains in charge.
+    private fun manualNext(): Boolean {
+        val other = incoming ?: return false
+        if (options.automaticOnly || fading || !main.isPlaying || candidate !== nextEntry() ||
+            main.playbackParameters.speed != 1f || skipMix() || other.playbackState != Player.STATE_READY ||
+            other.duration <= options.seconds * 2000L) return false
+        val remaining = main.duration - main.currentPosition
+        if (remaining < options.seconds * 1000L) return false
+        start(other, options.seconds * 1000L, manual = true)
+        run()
+        return fading
+    }
+
+    private fun start(other: ExoPlayer, duration: Long, manual: Boolean = false) {
+        manualFade = manual
+        window = duration
+        fadeStart = main.currentPosition
+        curve = options.fade
+        master = main.volume
+        written = master
+        fading = true
+        other.play()
+        status()
     }
 
     override fun run() {
@@ -171,11 +226,13 @@ internal class EchoTransitions(
             main.duration <= 0 || main.playbackParameters.speed != 1f) return cancel()
         val next = nextEntry() ?: return cancel()
         if (next === main.currentMediaItem?.entry) return cancel()
-        val remaining = main.duration - main.currentPosition
+        val remaining = if (fading) window - (main.currentPosition - fadeStart)
+            else main.duration - main.currentPosition
         val requested = if (fading) window else options.seconds * 1000L
-        if (remaining > requested + 5000L) {
+        val lead = if (options.automaticOnly) 5000L else 12000L
+        if (!fading && remaining > requested + lead) {
             if (incoming != null) cancel()
-            handler.postDelayed(this, remaining - requested - 5000L)
+            handler.postDelayed(this, remaining - requested - lead)
             return
         }
         if (!attempted) {
@@ -194,29 +251,23 @@ internal class EchoTransitions(
             } catch (_: RuntimeException) { return cancel(false) }
         }
         val other = incoming ?: return
-        if (remaining > requested) {
+        if (!fading && remaining > requested) {
             handler.postDelayed(this, remaining - requested)
             return
         }
         if (!fading) {
             if (other.playbackState != Player.STATE_READY || other.duration <= requested * 2 ||
                 remaining < requested - 350 || candidate !== next) return cancel(false)
-            window = remaining
-            master = main.volume
-            written = master
-            fading = true
-            other.play()
-            status()
+            start(other, remaining)
         }
         if (!other.isPlaying || candidate !== next || window <= 0) return cancel(false)
-        // Equal-power curves with a small center trim. Preserve the user's volume scalar.
+        // Position, not scheduled milliseconds, drives both gains across pause/resume.
         val fraction = (1.0 - remaining.toDouble() / window).coerceIn(0.0, 1.0)
-        val scale = master * (1.0 - .15 * sin(PI * fraction))
-        written = (scale * cos(PI * fraction / 2)).toFloat()
+        written = master * curve.gain(1.0 - fraction)
         main.volume = written
-        other.volume = (scale * sin(PI * fraction / 2)).toFloat()
-        if (remaining <= 70) handoff(other)
-        else handler.postDelayed(this, 25L)
+        other.volume = master * curve.gain(fraction)
+        if (remaining <= 40L) handoff(other)
+        else handler.postDelayed(this, (remaining - 40L).coerceIn(1L, 20L))
     }
 
     private fun handoff(other: ExoPlayer) {
@@ -248,7 +299,7 @@ internal class EchoTransitions(
             other.volume = master
         } catch (_: RuntimeException) { return cancel(false) }
         main.removeListener(this)
-        if (!promote(other)) {
+        if (!promote(other, manualFade)) {
             main.addListener(this)
             return cancel(false)
         }

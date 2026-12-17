@@ -20,6 +20,11 @@ import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.MainActivity
 import com.andrewdebug.astraly.data.PipeDownloader
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -28,6 +33,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private lateinit var player: ExoPlayer
 
+    private var routeJob: Job? = null
     private var settingsJob: Job? = null
     private var transitions: EchoTransitions? = null
     private val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
@@ -50,9 +56,23 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, player).setSessionActivity(activity).build()
         app.playback.attach(player)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            routeJob = app.scope.launch {
+                app.store.soundLibrary.map { it.automatic && it.assignments.isNotEmpty() }
+                    .distinctUntilChanged().collectLatest { enabled ->
+                        if (enabled) try {
+                            observeRoutes(this@PlaybackService, app.store.route)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: RuntimeException) { app.store.route.value = null }
+                    }
+            }
+        }
         settingsJob = app.scope.launch {
-            app.store.audio.collect { options ->
-                if (options.equalizer || options.normalize || options.crossfade || options.gapless) {
+            combine(app.store.audio, app.playback.compareOriginal) { audio, original ->
+                if (original) audio.copy(equalizer = false, normalize = false) else audio
+            }.distinctUntilChanged().collect { options ->
+                if (options.equalizer || options.leveling || options.crossfade || options.gapless) {
                     val active = transitions ?: EchoTransitions(
                         app.playback, { buildPlayer(false) }, ::promote
                     ).also { transitions = it; it.bind(player) }
@@ -65,7 +85,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun promote(incoming: ExoPlayer): Boolean {
+    private fun promote(incoming: ExoPlayer, manual: Boolean): Boolean {
         val outgoing = player
         try {
             session.setPlayer(incoming)
@@ -73,7 +93,7 @@ class PlaybackService : MediaSessionService() {
             if (session.player !== incoming) return false
         }
         player = incoming
-        app.playback.handoff(incoming)
+        app.playback.handoff(incoming, manual)
         outgoing.setHandleAudioBecomingNoisy(false)
         outgoing.setAudioAttributes(attributes, false)
         incoming.setHandleAudioBecomingNoisy(true)
@@ -110,6 +130,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         settingsJob?.cancel()
+        routeJob?.cancel()
         transitions?.release()
         app.playback.detach()
         session.release()

@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Artwork
+import com.andrewdebug.astraly.data.ListenEnd
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.data.RadioSeed
 import com.andrewdebug.astraly.data.catalogOrNull
@@ -90,6 +91,7 @@ class Playback(private val app: Astraly) : Player.Listener {
         }
     }
 
+    internal val compareOriginal = MutableStateFlow(false)
     internal val echoStatus = MutableStateFlow(EchoStatus())
     private val meter = ListeningMeter(app)
     internal fun clearStatistics() = meter.clear()
@@ -221,10 +223,10 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     // Transfer the same logical session. Keep the radio, timer and existing controller.
-    internal fun handoff(next: ExoPlayer) {
+    internal fun handoff(next: ExoPlayer, manual: Boolean) {
         player?.removeListener(this)
         continuation?.cancel()
-        meter.detach(completed = true)
+        meter.detach(if (manual) ListenEnd.SKIP else ListenEnd.COMPLETE)
         player = next
         lastPlayed = null
         meter.attach(next)
@@ -469,7 +471,10 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     fun previous() = withPlayer { seekToPrevious() }
-    fun next() = withPlayer { seekToNextMediaItem() }
+    internal var mixNext: (() -> Boolean)? = null
+    fun next() = withPlayer {
+        if (mixNext?.invoke() != true) seekToNextMediaItem()
+    }
     fun seek(ms: Long) = withPlayer { seekTo(ms) }
     fun repeat() = withPlayer { repeatMode = (repeatMode + 1) % 3 }
     private fun ExoPlayer.shuffleFrom(index: Int) {

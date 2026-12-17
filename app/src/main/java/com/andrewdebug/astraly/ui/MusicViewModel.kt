@@ -87,6 +87,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun calibration(id: String, revision: String) = app.store.calibration(id, revision)
     internal suspend fun alternatives(query: LyricsQuery, sources: Set<LyricSource>) = lyrics.alternatives(query, sources)
     val settings = app.settings
+    internal val sounds = app.store.soundLibrary
+    internal val outputRoute = app.store.route
     internal val audio = app.store.audio.stateIn(viewModelScope, SharingStarted.Eagerly, EchoSettings())
     internal fun effect(change: EchoSettings.() -> EchoSettings) = save { updateAudio(change) }
     internal var welcome by mutableStateOf<Welcome?>(null)

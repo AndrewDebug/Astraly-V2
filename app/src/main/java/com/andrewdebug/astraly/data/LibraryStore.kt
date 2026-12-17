@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -44,10 +46,49 @@ class LibraryStore(context: Context) {
     private fun nativeAudio(raw: String?, previous: String?) = if (raw != null) effects(raw)
         else effects(previous).copy(equalizer = false, gapless = false, normalize = false, crossfade = false)
 
-    internal val audio = data.map { it[effectsKey] to it[previousEffects] }.distinctUntilChanged()
+    private val soundsKey = stringPreferencesKey("echo_sound_library")
+    private fun sounds(raw: String?) = raw?.let {
+        runCatching { json.decodeFromString<SoundLibrary>(it) }.getOrNull()
+    } ?: SoundLibrary()
+
+    internal val soundLibrary = data.map { it[soundsKey] }.distinctUntilChanged()
+        .map(::sounds).flowOn(Dispatchers.Default)
+    internal val route = MutableStateFlow<SoundRoute?>(null)
+    private val manual = data.map { it[effectsKey] to it[previousEffects] }.distinctUntilChanged()
         .map { (raw, previous) -> nativeAudio(raw, previous) }
+    internal val audio = combine(manual, soundLibrary, route) { base, library, output ->
+        library.active(output)?.audio?.safe() ?: base
+    }.distinctUntilChanged()
+
+    internal suspend fun editSounds(change: SoundLibrary.() -> SoundLibrary) {
+        store.edit { it[soundsKey] = json.encodeToString(sounds(it[soundsKey]).change()) }
+    }
+
     internal suspend fun updateAudio(change: EchoSettings.() -> EchoSettings) {
-        store.edit { it[effectsKey] = json.encodeToString(nativeAudio(it[effectsKey], it[previousEffects]).change().safe()) }
+        store.edit { prefs ->
+            val output = route.value
+            val library = if (output != null) sounds(prefs[soundsKey]) else null
+            val profile = library?.active(output)
+            if (profile != null) {
+                val updated = profile.copy(audio = profile.audio.safe().change().safe())
+                prefs[soundsKey] = json.encodeToString(library.copy(
+                    profiles = library.profiles.map { if (it.id == profile.id) updated else it }))
+            } else {
+                prefs[effectsKey] = json.encodeToString(nativeAudio(prefs[effectsKey], prefs[previousEffects]).change().safe())
+            }
+        }
+    }
+
+    internal suspend fun choosePreset(preset: SoundPreset) {
+        updateAudio { select(preset) }
+        editSounds { remember(preset.id) }
+    }
+
+    internal suspend fun manualAudio(value: EchoSettings) {
+        store.edit {
+            it[effectsKey] = json.encodeToString(value.safe())
+            it[soundsKey] = json.encodeToString(sounds(it[soundsKey]).copy(automatic = false))
+        }
     }
 
     // Persist the initial classification even if setup is interrupted after changing preferences.
