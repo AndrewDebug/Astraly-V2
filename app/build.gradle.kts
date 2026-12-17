@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val youtubeEnabled = providers.gradleProperty("astralyYoutube").orNull == "true"
+
 android {
     namespace = "com.andrewdebug.astraly"
     compileSdk = 35
@@ -13,7 +15,7 @@ android {
         applicationId = "com.andrewdebug.astraly"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
+        versionCode = 8
         versionName = "0.0.4"
     }
 
@@ -23,12 +25,14 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").java.srcDir(if (youtubeEnabled) "src/youtubeOn/java" else "src/youtubeOff/java")
     packaging.resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
 }
 
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    if (youtubeEnabled) implementation("com.google.android.gms:play-services-auth:21.3.0")
     coreLibraryDesugaring(libs.desugar)
     implementation(libs.core)
     implementation(libs.annotation)

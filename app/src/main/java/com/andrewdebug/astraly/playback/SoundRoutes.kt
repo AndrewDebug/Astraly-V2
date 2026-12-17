@@ -14,7 +14,7 @@ import com.andrewdebug.astraly.data.SoundRoute
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 
-// Observe only when opted in. Connected devices alone do not establish the music route.
+// Observe for active reports or opted-in profiles. Connected devices alone do not establish the music route.
 @RequiresApi(33)
 internal suspend fun observeRoutes(context: Context, route: MutableStateFlow<SoundRoute?>) {
     val manager = context.getSystemService(AudioManager::class.java) ?: return
@@ -35,7 +35,9 @@ internal suspend fun observeRoutes(context: Context, route: MutableStateFlow<Sou
             else -> null
         }
     }
+    var closed = false
     fun changed() {
+        if (closed) return
         handler.removeCallbacks(refresh)
         handler.postDelayed(refresh, 350)
     }
@@ -53,6 +55,7 @@ internal suspend fun observeRoutes(context: Context, route: MutableStateFlow<Sou
         refresh.run()
         awaitCancellation()
     } finally {
+        closed = true
         runCatching { manager.unregisterAudioDeviceCallback(devices) }
         runCatching { router?.removeCallback(routes) }
         handler.removeCallbacks(refresh)

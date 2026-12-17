@@ -46,6 +46,22 @@ class LibraryStore(context: Context) {
     private fun nativeAudio(raw: String?, previous: String?) = if (raw != null) effects(raw)
         else effects(previous).copy(equalizer = false, gapless = false, normalize = false, crossfade = false)
 
+    private val labKey = stringPreferencesKey("echo_visualizer")
+    private val compatibilityKey = booleanPreferencesKey("echo_compatibility")
+    private fun lab(raw: String?) = raw?.let {
+        runCatching { json.decodeFromString<AudioLabSettings>(it).safe() }.getOrNull()
+    } ?: AudioLabSettings()
+
+    internal val visualizer = data.map { it[labKey] }.distinctUntilChanged().map(::lab)
+    internal suspend fun editVisualizer(change: AudioLabSettings.() -> AudioLabSettings) {
+        store.edit { it[labKey] = json.encodeToString(lab(it[labKey]).change().safe()) }
+    }
+
+    internal val compatibility = data.map { it[compatibilityKey] == true }.distinctUntilChanged()
+    internal suspend fun compatibility(enabled: Boolean) {
+        store.edit { it[compatibilityKey] = enabled }
+    }
+
     private val soundsKey = stringPreferencesKey("echo_sound_library")
     private fun sounds(raw: String?) = raw?.let {
         runCatching { json.decodeFromString<SoundLibrary>(it) }.getOrNull()

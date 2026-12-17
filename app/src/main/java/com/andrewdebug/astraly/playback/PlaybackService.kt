@@ -2,6 +2,7 @@ package com.andrewdebug.astraly.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.AudioEffect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -45,7 +46,7 @@ class PlaybackService : MediaSessionService() {
         .setAudioAttributes(attributes, primary)
         .setHandleAudioBecomingNoisy(primary)
         .setWakeMode(C.WAKE_MODE_LOCAL)
-        .build()
+        .build().also(app.playback.telemetry::observe)
 
     override fun onCreate() {
         super.onCreate()
@@ -58,7 +59,10 @@ class PlaybackService : MediaSessionService() {
         app.playback.attach(player)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             routeJob = app.scope.launch {
-                app.store.soundLibrary.map { it.automatic && it.assignments.isNotEmpty() }
+                combine(
+                    app.store.soundLibrary.map { it.automatic && it.assignments.isNotEmpty() },
+                    app.playback.telemetry.session.subscriptionCount
+                ) { automatic, readers -> automatic || readers > 0 }
                     .distinctUntilChanged().collectLatest { enabled ->
                         if (enabled) try {
                             observeRoutes(this@PlaybackService, app.store.route)
@@ -69,9 +73,15 @@ class PlaybackService : MediaSessionService() {
             }
         }
         settingsJob = app.scope.launch {
-            combine(app.store.audio, app.playback.compareOriginal) { audio, original ->
-                if (original) audio.copy(equalizer = false, normalize = false) else audio
-            }.distinctUntilChanged().collect { options ->
+            var externalJob: Job? = null
+            combine(app.store.audio, app.playback.compareOriginal, app.store.compatibility) { audio, original, external ->
+                val effective = if (original || external) audio.copy(equalizer = false, normalize = false) else audio
+                effective to external
+            }.distinctUntilChanged().collect { (options, external) ->
+                if (!external) {
+                    externalJob?.cancel()
+                    externalJob = null
+                }
                 if (options.equalizer || options.leveling || options.crossfade || options.gapless) {
                     val active = transitions ?: EchoTransitions(
                         app.playback, { buildPlayer(false) }, ::promote
@@ -81,7 +91,33 @@ class PlaybackService : MediaSessionService() {
                     transitions?.release()
                     transitions = null
                 }
+                if (external && externalJob == null) externalJob = launch { externalEffects() }
             }
+        }
+    }
+
+    // Only on explicit opt-in. Announce the primary session, never the muted standby.
+    private suspend fun externalEffects() {
+        fun announce(action: String, id: Int) {
+            if (id <= 0) return
+            try {
+                sendBroadcast(Intent(action)
+                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, id)
+                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
+                    android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
+            } catch (_: RuntimeException) { /* Optional receiver unavailable. */ }
+        }
+        var announced = 0
+        try {
+            app.playback.telemetry.session.map { if (it.output != null) it.id else 0 }
+                .distinctUntilChanged().collect { id ->
+                    announce(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION, announced)
+                    announced = id
+                    announce(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, id)
+                }
+        } finally {
+            announce(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION, announced)
         }
     }
 

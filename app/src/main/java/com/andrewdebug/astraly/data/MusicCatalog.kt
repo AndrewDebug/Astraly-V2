@@ -27,6 +27,9 @@ data class AudioSource(
     val cover: String?,
     val revision: Long = -1,
     val audioTrackId: String? = null,
+    val reportedBps: Int = 0,
+    val sampleRate: Int = 0,
+    val nominalKbps: Int = 0,
 )
 
 class MusicCatalog {
@@ -164,12 +167,14 @@ class MusicCatalog {
             AudioSource(
                 audio.content, audio.itag, audio.itagItem?.contentLength ?: -1L,
                 requireNotNull(audio.extension), audio.kbps, cover,
-                audio.itagItem?.lastModified ?: -1L, audio.audioTrackId
+                audio.itagItem?.lastModified ?: -1L, audio.audioTrackId,
+                audio.bitrate.coerceAtLeast(0), audio.itagItem?.sampleRate ?: 0,
+                audio.averageBitrate.coerceAtLeast(0)
             )
         }
     }
 
-    // NewPipe's averageBitrate is in kbps; bitrate is in bits/s and can be a VBR peak.
+    // NewPipe's averageBitrate is in kbps; bitrate is in bits/s reported separately by the provider.
     private val AudioStream.kbps: Int
         get() = averageBitrate.takeIf { it > 0 } ?: (bitrate / 1000.0).roundToInt()
 

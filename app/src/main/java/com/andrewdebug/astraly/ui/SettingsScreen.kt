@@ -47,6 +47,7 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
     OnReselect { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
+        YouTubeAccountSetting()
         Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
             Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
         val look = LocalAppearance.current

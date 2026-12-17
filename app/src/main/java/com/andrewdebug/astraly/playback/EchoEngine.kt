@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import com.andrewdebug.astraly.data.validBands
 import kotlin.math.roundToInt
+import java.util.concurrent.ConcurrentHashMap
 
 internal enum class Output { IDLE, DYNAMICS, EQUALIZER, UNSUPPORTED }
 
@@ -28,6 +29,10 @@ internal data class EchoStatus(
 
 internal data class ReplayGain(val db: Float, val album: Boolean)
 private data class Request(val session: Int, val settings: EchoSettings, val replayGain: ReplayGain?)
+
+// A rapid bypass/re-enable may start a new worker before native release has finished.
+// Wait only on the affected session, never on the player thread.
+private val owners = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
 
 // Only positive, player-owned sessions. No global effects or custom AudioSink.
 // Native calls are serialized off the player thread, including release on cancellation.
@@ -44,9 +49,26 @@ internal class EchoEngine(private val report: (EchoStatus) -> Unit) {
         worker = CoroutineScope(Dispatchers.IO).launch {
             var backend: Backend? = null
             var bound = 0
+            var lease: CompletableDeferred<Unit>? = null
             fun clear() {
-                backend?.close()
-                backend = null
+                try {
+                    backend?.close()
+                } finally {
+                    backend = null
+                    lease?.let {
+                        owners.remove(bound, it)
+                        it.complete(Unit)
+                    }
+                    lease = null
+                }
+            }
+            suspend fun acquire() {
+                val release = CompletableDeferred<Unit>()
+                while (true) {
+                    val previous = owners.putIfAbsent(bound, release) ?: break
+                    previous.await()
+                }
+                lease = release
             }
             try {
                 requests.collectLatest { request ->
@@ -54,7 +76,10 @@ internal class EchoEngine(private val report: (EchoStatus) -> Unit) {
                     val result = if (request == null) EchoStatus() else {
                         bound = request.session
                         try {
+                            if (lease == null) acquire()
+                            currentCoroutineContext().ensureActive()
                             val native = backend ?: open(bound).also { backend = it }
+                            native.checkControl()
                             native.apply(request.settings, request.replayGain?.db)
                                 .copy(albumGain = request.replayGain?.album == true)
                         } catch (e: CancellationException) {
@@ -117,14 +142,21 @@ private fun EchoSettings.inputDb(tag: Float?): Float {
 private abstract class Backend(private val effect: AudioEffect) {
     abstract suspend fun apply(options: EchoSettings, gain: Float?): EchoStatus
 
+    private var owned = false
+
+    fun checkControl() {
+        check(effect.hasControl() && (owned || !effect.enabled))
+    }
+
     protected fun enable(value: Boolean) {
-        check(effect.hasControl())
+        checkControl()
         if (effect.enabled != value) check(effect.setEnabled(value) == AudioEffect.SUCCESS)
+        owned = value
     }
 
     fun close() {
-        try { if (effect.hasControl()) effect.setEnabled(false) } catch (_: RuntimeException) {}
-        try { effect.release() } catch (_: RuntimeException) {}
+        runCatching { if (owned && effect.hasControl()) effect.setEnabled(false) }
+        runCatching { effect.release() }
     }
 }
 

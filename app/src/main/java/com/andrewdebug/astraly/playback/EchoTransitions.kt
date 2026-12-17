@@ -127,6 +127,9 @@ internal class EchoTransitions(
         handler.removeCallbacks(this)
         val other = incoming
         incoming = null
+        other?.removeListener(this)
+        // Silence the standby before restoring the outgoing track, including on focus loss.
+        if (fading) other?.volume = 0f
         nextEffects?.release()
         nextEffects = null
         candidate = null
@@ -136,7 +139,6 @@ internal class EchoTransitions(
             main.volume = master
             status()
         }
-        other?.removeListener(this)
         other?.release()
     }
 
@@ -296,6 +298,8 @@ internal class EchoTransitions(
                 other.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, Random.nextLong()))
                 other.shuffleModeEnabled = true
             }
+            written = 0f
+            main.volume = written
             other.volume = master
         } catch (_: RuntimeException) { return cancel(false) }
         main.removeListener(this)

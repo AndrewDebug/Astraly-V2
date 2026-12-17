@@ -112,6 +112,12 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     val black = MaterialTheme.colorScheme.background == Color.Black
     val adaptive = !black && LocalAppearance.current.backdrop == PlayerBackdrop.ART
     val artwork = remember { PlayerArtworkState() }
+    var lab by rememberSaveable { mutableStateOf(false) }
+    if (lab) {
+        AudioLab(model, state, track, artwork) { lab = false }
+        return
+    }
+    val openLab = { lab = true }
     var effects by rememberSaveable { mutableStateOf(false) }
     val openEffects = { effects = true }
     if (effects) AudioCenter(model) { effects = false }
@@ -174,7 +180,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                     PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
                     Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { cover() }
                 }
-                PlayerControls(model, state, track, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
+                PlayerControls(model, state, track, openLab, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
                     compactControls, motion, if (compactControls) spacing.tiny else spacing.large)
             }
         } else if (maxHeight < 320.dp + 64.dp * (fontScale - 1f)) {
@@ -188,7 +194,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                     IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
                     IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
                 }
-                PlayerControls(model, state, track, Modifier.fillMaxWidth(), true, motion, spacing.tiny)
+                PlayerControls(model, state, track, openLab, Modifier.fillMaxWidth(), true, motion, spacing.tiny)
             }
         } else {
             val gap = when {
@@ -203,7 +209,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
             ) {
                 PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { cover() }
-                PlayerControls(model, state, track, Modifier.fillMaxWidth(), compact, motion, gap)
+                PlayerControls(model, state, track, openLab, Modifier.fillMaxWidth(), compact, motion, gap)
             }
         }
     }
@@ -224,7 +230,7 @@ private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> 
 
 @Composable
 private fun PlayerControls(
-    model: MusicViewModel, state: PlaybackState, track: Track, modifier: Modifier,
+    model: MusicViewModel, state: PlaybackState, track: Track, openLab: () -> Unit, modifier: Modifier,
     compact: Boolean, motion: Boolean, gap: Dp,
 ) {
     val player = model.playback
@@ -247,10 +253,13 @@ private fun PlayerControls(
                         MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant), motion)
                 }
             }
+            IconButton(openLab) {
+                Icon(Icons.Rounded.GraphicEq, "Abrir Audio Lab", tint = MaterialTheme.colorScheme.primary)
+            }
             FavoriteButton(model, track)
             DownloadButton(model, track)
         }
-        key(track.id) { SeekBar(player, state, motion) }
+        key(track.id) { SeekBar(model, state, motion) }
         BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = gap)) {
             val size = when {
                 maxWidth < 256.dp || (compact && LocalDensity.current.fontScale > 1.4f) -> 48.dp

@@ -74,8 +74,8 @@ internal class StreamDataSource(
                 entry?.active = attempts
                 val fullSize = audio.size.takeIf { it > 0 }
                     ?: if (length > 0 && dataSpec.length < 0) length + dataSpec.position else -1L
-                entry?.details = AudioDetails(fullSize, audio.extension, audio.averageKbps,
-                    audio.itag, attempts.initialItag != audio.itag)
+                entry?.details = AudioDetails(fullSize, audio.extension, audio.nominalKbps,
+                    audio.itag, attempts.initialItag != audio.itag, audio.reportedBps, audio.sampleRate)
                 return length
             } catch (e: IOException) {
                 runCatching { upstream.close() }

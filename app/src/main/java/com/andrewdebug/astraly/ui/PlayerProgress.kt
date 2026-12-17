@@ -63,7 +63,8 @@ internal fun MiniProgress(player: Playback, state: PlaybackState, motion: Boolea
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
+internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolean) {
+    val player = model.playback
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var position by remember { mutableLongStateOf(player.positionMs) }
     LaunchedEffect(player, lifecycle) {
@@ -78,11 +79,7 @@ internal fun SeekBar(player: Playback, state: PlaybackState, motion: Boolean) {
     val tick = playerTick()
     val codec = LocalAppearance.current.codec
     var details by remember { mutableStateOf(false) }
-    if (codec && details && state.audioInfo != null) GlassDialog(
-        onDismissRequest = { details = false }, title = { Text("Áudio em reprodução") },
-        text = { Text(state.audioInfo) },
-        confirmButton = { TextButton({ details = false }) { Text("Fechar") } }
-    )
+    if (codec && details) AudioReport(model, diagnostics = false) { details = false }
     Column {
         Slider(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Posição na faixa" },

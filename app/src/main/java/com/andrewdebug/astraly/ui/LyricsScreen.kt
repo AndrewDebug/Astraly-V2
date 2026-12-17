@@ -64,7 +64,7 @@ internal fun LyricsScreen(
         LocalMotion.current == Motion.REDUCED || style.motion == Motion.REDUCED -> Motion.REDUCED
         else -> Motion.NORMAL
     }
-    LyricsSystemBars(full, scheme.background.luminance() > .5f)
+    ImmersiveSystemBars(full, scheme.background.luminance() > .5f)
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalMotion provides motion, LocalGlassSource provides rememberGlassSource()) {
             key(track.id) {
@@ -75,7 +75,7 @@ internal fun LyricsScreen(
 }
 
 @Composable
-private fun LyricsSystemBars(full: Boolean, light: Boolean) {
+internal fun ImmersiveSystemBars(full: Boolean, light: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, full, light) {
         val window = (view.context as? Activity)?.window ?: return@DisposableEffect onDispose {}

@@ -310,7 +310,7 @@ internal fun PlayerSample(value: Appearance) {
 }
 
 @Composable
-private fun Adjust(
+internal fun Adjust(
     label: String, value: Int, range: IntRange, unit: String,
     change: (Int) -> Unit, finish: (Int) -> Unit = {}
 ) {

@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -15,7 +14,6 @@ import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.data.RadioSeed
 import com.andrewdebug.astraly.data.catalogOrNull
 import java.io.IOException
-import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -51,7 +49,7 @@ data class PlaybackState(
 
 internal data class AudioDetails(
     val bytes: Long, val container: String, val nominalKbps: Int = 0, val itag: Int? = null,
-    val fallback: Boolean = false
+    val fallback: Boolean = false, val reportedBps: Int = 0, val sampleRate: Int = 0
 )
 
 // Each queue entry has its own loader, including repeats of the same video and preloaded tracks.
@@ -92,6 +90,7 @@ class Playback(private val app: Astraly) : Player.Listener {
     }
 
     internal val compareOriginal = MutableStateFlow(false)
+    internal val telemetry = AudioTelemetry()
     internal val echoStatus = MutableStateFlow(EchoStatus())
     private val meter = ListeningMeter(app)
     internal fun clearStatistics() = meter.clear()
@@ -169,43 +168,9 @@ class Playback(private val app: Astraly) : Player.Listener {
             ).build()
     }
 
-    private fun ExoPlayer.audioLabel(details: AudioDetails?): Pair<String, String>? {
-        val group = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
-            ?: return null
-        val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return null
-        val format = group.getTrackFormat(index)
-        val codec = when (format.sampleMimeType) {
-            MimeTypes.AUDIO_OPUS -> "OPUS"
-            MimeTypes.AUDIO_AAC -> "AAC"
-            MimeTypes.AUDIO_VORBIS -> "VORBIS"
-            else -> return null
-        }
-        // WebM often lacks bitrate metadata. Use the actual file size and duration for VBR.
-        val rate = when {
-            format.averageBitrate > 0 -> "${(format.averageBitrate / 1000.0).roundToInt()} kbps" to "Média informada pelo formato"
-            details != null && details.bytes > 0 && duration > 0 ->
-                "≈${(details.bytes * 8.0 / duration).roundToInt()} kbps" to "Média estimada pelo tamanho e duração, incluindo o contêiner"
-            details != null && details.nominalKbps > 0 -> "${details.nominalKbps} kbps nominal" to "Referência nominal do catálogo"
-            else -> null
-        }
-        val label = rate?.let { "$codec · ${it.first}" } ?: codec
-        return label to buildString {
-            append(label)
-            rate?.let { append("\n${it.second}") }
-            details?.let {
-                if (it.container != "audio") append("\nContêiner · ${it.container.uppercase()}")
-                if (it.itag == null) append("\nArquivo offline")
-                else {
-                    append("\nFormato ${it.itag}")
-                    if (it.nominalKbps > 0) append(" · ${it.nominalKbps} kbps nominais")
-                    if (it.fallback) append("\nFormato alternativo após falha de reprodução")
-                }
-            }
-        }
-    }
-
     fun attach(exo: ExoPlayer) {
         player = exo
+        telemetry.publish(exo)
         meter.attach(exo)
         exo.addListener(this)
         restore(exo)
@@ -247,6 +212,7 @@ class Playback(private val app: Astraly) : Player.Listener {
         station = null
         player?.removeListener(this)
         player = null
+        telemetry.publish(null)
         lastPlayed = null
         mutableState.value = PlaybackState()
         positionEvents.value++
@@ -278,6 +244,7 @@ class Playback(private val app: Astraly) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         val exo = this.player ?: return
         if (exo !== player || events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
+        telemetry.publish(exo)
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) positionEvents.value++
         val entry = exo.currentMediaItem?.entry
@@ -291,7 +258,7 @@ class Playback(private val app: Astraly) : Player.Listener {
             entry.retry = attempts
             entry.active = null
             entry.details = null
-            mutableState.value = mutableState.value.copy(buffering = true, advancing = false, failed = false, audioLabel = null)
+            mutableState.value = mutableState.value.copy(buffering = true, advancing = false, failed = false, audioLabel = null, audioInfo = null)
             exo.prepare()
             return
         }
@@ -307,7 +274,7 @@ class Playback(private val app: Astraly) : Player.Listener {
                 Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_IS_PLAYING_CHANGED)) saveSession()
-        val audio = if (exo.playerError == null) exo.audioLabel(entry?.details) else null
+        val audio = if (exo.playerError == null) exo.describeSource(entry?.details) else null
         val ended = exo.playbackState == Player.STATE_ENDED
         mutableState.value = PlaybackState(
             current = current,

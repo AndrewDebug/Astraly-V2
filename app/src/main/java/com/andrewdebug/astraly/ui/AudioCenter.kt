@@ -35,12 +35,18 @@ internal fun AudioCenter(model: MusicViewModel, close: () -> Unit) {
     val sounds by model.sounds.collectAsStateWithLifecycle(SoundLibrary())
     val route by model.outputRoute.collectAsStateWithLifecycle()
     val original by model.playback.compareOriginal.collectAsStateWithLifecycle()
+    val compatible by model.compatibility.collectAsStateWithLifecycle()
+    var diagnostics by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
-    LaunchedEffect(page, options.equalizer, options.leveling) {
-        if (page != 0 || !options.equalizer && !options.leveling) model.playback.compareOriginal.value = false
+    LaunchedEffect(page, options.equalizer, options.leveling, compatible) {
+        if (compatible || page != 0 || !options.equalizer && !options.leveling) model.playback.compareOriginal.value = false
     }
     DisposableEffect(model) { onDispose { model.playback.compareOriginal.value = false } }
+    if (diagnostics) {
+        AudioReport(model, diagnostics = true) { diagnostics = false }
+        return
+    }
     GlassSheet(close) {
         if (page == 1) {
             PresetGallery(model, options, sounds) { page = 0 }
@@ -53,6 +59,7 @@ internal fun AudioCenter(model: MusicViewModel, close: () -> Unit) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Heading("Áudio e efeitos") { IconButton(close) { Icon(Icons.Rounded.Close, "Fechar") } }
             val engine = when {
+                compatible -> "Compatibilidade ativa · ajustes de som suspensos"
                 original -> "A · Original, sem equalização ou normalização"
                 !options.equalizer && !options.leveling -> "Efeitos de som desligados"
                 status.output == Output.UNSUPPORTED -> "Efeitos indisponíveis nesta saída"
@@ -65,7 +72,12 @@ internal fun AudioCenter(model: MusicViewModel, close: () -> Unit) {
             Setting(Icons.Rounded.Headphones, "Perfis de áudio",
                 sounds.active(route)?.let { "${it.name} · alterações salvas neste perfil" } ?: "Configurações e saídas associadas",
                 Modifier.clickable { page = 2 }) { Icon(Icons.Rounded.ChevronRight, null) }
-            if (options.equalizer || options.leveling) {
+            Toggle(Icons.Rounded.Hearing, "Modo de compatibilidade",
+                "Suspende os efeitos internos e anuncia a sessão a equalizadores externos. Mantém perfis e transições.",
+                compatible) { model.save { compatibility(it) } }
+            Setting(Icons.Rounded.Info, "Diagnóstico de áudio", "Sessão, saída, formato e erros recentes",
+                Modifier.clickable { diagnostics = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+            if (!compatible && (options.equalizer || options.leveling)) {
                 Choices(listOf(true, false), original, { if (it) "A · Original" else "B · Com efeitos" }) {
                     model.playback.compareOriginal.value = it
                 }

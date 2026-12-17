@@ -94,6 +94,7 @@ fun LibraryScreen(model: MusicViewModel) {
             placeholder = { Text("Buscar nesta seção") }, shape = MaterialTheme.shapes.large)
         Filters(tabs, tab) { tab = it; root() }
         if (tab == 2) shelfState.SaveableStateProvider("playlists") {
+            YouTubeLibrary(filter)
             PlaylistShelf(model, library, shelf, filter) { playlist = it }
         }
         else key(tab, albumId, filter, order) {
