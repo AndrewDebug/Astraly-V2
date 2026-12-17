@@ -70,11 +70,8 @@ internal class ListeningMeter(private val app: Astraly) : Player.Listener {
         }
     }
 
-    fun detach(completed: Boolean = false) {
-        if (completed) {
-            player?.let { sample(it.currentPosition) }
-            flush(ListenEnd.COMPLETE)
-        } else checkpoint()
+    fun detach() {
+        checkpoint()
         player?.removeListener(this)
         player = null
         entry = null
@@ -159,7 +156,7 @@ internal class ListeningMeter(private val app: Astraly) : Player.Listener {
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
-        if (this.player !== player || events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
+        if (this.player !== player) return
         if (entry !== player.currentMediaItem?.entry) {
             flush()
             reset()

@@ -426,7 +426,7 @@ internal class LyricsRepository(private val http: OkHttpClient, private val dire
         if (now < (retryAfter[url.host] ?: 0L)) return@coroutineScope busy()
         delay((nextRequest - now).coerceAtLeast(0))
         val request = Request.Builder().url(url).header("Accept", "application/json")
-            .header("User-Agent", "Astraly/0.0.4 (https://github.com/AndrewDebug/Astraly-V2)").build()
+            .header("User-Agent", "Astraly/0.0.3 (https://github.com/AndrewDebug/Astraly-V2)").build()
         val call = http.newCall(request)
         call.timeout().timeout(12, TimeUnit.SECONDS)
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {

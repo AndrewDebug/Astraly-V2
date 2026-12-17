@@ -32,35 +32,6 @@ class LibraryStore(context: Context) {
         if (it is IOException) emit(emptyPreferences()) else throw it
     }
 
-    private val effectsKey = stringPreferencesKey("echo_audio")
-    private val introKey = intPreferencesKey("welcome_version")
-    private val upgradeKey = booleanPreferencesKey("welcome_upgrade")
-    private fun effects(raw: String?) = raw?.let {
-        runCatching { json.decodeFromString<EchoSettings>(it).safe() }.getOrNull()
-    } ?: EchoSettings()
-
-    internal val audio = data.map { it[effectsKey] }.distinctUntilChanged().map(::effects)
-    internal suspend fun updateAudio(change: EchoSettings.() -> EchoSettings) {
-        store.edit { it[effectsKey] = json.encodeToString(effects(it[effectsKey]).change().safe()) }
-    }
-
-    // Persist the initial classification even if setup is interrupted after changing preferences.
-    internal suspend fun welcome(context: Context): Welcome = withContext(Dispatchers.IO) {
-        val prefs = store.data.first()
-        if ((prefs[introKey] ?: 0) >= ECHO_VERSION) return@withContext Welcome.DONE
-        val upgrade = prefs[upgradeKey] ?: run {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            val existing = prefs.asMap().isNotEmpty() || info.firstInstallTime < info.lastUpdateTime ||
-                context.getDatabasePath("listening.db").exists()
-            store.edit { it[upgradeKey] = existing }
-            existing
-        }
-        if (upgrade) Welcome.UPDATE else Welcome.NEW
-    }
-    internal suspend fun completeWelcome() {
-        store.edit { it[introKey] = ECHO_VERSION }
-    }
-
     val library = data.map { it[libraryKey] }.distinctUntilChanged()
         .map { decode(it) }.flowOn(Dispatchers.Default)
 

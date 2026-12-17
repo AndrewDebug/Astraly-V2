@@ -90,7 +90,6 @@ class Playback(private val app: Astraly) : Player.Listener {
         }
     }
 
-    internal val echoStatus = MutableStateFlow(EchoStatus())
     private val meter = ListeningMeter(app)
     internal fun clearStatistics() = meter.clear()
 
@@ -214,23 +213,10 @@ class Playback(private val app: Astraly) : Player.Listener {
                 if (deadline == 0L) return@collectLatest
                 delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
                 continuation?.cancel()
-                player?.pause()
+                exo.pause()
                 persist { app.store.sleepUntil(0) }
             }
         }
-    }
-
-    // Transfer the same logical session. Keep the radio, timer and existing controller.
-    internal fun handoff(next: ExoPlayer) {
-        player?.removeListener(this)
-        continuation?.cancel()
-        meter.detach(completed = true)
-        player = next
-        lastPlayed = null
-        meter.attach(next)
-        next.addListener(this)
-        onEvents(next, Player.Events(androidx.media3.common.FlagSet.Builder()
-            .add(Player.EVENT_MEDIA_ITEM_TRANSITION).add(Player.EVENT_IS_PLAYING_CHANGED).build()))
     }
 
     fun detach() {
@@ -275,7 +261,6 @@ class Playback(private val app: Astraly) : Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         val exo = this.player ?: return
-        if (exo !== player || events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) positionEvents.value++
         val entry = exo.currentMediaItem?.entry
