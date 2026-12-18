@@ -158,7 +158,7 @@ private fun LabNotice(text: String, content: @Composable ColumnScope.() -> Unit 
 }
 
 @Composable
-internal fun LiveCanvas(session: Int, options: AudioLabSettings, primary: Color, secondary: Color) {
+internal fun LiveCanvas(session: Int, options: AudioLabSettings, primary: Color, secondary: Color, analog: Boolean = false) {
     val context = LocalContext.current
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
     var saving by remember { mutableStateOf(power?.isPowerSaveMode == true) }
@@ -192,6 +192,10 @@ internal fun LiveCanvas(session: Int, options: AudioLabSettings, primary: Color,
         LabNotice("O Android não disponibilizou o visualizador nesta sessão. O áudio continua no player.") {
             TextButton({ retry++ }) { Text("Tentar novamente") }
         }
+        return
+    }
+    if (analog) {
+        AnalogMeter { if (revision > 0L) synchronized(frame) { frame.energy } else null }
         return
     }
     val opacity = options.opacity / 100f

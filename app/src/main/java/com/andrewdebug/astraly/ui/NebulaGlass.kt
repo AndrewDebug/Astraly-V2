@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -37,6 +39,8 @@ import com.andrewdebug.astraly.data.GlassMode
 
 // Keep drag samples out of the navigation graph and the persisted appearance flow.
 internal val LocalGlassPreview = staticCompositionLocalOf<MutableState<Glass?>> { error("Missing glass preview") }
+internal val LocalGlassOrigin = compositionLocalOf<() -> Offset> { { Offset.Zero } }
+internal val LocalGlassTint = compositionLocalOf { Color.Unspecified }
 internal val LocalGlassSource = staticCompositionLocalOf<GraphicsLayer?> { null }
 internal val LocalBottomSpace = compositionLocalOf { 0.dp }
 
@@ -58,7 +62,7 @@ internal fun rememberGlassSource(): GraphicsLayer? {
     return if (saving) null else rememberGraphicsLayer()
 }
 
-// Record only the full-size page at the root origin. The bottom bar is a sibling,
+// Record only the page (or its isolated gallery sample). The bottom bar is a sibling,
 // so neither its controls nor the glass itself can re-enter the source display list.
 internal fun Modifier.glassSource(source: GraphicsLayer?, base: Color): Modifier =
     if (source == null) this else drawWithContent {
@@ -80,65 +84,114 @@ private val Glass.strength: Float get() = when (mode) {
 
 @Composable
 private fun Modifier.rim(shape: Shape): Modifier {
-    val glass = LocalGlass.current
+    val glass = LocalGlassPreview.current.value ?: LocalGlass.current
     if (glass.mode == GlassMode.OFF) return this
     val colors = MaterialTheme.colorScheme
     val light = colors.background.luminance() > .5f
     val rim = remember(glass.mode, light, colors.primary) {
         val edge = if (light) colors.primary else Color.White
-        Brush.linearGradient(listOf(
-            edge.copy(.17f + glass.strength * .23f), colors.primary.copy(.09f),
-            edge.copy(.025f), edge.copy(.08f + glass.strength * .13f)
-        ))
+        Brush.linearGradient(
+            0f to edge.copy(.40f + glass.strength * .28f),
+            .18f to colors.primary.copy(.18f),
+            .43f to edge.copy(.04f),
+            .76f to colors.primary.copy(.10f),
+            1f to edge.copy(.24f + glass.strength * .18f)
+        )
     }
     return border(.75.dp, rim, shape)
 }
+
+// The shader receives a blurred copy of the page only. Bend sampling near the
+// perimeter of the rounded panel, leaving the centre and all foreground pixels alone.
+@androidx.annotation.RequiresApi(33)
+private fun lens(size: IntSize, blur: Float, amount: Float): RenderEffect {
+    val shader = android.graphics.RuntimeShader("""
+        uniform shader page;
+        uniform float2 extent;
+        uniform float power;
+        half4 main(float2 xy) {
+            float2 p = xy - extent * 0.5;
+            float r = min(extent.y * 0.38, extent.x * 0.35);
+            float2 q = abs(p) - (extent * 0.5 - r);
+            float2 corner = max(q, float2(0.0));
+            float inside = r - length(corner) - min(max(q.x, q.y), 0.0);
+            float edge = 1.0 - smoothstep(0.0, r * 0.78, inside);
+            float2 normal = sign(p) * corner / max(length(corner), 0.01);
+            float2 source = xy - normal * (edge * edge * r * power);
+            return page.eval(source);
+        }
+    """.trimIndent())
+    shader.setFloatUniform("extent", size.width.toFloat(), size.height.toFloat())
+    shader.setFloatUniform("power", amount)
+    val warp = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "page")
+    val frost = android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
+    return android.graphics.RenderEffect.createChainEffect(warp, frost).asComposeRenderEffect()
+}
+
+private fun Modifier.polish(accent: Color, strength: Float, raised: Boolean, light: Boolean) =
+    drawWithCache {
+        val peak = (.085f + strength * .09f) * (if (light) .65f else 1f)
+        val glint = Brush.linearGradient(
+            0f to Color.White.copy(peak),
+            .21f to Color.White.copy(peak * .16f),
+            .42f to Color.Transparent,
+            .88f to accent.copy(peak * .30f),
+            1f to Color.White.copy(peak * .44f),
+            start = Offset(size.width * .08f, 0f), end = Offset(size.width * .88f, size.height)
+        )
+        val bevel = Brush.verticalGradient(
+            0f to Color.White.copy(peak * 1.45f), .09f to Color.Transparent,
+            .78f to Color.Transparent, .97f to Color.Black.copy(if (raised) .14f else .09f),
+            1f to accent.copy(.18f)
+        )
+        onDrawBehind { drawRect(glint); drawRect(bevel) }
+    }
 
 @Composable
 internal fun GlassPanel(
     modifier: Modifier, shape: Shape, raised: Boolean = false, content: @Composable BoxScope.() -> Unit
 ) {
-    val layer = LocalGlassSource.current
-    val colors = MaterialTheme.colorScheme
-    val black = colors.background == Color.Black
-    val surface = if (black) Color.Black else colors.surfaceContainerHigh
     val glass = LocalGlassPreview.current.value ?: LocalGlass.current
+    val layer = LocalGlassSource.current.takeUnless { glass.mode == GlassMode.OFF }
+    val colors = MaterialTheme.colorScheme
     val light = colors.background.luminance() > .5f
-    val base = if (light) Color.White else Color.Black
-    val depth = if (layer == null) Modifier else Modifier.shadow(if (raised) 7.dp else 3.dp, shape)
-    Box(modifier.then(depth).clip(shape).rim(shape).background(base)) {
+    val black = colors.background == Color.Black
+    val accent = LocalGlassTint.current.takeOrElse { colors.primary }
+    val surface = if (black) Color.Black else lerp(colors.surfaceContainerHigh, accent, if (raised) .085f else .035f)
+    val strength = glass.strength
+    val depth = if (layer == null) Modifier else Modifier.shadow(if (raised) 9.dp else 4.dp, shape)
+    Box(modifier.then(depth).clip(shape).rim(shape)) {
         if (layer != null) {
+            val layerOrigin = LocalGlassOrigin.current
             var origin by remember { mutableStateOf(Offset.Zero) }
+            var extent by remember { mutableStateOf(IntSize.Zero) }
             val blur = with(LocalDensity.current) { glass.blur.dp.toPx().coerceAtMost(glass.blur * 2.8f) }
-            val effect = remember(blur) { BlurEffect(blur, blur, TileMode.Clamp) }
-            val strength = glass.strength
-            val magnification = 1f + strength * .032f + if (raised) .01f else 0f
-            Spacer(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }
-                .graphicsLayer {
-                    renderEffect = effect
-                    clip = true
-                    alpha = .66f + strength * .22f
-                }
-                .drawBehind {
-                    scale(magnification) { translate(-origin.x, -origin.y) { drawLayer(layer) } }
-                })
-            // Keep the edges clearer. Protect the middle band occupied by labels and controls.
-            val transmission = glass.transparency / 100f
-            val shade = remember(glass, light, raised) {
-                // Do not cancel out the transparency slider with a second proportional overlay.
-                val center = .18f + strength * .055f +
-                    (if (raised) .035f else 0f) + (if (light) .05f else 0f)
-                Brush.verticalGradient(
-                    0f to Color.White.copy(.04f + .04f * strength),
-                    .15f to base.copy(center),
-                    .85f to base.copy(center),
-                    1f to base.copy(center * .3f)
-                )
+            val effect = remember(blur, extent, strength, raised) {
+                val simple = BlurEffect(blur, blur, TileMode.Clamp)
+                if (Build.VERSION.SDK_INT >= 33 && extent.width > 0 && extent.height > 0) {
+                    try { lens(extent, blur, .10f + strength * .20f + if (raised) .035f else 0f) }
+                    catch (_: RuntimeException) { simple }
+                    catch (_: LinkageError) { simple }
+                } else simple
+            }
+            val magnification = 1f + strength * .024f + if (raised) .009f else 0f
+            Spacer(Modifier.matchParentSize().onGloballyPositioned {
+                origin = it.positionInRoot()
+                extent = it.size
+            }.graphicsLayer { renderEffect = effect; clip = true }.drawBehind {
+                val relative = origin - layerOrigin()
+                scale(magnification) { translate(-relative.x, -relative.y) { drawLayer(layer) } }
+            })
+            // A single transmission control replaces three stacked opacity reductions.
+            val transmission = (glass.transparency * .013f).coerceIn(.18f, .56f)
+            val veil = if (light) Color.White else Color.Black
+            val shade = remember(light, raised) {
+                val guard = veil.copy(if (light) .19f else if (raised) .18f else .15f)
+                Brush.verticalGradient(0f to Color.Transparent, .24f to guard, .76f to guard, 1f to Color.Transparent)
             }
             Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)).background(shade))
-        } else {
-            Spacer(Modifier.matchParentSize().background(surface))
-        }
+        } else Spacer(Modifier.matchParentSize().background(if (glass.mode == GlassMode.OFF && !black) colors.surfaceContainerHigh else surface))
+        if (glass.mode != GlassMode.OFF) Spacer(Modifier.matchParentSize().polish(accent, strength, raised, light))
         content()
     }
 }

@@ -1,6 +1,7 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -23,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -45,35 +48,43 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val spacing = LocalSpacing.current
     val motion = playerMotionEnabled()
     val tick = playerTick()
-    GlassPanel(
-        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
-        MaterialTheme.shapes.large, raised = true
-    ) {
-        Column(Modifier.clickable(onClickLabel = "Abrir player", onClick = expand)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Crossfade(track, Modifier.weight(1f), tween(if (motion) 260 else 0), label = "Faixa") { song ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cover(song, Modifier.size(44.dp).artistLink(song))
-                        Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
-                            PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
-                            Text(
-                                if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
-                                modifier = if (state.failed) Modifier else Modifier.artistLink(song),
-                                style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
-                            )
+    val fallback = MaterialTheme.colorScheme.primary
+    val artKey = LocalCovers.current[track.id] ?: track.cover ?: track.id
+    var tint by remember(artKey) { mutableStateOf(fallback) }
+    val wash by animateColorAsState(tint, tween(if (motion) 440 else 0), label = "Reflexo da capa")
+    CompositionLocalProvider(LocalGlassTint provides wash) {
+        GlassPanel(
+            Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = spacing.medium),
+            MaterialTheme.shapes.large, raised = true
+        ) {
+            Column(Modifier.clickable(onClickLabel = "Abrir player", onClick = expand)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Crossfade(track, Modifier.weight(1f), tween(if (motion) 260 else 0), label = "Faixa") { song ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Cover(song.cover, Modifier.size(44.dp).artistLink(song), song.id) { bitmap, _ ->
+                                if (song.id == track.id) tint = cachedArtworkTint(artKey, bitmap, fallback)
+                            }
+                            Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
+                                PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
+                                Text(
+                                    if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
+                                    modifier = if (state.failed) Modifier else Modifier.artistLink(song),
+                                    style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
+                    PlayButton(player, state, motion = motion)
+                    IconButton({ tick(); player.next() }, enabled = state.hasNext) {
+                        Icon(Icons.Rounded.SkipNext, "Próxima")
+                    }
                 }
-                PlayButton(player, state, motion = motion)
-                IconButton({ tick(); player.next() }, enabled = state.hasNext) {
-                    Icon(Icons.Rounded.SkipNext, "Próxima")
-                }
+                key(track.id) { MiniProgress(player, state, motion) }
             }
-            key(track.id) { MiniProgress(player, state, motion) }
         }
     }
 }
@@ -87,6 +98,13 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
     }
     val label = if (state.failed) "Tentar novamente" else if (state.playing) "Pausar" else "Reproduzir"
     val tick = playerTick()
+    if (LocalIdentity.current == Identity.CASSETTE) {
+        DeckSwitch(Modifier.size(size), state.playing, true, { tick(); player.toggle() }) {
+            Icon(icon, label, Modifier.size(size * .54f),
+                tint = if (state.playing) Color.Black else Color.White)
+        }
+        return
+    }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val reduced = LocalMotion.current == Motion.REDUCED
@@ -105,7 +123,11 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
             else -> RoundedCornerShape(radius)
         }, interactionSource = source
     ) {
-        Icon(icon, label, Modifier.size(size * .56f))
+        if (LocalIdentity.current == Identity.PIXEL) {
+            val mark = if (state.failed) Mark.RETRY else if (state.playing) Mark.PAUSE else Mark.PLAY
+            DigitalMark(mark, MaterialTheme.colorScheme.onPrimary,
+                Modifier.size(size * .45f).semantics { contentDescription = label })
+        } else Icon(icon, label, Modifier.size(size * .56f))
     }
 }
 

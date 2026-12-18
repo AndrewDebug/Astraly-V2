@@ -1,5 +1,8 @@
 package com.andrewdebug.astraly.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -66,12 +69,21 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
                     PixelStar()
                     Text("  ${active.ordinal + 1} / ${active.label.uppercase()}", Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge)
-                    Icon(Icons.Rounded.Menu, "Menu")
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Page.entries.forEach { page ->
+                            Spacer(Modifier.size(6.dp, if (page == active) 16.dp else 8.dp)
+                                .background(if (page == active) c.primary else c.onPrimaryContainer.copy(.4f)))
+                        }
+                    }
+                    Icon(Icons.Rounded.Menu, "Menu", Modifier.padding(start = 12.dp))
                 }
                 DropdownMenu(menu, { menu = false }) {
                     Page.entries.forEach { page ->
                         DropdownMenuItem(text = { Text("${page.ordinal + 1}  ${page.label.uppercase()}") },
-                            leadingIcon = { Icon(page.icon, null) }, onClick = { menu = false; navigate?.invoke(page) })
+                            leadingIcon = {
+                                if (page == active) DigitalMark(Mark.PLAY, c.primary, Modifier.size(16.dp))
+                                else Icon(page.icon, null)
+                            }, onClick = { menu = false; navigate?.invoke(page) })
                     }
                 }
             }
@@ -95,7 +107,9 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
                     if (ui == AURORA) Column(tab, horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         Text(page.label, style = MaterialTheme.typography.titleLarge, color = tint)
-                        Spacer(Modifier.size(18.dp, 2.dp).background(if (selected) tint else Color.Transparent))
+                        val length by animateFloatAsState(if (selected) 34f else 0f,
+                            tween(if (motion == Motion.NORMAL) 260 else 0), label = "Capítulo")
+                        Spacer(Modifier.size(length.dp, 2.dp).background(c.primary))
                     } else Row(tab, verticalAlignment = Alignment.CenterVertically) {
                         Text("0${page.ordinal + 1}", style = MaterialTheme.typography.labelSmall, color = tint)
                         if (selected) Text("  ${page.label}", style = MaterialTheme.typography.titleMedium)
@@ -104,13 +118,22 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
                 }
             }
         }
-        HIFI -> Row(bar.background(c.surfaceContainer), verticalAlignment = Alignment.CenterVertically) {
+        HIFI -> Row(bar.fascia(true).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Page.entries.forEach { page ->
                 val tint = if (page == active) c.primary else c.onSurfaceVariant
-                Column(Modifier.weight(1f).destination(page, active, navigate).heightIn(min = 52.dp),
+                val intensity by animateFloatAsState(if (page == active) 1f else .18f,
+                    tween(if (LocalMotion.current == Motion.NORMAL) 160 else 0), label = "Entrada")
+                Column(Modifier.weight(1f).destination(page, active, navigate).heightIn(min = 54.dp)
+                    .padding(horizontal = 3.dp).background(Brush.verticalGradient(
+                        listOf(Color.Black.copy(.6f), Color.Black.copy(.12f)))),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Spacer(Modifier.size(18.dp, 3.dp).background(if (page == active) tint else c.outlineVariant))
-                    Icon(page.icon, page.label, Modifier.padding(top = 6.dp), tint)
+                    Icon(page.icon, page.label, tint = tint)
+                    Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(2.dp)) {
+                        repeat(5) { tick ->
+                            Spacer(Modifier.size(4.dp, if (tick == 2) 7.dp else 3.dp)
+                                .background(c.primary.copy(intensity)))
+                        }
+                    }
                 }
             }
         }
@@ -154,11 +177,9 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
             Arrangement.spacedBy(3.dp)) {
             Page.entries.forEach { page ->
                 val down = page == active
-                Box(Modifier.weight(1f).height(48.dp).destination(page, active, navigate)
-                    .padding(top = if (down) 4.dp else 0.dp).background(c.outlineVariant)
-                    .padding(bottom = if (down) 1.dp else 5.dp)
-                    .background(if (down) c.primary else c.surfaceContainerHighest), Alignment.Center) {
-                    Icon(page.icon, page.label, tint = if (down) c.onPrimary else c.onSurface)
+                DeckSwitch(Modifier.weight(1f).height(54.dp).semantics { selected = down }, down,
+                    true, navigate?.let { go -> { go(page) } }, Role.Tab) {
+                    Icon(page.icon, page.label, tint = if (down) Color(0xFF2E140C) else Color.White)
                 }
             }
         }
@@ -166,7 +187,9 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
             verticalAlignment = Alignment.CenterVertically) {
             Page.entries.forEach { page ->
                 val selected = active == page
-                Box(Modifier.weight(if (selected) 1.7f else 1f).heightIn(min = 52.dp)
+                val weight by animateFloatAsState(if (selected) 1.7f else 1f,
+                    tween(if (LocalMotion.current == Motion.NORMAL) 210 else 0), label = "Faixa neon")
+                Box(Modifier.weight(weight).heightIn(min = 52.dp)
                     .destination(page, active, navigate), Alignment.Center) {
                     if (selected) Text(page.label, Modifier.semantics { contentDescription = page.label }
                         .rotate(-4f).background(c.primary, MaterialTheme.shapes.medium)

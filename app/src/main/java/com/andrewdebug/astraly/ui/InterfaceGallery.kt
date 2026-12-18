@@ -13,6 +13,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,6 +33,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val detail = selected?.let { Identity.from(it) }
+    var playerSample by rememberSaveable(selected) { mutableStateOf(false) }
     val current = remember(model) { model.playback.state.map { it.current }.distinctUntilChanged() }
     val track by current.collectAsStateWithLifecycle(model.playback.state.value.current)
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -62,7 +70,16 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
             }
         } else LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { Text(detail.description) }
-            item { InterfaceSample(detail, track, true) }
+            if (track != null) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!playerSample, { playerSample = false }, { Text("Coleção") })
+                    FilterChip(playerSample, { playerSample = true }, { Text("Player") })
+                }
+            }
+            item {
+                if (track != null && playerSample) PlayerSample(detail, model)
+                else InterfaceSample(detail, track, true)
+            }
             item {
                 Button({
                     model.selectInterface(detail.id)
@@ -107,7 +124,50 @@ private fun SampleContent(ui: Identity, track: Track?, detail: Boolean) {
                         color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (detail && !ui.topMenu) InterfaceMenu(Page.HOME, null)
+            if (detail && ui == NEBULA) GlassSample(track)
+            else if (detail && !ui.topMenu) InterfaceMenu(Page.HOME, null)
+        }
+    }
+}
+
+// Record a sibling here, never the gallery itself. The origin follows the scrolling list.
+@Composable
+private fun GlassSample(track: Track?) {
+    val source = rememberGlassSource()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+        Box(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }
+            .glassSource(source, colors.background).background(colors.primaryContainer), Alignment.Center) {
+            if (track != null) Cover(track, Modifier.fillMaxSize())
+            else AstralyStar(Modifier.fillMaxHeight().aspectRatio(1f))
+        }
+        CompositionLocalProvider(LocalGlassSource provides source, LocalGlassOrigin provides { origin }) {
+            Box(Modifier.padding(vertical = 12.dp)) { InterfaceMenu(Page.HOME, null) }
+        }
+    }
+}
+
+// An opt-in, read-only view of the actual player. No second controller or visualizer capture.
+@Composable
+private fun PlayerSample(ui: Identity, model: MusicViewModel) {
+    val state by model.playback.state.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalTabVisible provides false, LocalGlassSource provides null) {
+        NebulaTheme(LocalAppearance.current) {
+            InterfaceTheme(ui) {
+                Surface(Modifier.widthIn(max = 460.dp).fillMaxWidth().height(720.dp)
+                    .consumeWindowInsets(WindowInsets.safeDrawing)
+                    .clearAndSetSemantics { contentDescription = "Prévia do player ${ui.title}" },
+                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.background) {
+                    Box(Modifier.focusProperties { canFocus = false }) {
+                        PlayerScreen(model, state, {}, {})
+                        // Hit-test above the buttons, leaving vertical drags to the gallery.
+                        Box(Modifier.matchParentSize().pointerInput(Unit) {
+                            awaitPointerEventScope { while (true) awaitPointerEvent() }
+                        })
+                    }
+                }
+            }
         }
     }
 }

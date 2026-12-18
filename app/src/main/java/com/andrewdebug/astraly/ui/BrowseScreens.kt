@@ -1,6 +1,15 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -117,6 +126,9 @@ fun SearchScreen(model: MusicViewModel) {
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
         val columns = trackColumns()
+        val historyColumns = if (ui == Identity.MOSAIC)
+            (LocalConfiguration.current.screenWidthDp / (158 * LocalDensity.current.fontScale)).toInt().coerceIn(1, 3)
+        else 1
         key(state.query, state.category) {
             LazyColumn(Modifier.fillMaxSize(), state = rootListState(), contentPadding = PaddingValues(top = spacing.small, bottom = LocalBottomSpace.current + spacing.small)) {
                 when {
@@ -132,12 +144,9 @@ fun SearchScreen(model: MusicViewModel) {
                                 }
                             }
                         }
-                        items(library.searches) { text ->
-                            ListItem(
-                                headlineContent = { Text(text) },
-                                leadingContent = { Icon(Icons.Default.History, null) },
-                                modifier = Modifier.clickable { focus.clearFocus(); model.submit(text) }
-                            )
+                        recentQueries(ui, library.searches, historyColumns) { text ->
+                            focus.clearFocus()
+                            model.submit(text)
                         }
                     }
                     else -> {
@@ -282,11 +291,14 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
             itemsIndexed(rows, key = { _, item -> item.index }) { position, item ->
                 val (index, track) = item
                 val held = dragging == index
+                val ui = LocalIdentity.current
                 Row(
                     Modifier.fillMaxWidth().zIndex(if (held) 1f else 0f)
                         .graphicsLayer { translationY = if (held) shift else 0f }
                         .background(if (held) colors.surfaceContainerHigh else colors.background)
-                        .clickable { player.playIndex(index) }.heightIn(min = 68.dp),
+                        .then(if (held) Modifier.border(1.dp, colors.primary) else queueSurface(ui, position))
+                        .clickable { player.playIndex(index) }
+                        .heightIn(min = if (ui == Identity.MONOLITH || ui == Identity.PIXEL) 56.dp else 68.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -330,11 +342,34 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                             }
                         }, Alignment.Center
                     ) { Icon(Icons.Default.DragHandle, "Reordenar") }
-                    when (val ui = LocalIdentity.current) {
-                        Identity.MONOLITH, Identity.PIXEL -> Text("${position + 1}", color = colors.primary)
-                        else -> Cover(track, Modifier.size(if (ui == Identity.NEBULA) 42.dp else ui.artSize.coerceAtMost(56).dp).artistLink(track))
+                    val label: @Composable RowScope.() -> Unit = {
+                        SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = spacing.small), track)
                     }
-                    SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = spacing.small), track)
+                    val number = (position + 1).toString().padStart(2, '0')
+                    when (ui) {
+                        Identity.MONOLITH -> {
+                            Text(number, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            label()
+                        }
+                        Identity.PIXEL -> {
+                            Text("[$number]", color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                            label()
+                        }
+                        Identity.VAPOR -> {
+                            label()
+                            Cover(track, Modifier.size(44.dp).rotate(-6f).artistLink(track))
+                        }
+                        Identity.CASSETTE -> {
+                            Text(number, Modifier.background(colors.primary).padding(6.dp),
+                                color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                            label()
+                        }
+                        else -> {
+                            Cover(track, Modifier.size(if (ui == Identity.NEBULA) 42.dp else ui.artSize.coerceAtMost(56).dp)
+                                .artistLink(track))
+                            label()
+                        }
+                    }
                     IconButton({ actions = item }) { Icon(Icons.Default.MoreVert, "Mais ações") }
                     IconButton({ player.remove(index) }) { Icon(Icons.Default.Close, "Remover da fila") }
                 }
@@ -347,6 +382,93 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
     actions?.let { item ->
         TrackActions(model, item.track, null, { actions = null }) {
             if (item in state.upcoming) player.playIndex(item.index)
+        }
+    }
+}
+
+@Composable
+private fun queueSurface(ui: Identity, position: Int): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
+    return when (ui) {
+        Identity.NEBULA, Identity.MONOLITH -> Modifier
+        Identity.AURORA -> Modifier.padding(vertical = 3.dp)
+            .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh, colors.background)))
+        Identity.CASSETTE, Identity.HIFI -> Modifier.padding(vertical = 2.dp).clip(shape)
+            .fascia(brushed = ui == Identity.HIFI)
+        Identity.MOSAIC -> Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            .background(if (position % 3 == 0) colors.primaryContainer else colors.surfaceContainerHigh, shape)
+        Identity.PIXEL -> Modifier.background(if (position % 2 == 0) Color(0xFF102419) else colors.background)
+        Identity.VAPOR -> Modifier.padding(vertical = 3.dp).background(
+            Brush.horizontalGradient(listOf(Color(0xFF241636), Color(0xFF392155), Color(0xFF162542))), shape)
+    }
+}
+
+private fun LazyListScope.recentQueries(
+    ui: Identity, searches: List<String>, columns: Int, submit: (String) -> Unit
+) {
+    items((searches.size + columns - 1) / columns) { line ->
+        val colors = MaterialTheme.colorScheme
+        val type = MaterialTheme.typography
+        val gutter = LocalSpacing.current.gutter
+        val text = searches[line * columns]
+        val number = (line + 1).toString().padStart(2, '0')
+        val row = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 3.dp)
+        val action = Modifier.clickable { submit(text) }.heightIn(min = 48.dp)
+        when (ui) {
+            Identity.NEBULA -> ListItem(
+                headlineContent = { Text(text) },
+                leadingContent = { Icon(Icons.Default.History, null) },
+                modifier = Modifier.clickable { submit(text) }
+            )
+            Identity.AURORA -> Column(row.then(action), verticalArrangement = Arrangement.Center) {
+                Text(text, style = if (line == 0) type.headlineMedium else type.titleLarge,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 10.dp))
+                HorizontalDivider(color = colors.primary.copy(.25f))
+            }
+            Identity.MONOLITH -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
+                Text(number, style = type.labelMedium, color = colors.onSurfaceVariant)
+                Text(text, Modifier.weight(1f).padding(start = 20.dp), style = type.titleMedium)
+                Icon(Icons.Default.Search, null)
+            }
+            Identity.MOSAIC -> Row(row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(columns) { col ->
+                    val query = searches.getOrNull(line * columns + col)
+                    val accent = col == line % columns
+                    val slot = Modifier.weight(if (accent) 1.2f else 1f)
+                    if (query == null) Spacer(slot)
+                    else Surface(onClick = { submit(query) }, modifier = slot, shape = MaterialTheme.shapes.large,
+                        color = if (accent) colors.primaryContainer else colors.surfaceContainerHigh) {
+                        Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Default.History, null)
+                            Text(query, style = type.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Identity.CASSETTE -> DeckSwitch(row.heightIn(min = 60.dp), false, true, { submit(text) }) {
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(number, style = type.labelMedium, color = colors.primary)
+                    Text(text, Modifier.weight(1f).padding(start = 14.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Identity.PIXEL -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
+                DigitalMark(Mark.PLAY, colors.primary, Modifier.size(14.dp))
+                Text(text, Modifier.weight(1f).padding(horizontal = 10.dp), style = type.labelLarge)
+                Text("↵", color = colors.primary)
+            }
+            Identity.HIFI -> Row(row.fascia(true).then(action).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("M$number", style = type.labelLarge)
+                Text(text, Modifier.weight(1f).padding(start = 12.dp).background(Color.Black).padding(8.dp),
+                    color = colors.primary, style = type.labelLarge)
+            }
+            Identity.VAPOR -> {
+                val offset = if (line % 2 == 0) 0.dp else 20.dp
+                Text(text, row.padding(start = offset, end = 20.dp - offset).clip(MaterialTheme.shapes.large)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF562358), Color(0xFF192251))))
+                    .then(action).padding(14.dp), style = type.titleLarge, fontWeight = FontWeight.Bold,
+                    letterSpacing = .3.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

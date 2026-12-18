@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -276,9 +277,20 @@ private fun AppNavigation(model: MusicViewModel) {
                                 NavHost(
                                     tabNav, startDestination = page.name, modifier = Modifier.fillMaxSize(),
                                     enterTransition = {
-                                        motion.enter { fadeIn(tween(210)) + slideInVertically(tween(245)) { it / 38 } }
+                                        motion.enter {
+                                            when (identity) {
+                                                Identity.NEBULA -> fadeIn(tween(210)) + slideInVertically(tween(245)) { it / 38 }
+                                                Identity.AURORA -> fadeIn(tween(300)) + scaleIn(tween(380), initialScale = 1.045f)
+                                                Identity.MONOLITH -> fadeIn(tween(110))
+                                                Identity.MOSAIC -> fadeIn(tween(180)) + scaleIn(tween(245), initialScale = .93f)
+                                                Identity.CASSETTE -> fadeIn(tween(155)) + slideInVertically(tween(220)) { -it / 9 }
+                                                Identity.PIXEL -> EnterTransition.None
+                                                Identity.HIFI -> fadeIn(tween(195))
+                                                Identity.VAPOR -> fadeIn(tween(190)) + slideInHorizontally(tween(265)) { it / 6 }
+                                            }
+                                        }
                                     },
-                                    exitTransition = { motion.exit { fadeOut(tween(135)) } },
+                                    exitTransition = { motion.exit { if (identity == Identity.PIXEL) ExitTransition.None else fadeOut(tween(135)) } },
                                     popEnterTransition = { motion.enter { fadeIn(tween(185)) } },
                                     popExitTransition = {
                                         motion.exit { fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 } }

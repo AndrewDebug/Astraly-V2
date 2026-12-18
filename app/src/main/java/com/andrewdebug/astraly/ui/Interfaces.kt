@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,14 +55,22 @@ internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit)
         val family = identity.family
         val body = if (identity == PIXEL) family else FontFamily.Default
         val tight = identity == MONOLITH
-        val weight = if (identity == AURORA) FontWeight.Normal else FontWeight.Bold
+        val weight = when (identity) {
+            AURORA -> FontWeight.Normal
+            MONOLITH, VAPOR -> FontWeight.Black
+            HIFI -> FontWeight.Medium
+            else -> FontWeight.Bold
+        }
+        val slant = if (identity == VAPOR) FontStyle.Italic else FontStyle.Normal
         base.copy(
             headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = weight,
-                fontSize = if (tight || identity == AURORA) 34.sp else 26.sp),
-            headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = weight),
-            titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = weight),
+                fontStyle = slant, letterSpacing = if (tight) (-1.4).sp else 0.sp,
+                fontSize = if (tight || identity == AURORA) 34.sp else 26.sp,
+                lineHeight = if (tight || identity == AURORA) 40.sp else 32.sp),
+            headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = weight, fontStyle = slant),
+            titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = weight, fontStyle = slant),
             titleMedium = base.titleMedium.copy(fontFamily = body, fontSize = if (tight) 15.sp else 16.sp),
-            labelLarge = base.labelLarge.copy(fontFamily = family),
+            labelLarge = base.labelLarge.copy(fontFamily = family, letterSpacing = if (identity == HIFI) 1.sp else .2.sp),
             labelMedium = base.labelMedium.copy(fontFamily = family),
             bodyMedium = base.bodyMedium.copy(fontFamily = body, fontSize = if (tight) 13.sp else 14.sp)
         )

@@ -36,6 +36,8 @@ import com.andrewdebug.astraly.data.Track
 import java.time.LocalTime
 import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.andrewdebug.astraly.data.Motion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,13 +73,34 @@ fun HomeScreen(
         }
     }
     PullToRefreshBox(isRefreshing = pulled, onRefresh = { pulled = true; home.refresh() }) {
+        val list = rootListState()
+        val scope = rememberCoroutineScope()
+        val motion = LocalMotion.current
+        val order = ui.homeOrder.filter {
+            when (it) {
+                "weekly" -> personalized
+                "mixes" -> mixes.isNotEmpty()
+                "because" -> becauseOf != null
+                else -> true
+            }
+        }
         LazyColumn(
-            Modifier.fillMaxSize(), state = rootListState(),
+            Modifier.fillMaxSize(), state = list,
             contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section + LocalBottomSpace.current),
             verticalArrangement = Arrangement.spacedBy(spacing.section)
         ) {
-            item("header") { HomeHeader(search, settings, home::refresh) }
-            for (section in ui.homeOrder) when (section) {
+            item("header") {
+                HomeHeader(search, settings, home::refresh,
+                    featured = personal.items.firstOrNull() ?: charts.items.firstOrNull(),
+                    play = play, options = options, sections = order) { section ->
+                    val target = order.indexOf(section) + 1
+                    if (target > 0) scope.launch {
+                        if (motion == Motion.NORMAL) list.animateScrollToItem(target)
+                        else list.scrollToItem(target)
+                    }
+                }
+            }
+            for (section in order) when (section) {
                 "recent" -> item("recent") {
                     val tracks by home.recent.collectAsStateWithLifecycle()
                     RecentGrid(tracks, play, options)
@@ -121,7 +144,10 @@ fun HomeScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> Unit) {
+private fun HomeHeader(
+    search: () -> Unit, settings: () -> Unit, refresh: () -> Unit, featured: Track?,
+    play: (Track) -> Unit, options: (Track) -> Unit, sections: List<String>, jump: (String) -> Unit
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible = LocalTabVisible.current
     val hour by produceState(LocalTime.now().hour, lifecycle, visible) {
@@ -141,7 +167,7 @@ private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> 
     val spacing = LocalSpacing.current
     val ui = LocalIdentity.current
     if (ui != NEBULA) {
-        HomeMasthead(greeting, search, settings, refresh)
+        HomeMasthead(greeting, search, settings, refresh, featured, play, options, sections, jump)
         return
     }
     FlowRow(
@@ -280,7 +306,11 @@ private fun <T> Shelf(
             userScrollEnabled = !empty
         ) {
             if (empty) {
-                items(8) { HomeCard(width, null, if (round) null else "", null) }
+                items(5) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(lanes) { HomeCard(width, null, if (round) null else "", null) }
+                    }
+                }
             } else {
                 if (lanes == 1) items(state.items, key = key) { content(it, width) }
                 else items(state.items.chunked(lanes), key = { key(it.first()) }) { group ->
@@ -327,7 +357,11 @@ private fun HomeCard(
     }
     Column(Modifier.width(width).then(action),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-        val image = Modifier.size(width)
+        val image = when {
+            ui == AURORA && !round -> Modifier.width(width).height(width * .72f)
+            ui == VAPOR && !round -> Modifier.width(width).height(width * 1.14f)
+            else -> Modifier.size(width)
+        }
         if (title == null) Skeleton(image.clip(shape)) else Cover(cover, image.sharedCover(sharedId), trackId, shape)
         Spacer(Modifier.height(LocalSpacing.current.small))
         if (title == null) {

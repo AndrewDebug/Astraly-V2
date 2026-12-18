@@ -14,6 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -99,13 +103,23 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
             enabled = duration > 0,
             thumb = {
                 val color = if (duration > 0) colors.primary else colors.outline
-                Spacer(Modifier.size(5.dp, if (drag == null) 24.dp else 30.dp).background(color, CircleShape))
+                val ui = LocalIdentity.current
+                val width = when (ui) {
+                    Identity.PIXEL -> 10.dp
+                    Identity.HIFI, Identity.MONOLITH -> 2.dp
+                    Identity.CASSETTE -> 12.dp
+                    else -> 5.dp
+                }
+                Spacer(Modifier.size(width, if (drag == null) 24.dp else 30.dp)
+                    .background(color, if (ui == Identity.NEBULA) CircleShape else MaterialTheme.shapes.extraSmall))
             },
             track = {
-                WaveTrack(
-                    fraction = if (duration > 0) current / duration else 0f,
+                val ui = LocalIdentity.current
+                val fraction = if (duration > 0) current / duration else 0f
+                if (ui == Identity.NEBULA || ui == Identity.AURORA) WaveTrack(
+                    fraction = fraction,
                     moving = LocalAppearance.current.waves && motion && state.advancing && drag == null && current > 0
-                )
+                ) else PositionScale(ui, fraction)
             }
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -175,4 +189,40 @@ private fun WaveTrack(fraction: Float, moving: Boolean) {
             }
         }
     })
+}
+
+@Composable
+private fun PositionScale(ui: Identity, fraction: Float) {
+    val c = MaterialTheme.colorScheme
+    val neon = remember(c.primary) { Brush.horizontalGradient(listOf(Color(0xFF82ECFF), c.primary)) }
+    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+        val elapsed = fraction * size.width
+        scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
+            when (ui) {
+                Identity.HIFI, Identity.CASSETTE -> {
+                    drawLine(Color.Black, Offset(0f, center.y), Offset(size.width, center.y), 5.dp.toPx())
+                    for (i in 0..60) {
+                        val x = size.width * i / 60
+                        val h = if (i % 5 == 0) size.height * .45f else size.height * .2f
+                        drawLine(if (x <= elapsed) c.primary else c.outline,
+                            Offset(x, center.y - h), Offset(x, center.y + h), 1.dp.toPx())
+                    }
+                }
+                Identity.PIXEL, Identity.MOSAIC -> {
+                    val steps = if (ui == Identity.PIXEL) 32 else 12
+                    val cell = size.width / steps
+                    repeat(steps) { i ->
+                        drawRect(if (i < steps * fraction) c.primary else c.outlineVariant,
+                            Offset(cell * i, 3.dp.toPx()), Size(cell * .8f, 12.dp.toPx()))
+                    }
+                }
+                else -> {
+                    val stroke = if (ui == Identity.MONOLITH) 1.dp.toPx() else 4.dp.toPx()
+                    drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), stroke)
+                    if (ui == Identity.VAPOR) drawLine(neon, Offset(0f, center.y), Offset(elapsed, center.y), stroke)
+                    else drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), stroke)
+                }
+            }
+        }
+    }
 }

@@ -140,14 +140,23 @@ fun LibraryScreen(model: MusicViewModel) {
                         if (list.isEmpty()) item { Empty("Os álbuns salvos aparecerão aqui.") }
                         items(list, key = { it.id }) { record ->
                             val done = record.tracks.count { it.id in saved }
-                            ListItem(
+                            val openAlbum = { albumId = record.id; filter = "" }
+                            if (ui != Identity.NEBULA) Box(Modifier.fillMaxWidth().clickable(onClick = openAlbum)
+                                .padding(horizontal = LocalSpacing.current.gutter, vertical = 8.dp)) {
+                                val cover = record.tracks.firstOrNull { it.id in saved } ?: record.tracks.firstOrNull()
+                                RecordLayout(art = { Cover(cover?.cover, it, cover?.id) }) {
+                                    Text(record.title, style = MaterialTheme.typography.titleLarge)
+                                    Text(if (done == record.tracks.size) "Disponível offline" else "$done de ${record.tracks.size} faixas",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else ListItem(
                                 headlineContent = { Text(record.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(if (done == record.tracks.size) "Disponível offline" else "$done de ${record.tracks.size} faixas") },
                                 leadingContent = {
                                     val cover = record.tracks.firstOrNull { it.id in saved } ?: record.tracks.first()
                                     Cover(cover, Modifier.size(50.dp))
                                 },
-                                modifier = Modifier.clickable { albumId = record.id; filter = "" }
+                                modifier = Modifier.clickable(onClick = openAlbum)
                             )
                         }
                     }
@@ -174,7 +183,9 @@ fun LibraryScreen(model: MusicViewModel) {
                                 Text(stamp.format(Date(it)), Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),
                                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            TrackRow(model, song, event = event) { model.playback.playAll(songs, index) }
+                            CompositionLocalProvider(LocalTrackNumber provides index + 1) {
+                                TrackRow(model, song, event = event) { model.playback.playAll(songs, index) }
+                            }
                         }
                         if (tab == 3 && events.size > limit) item {
                             TextButton({ limit += 100 }) { Text("Ver mais reproduções") }
