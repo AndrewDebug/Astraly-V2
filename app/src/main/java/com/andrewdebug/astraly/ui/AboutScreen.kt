@@ -48,9 +48,12 @@ internal fun AboutScreen(back: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(space.small)) {
                 AstralyStar(Modifier.size(72.dp))
                 Text("Astraly", style = MaterialTheme.typography.headlineMedium)
-                Text("0.0.4 Echo", color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                Text("0.0.5 Eclipse", color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 Text("Your music, your universe.", color = colors.onSurfaceVariant)
             }
+            SettingsSection("Eclipse")
+            Text("Oito interfaces para a mesma biblioteca e o mesmo player. Escolha a sua em Ajustes → Interfaces.",
+                Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
             SettingsSection("Echo")
             Text("Feel every frequency. Equalizador nativo, normalização de volume e transições entre faixas.",
                 Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)

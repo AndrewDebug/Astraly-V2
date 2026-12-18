@@ -96,6 +96,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal var welcome by mutableStateOf<Welcome?>(null)
         private set
 
+    internal var interfaceId by mutableStateOf("nebula")
+        private set
+
+    internal fun selectInterface(id: String) {
+        if (id != interfaceId) save { interfaceId = beginInterface(id) }
+    }
+
     internal var reviewingWelcome by mutableStateOf(false)
 
     private var selectedSources: Set<LyricSource> = emptySet()
@@ -151,6 +158,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (_: Exception) { Welcome.DONE }
         }
+        save { interfaceId = beginInterface() }
         connect()
         save { app.offline.recover() }
         // Observe completed additions only. Never scan the existing library over the network

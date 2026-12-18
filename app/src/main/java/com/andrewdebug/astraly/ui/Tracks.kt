@@ -109,7 +109,9 @@ internal fun TrackRow(
     onPlay: () -> Unit = { model.playback.playNow(track) },
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
-    Row(
+    if (LocalIdentity.current != Identity.NEBULA) {
+        InterfaceTrack(model, track, onPlay) { menu = true }
+    } else Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "Reproduzir", onClick = onPlay)
             .padding(start = LocalSpacing.current.gutter, end = LocalSpacing.current.tiny)
             .heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically
@@ -284,6 +286,21 @@ internal fun PlayAllButton(onClick: () -> Unit) {
 @Composable
 fun Heading(title: String, page: Boolean = false, action: @Composable () -> Unit = {}) {
     val spacing = LocalSpacing.current
+    val ui = LocalIdentity.current
+    if (ui != Identity.NEBULA) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = 4.dp)
+            .heightIn(min = if (page && ui == Identity.AURORA) 74.dp else 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (page && ui == Identity.PIXEL) PixelStar()
+            if (ui == Identity.CASSETTE || ui == Identity.HIFI)
+                Spacer(Modifier.size(5.dp, 24.dp).background(MaterialTheme.colorScheme.primary))
+            Text(if (ui == Identity.PIXEL || ui == Identity.HIFI) title.uppercase() else title,
+                Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() },
+                style = if (page) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium)
+            action()
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).heightIn(min = if (page) 72.dp else 56.dp),
         verticalAlignment = Alignment.CenterVertically

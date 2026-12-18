@@ -34,6 +34,28 @@ class LibraryStore(context: Context) {
         if (it is IOException) emit(emptyPreferences()) else throw it
     }
 
+    private val interfaceKey = stringPreferencesKey("eclipse_interface")
+    private val startingKey = booleanPreferencesKey("eclipse_starting")
+
+    // A process lost before the first successful frames must not loop into a broken layout.
+    internal suspend fun beginInterface(selection: String? = null): String {
+        val prefs = store.edit {
+            val id = selection ?: if (it[startingKey] == true) "nebula" else it[interfaceKey] ?: "nebula"
+            if (id == "nebula") {
+                it.remove(interfaceKey)
+                it.remove(startingKey)
+            } else {
+                it[interfaceKey] = id
+                it[startingKey] = true
+            }
+        }
+        return prefs[interfaceKey] ?: "nebula"
+    }
+
+    internal suspend fun confirmInterface(id: String) {
+        store.edit { if (it[interfaceKey] == id) it.remove(startingKey) }
+    }
+
     private val previousEffects = stringPreferencesKey("echo_audio")
     private val effectsKey = stringPreferencesKey("echo_native_audio")
     private val introKey = intPreferencesKey("welcome_version")

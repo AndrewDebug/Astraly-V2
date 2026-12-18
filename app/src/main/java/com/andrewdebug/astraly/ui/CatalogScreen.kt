@@ -277,38 +277,49 @@ private fun CatalogHeader(
         ) {
             val shape = if (route.album) MaterialTheme.shapes.large else CircleShape
             val side = if (route.album) 190.dp else 152.dp
-            Cover(url, Modifier.size(side).sharedCover(route.id), shape = shape,
-                onBitmap = if (black || url == null) null else { bitmap, _ ->
-                    art.tint = cachedArtworkTint(url, bitmap, colors.primary)
-                })
-            Text(name, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-            if (route.album) {
-                val artists = detail?.artists.orEmpty()
-                artists.forEach { artist ->
-                    Text(artist.name, Modifier.clickable { open(CatalogRoute(artist.id, artist.name)) },
-                        style = MaterialTheme.typography.titleMedium, color = colors.primary)
-                }
-                if (artists.isEmpty()) {
-                    val artist = route.artist ?: tracks.firstOrNull()?.artist
-                    if (!artist.isNullOrBlank()) {
-                        val link = when {
-                            route.artistId != null -> Modifier.clickable { open(CatalogRoute(route.artistId, artist)) }
-                            tracks.isNotEmpty() -> Modifier.artistLink(tracks.first())
-                            else -> Modifier
+            val artSlot: @Composable (Modifier) -> Unit = { size ->
+                Cover(url, size.sharedCover(route.id), shape = shape,
+                    onBitmap = if (black || url == null) null else { bitmap, _ ->
+                        art.tint = cachedArtworkTint(url, bitmap, colors.primary)
+                    })
+            }
+            val metadata: @Composable ColumnScope.() -> Unit = {
+                Text(name, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                if (route.album) {
+                    val artists = detail?.artists.orEmpty()
+                    artists.forEach { artist ->
+                        Text(artist.name, Modifier.clickable { open(CatalogRoute(artist.id, artist.name)) },
+                            style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                    }
+                    if (artists.isEmpty()) {
+                        val artist = route.artist ?: tracks.firstOrNull()?.artist
+                        if (!artist.isNullOrBlank()) {
+                            val link = when {
+                                route.artistId != null -> Modifier.clickable { open(CatalogRoute(route.artistId, artist)) }
+                                tracks.isNotEmpty() -> Modifier.artistLink(tracks.first())
+                                else -> Modifier
+                            }
+                            Text(artist, link, color = colors.primary)
                         }
-                        Text(artist, link, color = colors.primary)
+                    }
+                    if (detail != null) {
+                        val count = detail.expectedTracks ?: tracks.size.takeIf { complete }
+                        val duration = if (complete && count == tracks.size && tracks.isNotEmpty() && tracks.all { it.durationMs > 0 })
+                            time(tracks.sumOf { it.durationMs }) else null
+                        Text(listOfNotNull(detail.year, count?.let(::trackCount), duration).joinToString("  •  "),
+                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        if (complete && count != null && count > tracks.size) {
+                            Text("O catálogo disponibilizou ${trackCount(tracks.size)}.", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
-                if (detail != null) {
-                    val count = detail.expectedTracks ?: tracks.size.takeIf { complete }
-                    val duration = if (complete && count == tracks.size && tracks.isNotEmpty() && tracks.all { it.durationMs > 0 })
-                        time(tracks.sumOf { it.durationMs }) else null
-                    Text(listOfNotNull(detail.year, count?.let(::trackCount), duration).joinToString("  •  "),
-                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    if (complete && count != null && count > tracks.size) {
-                        Text("O catálogo disponibilizou ${trackCount(tracks.size)}.", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+            }
+            if (LocalIdentity.current == Identity.NEBULA) {
+                artSlot(Modifier.size(side))
+                metadata()
+            } else {
+                Spacer(Modifier.height(32.dp))
+                RecordLayout(art = artSlot, info = metadata)
             }
         }
         IconButton(back, Modifier.padding(spacing.small)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }

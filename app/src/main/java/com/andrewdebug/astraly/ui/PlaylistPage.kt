@@ -104,17 +104,19 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaylistArt(row, Modifier.widthIn(max = 288.dp).fillMaxWidth(.7f))
-                    Text(name, style = MaterialTheme.typography.headlineMedium)
-                    if (row.mix.description.isNotBlank()) Text(row.mix.description, style = MaterialTheme.typography.bodyMedium)
-                    val duration = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0) } }
-                    val summary = when {
-                        duration == 0L -> null
-                        tracks.any { it.durationMs <= 0 } -> "Duração parcial • ${time(duration)}"
-                        else -> time(duration)
+                    val metadata: @Composable ColumnScope.() -> Unit = {
+                        Text(name, style = MaterialTheme.typography.headlineMedium)
+                        if (row.mix.description.isNotBlank()) Text(row.mix.description, style = MaterialTheme.typography.bodyMedium)
+                        val duration = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0) } }
+                        val summary = when {
+                            duration == 0L -> null
+                            tracks.any { it.durationMs <= 0 } -> "Duração parcial • ${time(duration)}"
+                            else -> time(duration)
+                        }
+                        Text(listOfNotNull(row.status, summary).joinToString(" • "),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(listOfNotNull(row.status, summary).joinToString(" • "),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RecordLayout(art = { PlaylistArt(row, it) }, info = metadata)
                     if (tracks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                         PlayAllButton { model.playback.playAll(tracks) }
                         IconButton({ model.playback.playAll(tracks.shuffled()) }) { Icon(Icons.Rounded.Shuffle, "Aleatória") }

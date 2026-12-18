@@ -34,6 +34,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.andrewdebug.astraly.data.HomeShelf
 import com.andrewdebug.astraly.data.Track
 import java.time.LocalTime
+import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,6 +45,7 @@ fun HomeScreen(
     settings: () -> Unit,
     statistics: (Boolean) -> Unit,
 ) {
+    val ui = LocalIdentity.current
     val open = LocalCatalog.current
     val home = model.home
     var selected by remember { mutableStateOf<Track?>(null) }
@@ -75,37 +77,39 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(spacing.section)
         ) {
             item("header") { HomeHeader(search, settings, home::refresh) }
-            item("recent") {
-                val tracks by home.recent.collectAsStateWithLifecycle()
-                RecentGrid(tracks, play, options)
-            }
-            item("universe") { WeeklyPreview(model, statistics) }
-            item("personal") {
-                SongShelf("Feito para você", home.madeForYou, play, options)
-            }
-            if (mixes.isNotEmpty()) item("mixes") { MixShelf(model, mixes) }
-            becauseOf?.let { seed ->
-                item("because") { SongShelf("Porque você ouviu ${seed.title}", home.because, play, options) }
-            }
-            if (personalized) item("weekly") {
-                SongShelf("Descobertas da semana", home.weekly, play, options)
-            }
-            item("albums") {
-                Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
-                    HomeCard(width, album.title, album.subtitle, album.cover,
-                        sharedId = album.route(true).id, onClick = { open(album.route(true)) },
-                        subtitleClick = album.artistId?.let { id -> { open(CatalogRoute(id, album.subtitle)) } })
+            for (section in ui.homeOrder) when (section) {
+                "recent" -> item("recent") {
+                    val tracks by home.recent.collectAsStateWithLifecycle()
+                    RecentGrid(tracks, play, options)
                 }
-            }
-            item("artists") {
-                Shelf(if (personalized) "Seus artistas favoritos" else "Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
-                    HomeCard(width, artist.title, null, artist.cover,
-                        sharedId = artist.route(false).id, onClick = { open(artist.route(false)) },
-                        onLongClick = { selectedArtist = artist.route(false) })
+                "universe" -> item("universe") { WeeklyPreview(model, statistics) }
+                "personal" -> item("personal") {
+                    SongShelf("Feito para você", home.madeForYou, play, options)
                 }
-            }
-            item("brasil") {
-                SongShelf("Em alta no Brasil", home.trending, play, options)
+                "mixes" -> if (mixes.isNotEmpty()) item("mixes") { MixShelf(model, mixes) }
+                "because" -> becauseOf?.let { seed ->
+                    item("because") { SongShelf("Porque você ouviu ${seed.title}", home.because, play, options) }
+                }
+                "weekly" -> if (personalized) item("weekly") {
+                    SongShelf("Descobertas da semana", home.weekly, play, options)
+                }
+                "albums" -> item("albums") {
+                    Shelf("Álbuns recomendados", home.albums, { it.url }) { album, width ->
+                        HomeCard(width, album.title, album.subtitle, album.cover,
+                            sharedId = album.route(true).id, onClick = { open(album.route(true)) },
+                            subtitleClick = album.artistId?.let { id -> { open(CatalogRoute(id, album.subtitle)) } })
+                    }
+                }
+                "artists" -> item("artists") {
+                    Shelf(if (personalized) "Seus artistas favoritos" else "Artistas recomendados", home.artists, { it.url }, round = true) { artist, width ->
+                        HomeCard(width, artist.title, null, artist.cover,
+                            sharedId = artist.route(false).id, onClick = { open(artist.route(false)) },
+                            onLongClick = { selectedArtist = artist.route(false) })
+                    }
+                }
+                "brasil" -> item("brasil") {
+                    SongShelf("Em alta no Brasil", home.trending, play, options)
+                }
             }
         }
     }
@@ -135,6 +139,11 @@ private fun HomeHeader(search: () -> Unit, settings: () -> Unit, refresh: () -> 
         else -> "Boa noite"
     }
     val spacing = LocalSpacing.current
+    val ui = LocalIdentity.current
+    if (ui != NEBULA) {
+        HomeMasthead(greeting, search, settings, refresh)
+        return
+    }
     FlowRow(
         Modifier.fillMaxWidth().padding(start = spacing.gutter, end = spacing.small),
         horizontalArrangement = Arrangement.SpaceBetween
@@ -176,6 +185,10 @@ private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Tr
             Modifier.padding(start = spacing.gutter, top = spacing.small, end = spacing.gutter),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
         )
+        return
+    }
+    if (tracks != null && LocalIdentity.current != NEBULA) {
+        RecentCollection(tracks, play, options)
         return
     }
     val count = tracks?.size ?: 6
@@ -253,7 +266,12 @@ private fun <T> Shelf(
     }
     val spacing = LocalSpacing.current
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = spacing.medium)) {
-        val width = if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
+        val ui = LocalIdentity.current
+        val lanes = if (ui == MOSAIC && maxWidth > 620.dp) 1 else ui.lanes
+        val width = if (ui == AURORA) (maxWidth * .64f).coerceIn(164.dp, 320.dp)
+            else if (ui == VAPOR) (maxWidth * .51f).coerceIn(146.dp, 226.dp)
+            else if (ui != NEBULA && ui != MOSAIC) (maxWidth * .8f).coerceIn(210.dp, 340.dp)
+            else if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
             else (maxWidth * .405f).coerceIn(128.dp, 192.dp)
         LazyRow(
             Modifier.fillMaxWidth().pulseWhile(empty),
@@ -264,7 +282,12 @@ private fun <T> Shelf(
             if (empty) {
                 items(8) { HomeCard(width, null, if (round) null else "", null) }
             } else {
-                items(state.items, key = key) { content(it, width) }
+                if (lanes == 1) items(state.items, key = key) { content(it, width) }
+                else items(state.items.chunked(lanes), key = { key(it.first()) }) { group ->
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        group.forEach { content(it, width) }
+                    }
+                }
             }
         }
     }
@@ -282,6 +305,26 @@ private fun HomeCard(
     val action = if (onClick == null) Modifier else Modifier.combinedClickable(
         onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Mais ações"
     )
+    val ui = LocalIdentity.current
+    if (ui != NEBULA && ui != MOSAIC && ui != VAPOR && ui != AURORA) {
+        Row(Modifier.width(width).heightIn(min = 52.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small)
+            .then(action).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val image = Modifier.size(ui.artSize.dp)
+            if (title == null) Skeleton(image) else {
+                if (ui == PIXEL) Text("> ", color = MaterialTheme.colorScheme.primary)
+                Cover(cover, image.sharedCover(sharedId), trackId, shape)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (subtitle != null) Text(subtitle,
+                        if (subtitleClick == null) Modifier else Modifier.combinedClickable(onClick = subtitleClick, onLongClick = onLongClick),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.width(width).then(action),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
         val image = Modifier.size(width)

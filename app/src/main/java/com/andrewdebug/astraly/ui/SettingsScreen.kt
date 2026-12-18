@@ -2,6 +2,7 @@ package com.andrewdebug.astraly.ui
 
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -23,7 +24,7 @@ import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> Unit, appearance: () -> Unit) {
+fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit, statistics: () -> Unit, appearance: () -> Unit) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val version = remember(context) {
@@ -47,9 +48,38 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
     OnReselect { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         Heading("Ajustes", page = true)
-        YouTubeAccountSetting()
-        Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
-            Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+        val ui = LocalIdentity.current
+        val interfaces: @Composable () -> Unit = {
+            Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title,
+                Modifier.clickable(onClick = gallery)) { Icon(Icons.Rounded.ChevronRight, null) }
+        }
+        val audio: @Composable () -> Unit = {
+            Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
+                Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+        }
+        when (ui) {
+            Identity.NEBULA -> { interfaces(); YouTubeAccountSetting(); audio() }
+            Identity.HIFI, Identity.CASSETTE -> {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), onClick = { effects = true }) {
+                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.GraphicEq, null)
+                        Text("Áudio e efeitos", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleLarge)
+                        Icon(Icons.Rounded.Tune, null)
+                    }
+                }
+                interfaces()
+                YouTubeAccountSetting()
+            }
+            Identity.MOSAIC, Identity.VAPOR -> {
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(gallery, Modifier.weight(1f)) { Text("Interfaces") }
+                    Button({ effects = true }, Modifier.weight(1f)) { Text("Áudio e efeitos") }
+                }
+                YouTubeAccountSetting()
+            }
+            else -> { interfaces(); audio(); YouTubeAccountSetting() }
+        }
         val look = LocalAppearance.current
         Setting(
             Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
@@ -81,7 +111,7 @@ fun SettingsScreen(model: MusicViewModel, about: () -> Unit, statistics: () -> U
         }
         Setting(Icons.Rounded.AutoAwesome, "Conhecer o Echo", "Rever a configuração e as novidades",
             Modifier.clickable { model.reviewingWelcome = true }) { Icon(Icons.Rounded.ChevronRight, null) }
-        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Echo", Modifier.clickable(onClick = about)) {
+        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Eclipse", Modifier.clickable(onClick = about)) {
             Icon(Icons.Rounded.ChevronRight, null)
         }
     }
@@ -141,6 +171,24 @@ internal fun Setting(
     icon: ImageVector, title: String, value: String, modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {
+    val ui = LocalIdentity.current
+    if (ui != Identity.NEBULA) {
+        val c = MaterialTheme.colorScheme
+        val tile = ui == Identity.MOSAIC || ui == Identity.HIFI || ui == Identity.VAPOR
+        Row(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 4.dp)
+            .background(if (tile) c.surfaceContainer else c.background, MaterialTheme.shapes.medium)
+            .then(modifier).heightIn(min = 52.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (ui == Identity.PIXEL) Text("> ", color = c.primary)
+            else if (ui != Identity.MONOLITH && ui != Identity.AURORA) Icon(icon, null, tint = c.primary)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(title, style = if (ui == Identity.AURORA) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            }
+            action?.invoke()
+        }
+        if (ui == Identity.MONOLITH) HorizontalDivider()
+        return
+    }
     ListItem(
         modifier = modifier,
         leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },

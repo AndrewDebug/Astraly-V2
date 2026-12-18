@@ -38,6 +38,10 @@ import java.util.Locale
 @Composable
 fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val track = state.current ?: return
+    if (LocalIdentity.current != Identity.NEBULA) {
+        InterfaceMini(player, state, track, expand)
+        return
+    }
     val spacing = LocalSpacing.current
     val motion = playerMotionEnabled()
     val tick = playerTick()
@@ -96,7 +100,10 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
     FilledIconButton(
         onClick = { tick(); player.toggle() },
         modifier = Modifier.size(size).graphicsLayer { scaleX = scale.value; scaleY = scale.value },
-        shape = RoundedCornerShape(radius), interactionSource = source
+        shape = when (LocalIdentity.current) {
+            Identity.PIXEL, Identity.CASSETTE, Identity.MOSAIC, Identity.VAPOR -> MaterialTheme.shapes.medium
+            else -> RoundedCornerShape(radius)
+        }, interactionSource = source
     ) {
         Icon(icon, label, Modifier.size(size * .56f))
     }
@@ -146,26 +153,30 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         val landscape = maxWidth >= 610.dp && maxWidth > maxHeight
         val compact = maxHeight < 560.dp || maxWidth < 350.dp || fontScale > 1.4f
         val inset = if (compact) spacing.medium else spacing.section
+        val art: @Composable (Modifier) -> Unit = { modifier ->
+            PlayerArtwork(track, artwork, !adaptive, motion,
+                modifier.artworkGestures(
+                    track.id, motion,
+                    next = {
+                        val latest = model.playback.state.value
+                        if (latest.current?.id == track.id && latest.hasNext) {
+                            tick()
+                            model.playback.next()
+                        }
+                    },
+                    previous = { if (model.previousFromArtwork(track.id)) tick() },
+                    minimize = back
+                ).artistLink(track))
+        }
+        if (LocalIdentity.current != Identity.NEBULA) {
+            InterfacePlayer(model, state, track, openLab,
+                header = { PlayerHeader(back, queue, openLyrics, openRadio, openEffects) }, cover = art)
+            return@BoxWithConstraints
+        }
         val cover: @Composable () -> Unit = {
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val side = minOf(maxWidth, maxHeight)
-                if (side > 0.dp) {
-                    PlayerArtwork(
-                        track, artwork, !adaptive, motion,
-                        Modifier.size(side).artworkGestures(
-                            track.id, motion,
-                            next = {
-                                val latest = model.playback.state.value
-                                if (latest.current?.id == track.id && latest.hasNext) {
-                                    tick()
-                                    model.playback.next()
-                                }
-                            },
-                            previous = { if (model.previousFromArtwork(track.id)) tick() },
-                            minimize = back
-                        ).artistLink(track)
-                    )
-                }
+                if (side > 0.dp) art(Modifier.size(side))
             }
         }
         if (landscape) {

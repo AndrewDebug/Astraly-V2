@@ -39,6 +39,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun Filters(labels: List<String>, selected: Int, select: (Int) -> Unit) {
+    if (LocalIdentity.current != Identity.NEBULA) {
+        SectionPicker(labels, selected, select)
+        return
+    }
     val spacing = LocalSpacing.current
     val colors = MaterialTheme.colorScheme
     LazyRow(
@@ -74,11 +78,25 @@ fun SearchScreen(model: MusicViewModel) {
     val colors = MaterialTheme.colorScheme
     val spacing = LocalSpacing.current
     Column(Modifier.fillMaxSize().imePadding()) {
+        val ui = LocalIdentity.current
+        val picker: @Composable () -> Unit = {
+            Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
+                focus.clearFocus()
+                model.submit(category = Category.entries[index])
+            }
+        }
+        val categoriesFirst = ui == Identity.CASSETTE || ui == Identity.VAPOR || ui == Identity.HIFI
+        if (categoriesFirst) picker()
         TextField(
             value = state.query,
             onValueChange = model::editQuery,
-            placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            shape = CircleShape,
+            placeholder = { Text(when (ui) {
+                Identity.PIXEL -> "> BUSCAR"
+                Identity.AURORA -> "O que você quer ouvir?"
+                Identity.HIFI -> "Sintonizar música"
+                else -> "Buscar no YouTube Music"
+            }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            shape = if (ui == Identity.NEBULA) CircleShape else MaterialTheme.shapes.large,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = colors.surfaceContainerHigh,
                 unfocusedContainerColor = colors.surfaceContainer,
@@ -95,12 +113,10 @@ fun SearchScreen(model: MusicViewModel) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() })
         )
-        Filters(Category.entries.map { it.label }, state.category.ordinal) { index ->
-            focus.clearFocus()
-            model.submit(category = Category.entries[index])
-        }
+        if (!categoriesFirst) picker()
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
+        val columns = trackColumns()
         key(state.query, state.category) {
             LazyColumn(Modifier.fillMaxSize(), state = rootListState(), contentPadding = PaddingValues(top = spacing.small, bottom = LocalBottomSpace.current + spacing.small)) {
                 when {
@@ -177,7 +193,9 @@ fun SearchScreen(model: MusicViewModel) {
                                 )
                             }
                         }
-                        items(results.tracks, key = { it.id }) { track -> TrackRow(model, track) }
+                        if (columns > 1) {
+                            trackGrid(model, results.tracks, columns) { model.playback.playNow(results.tracks[it]) }
+                        } else items(results.tracks, key = { it.id }) { track -> TrackRow(model, track) }
                         if (!state.loading && results.tracks.isEmpty() && results.collections.isEmpty()) {
                             item { Empty("Nenhum resultado nesta seleção.") }
                         }
@@ -229,7 +247,18 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
         if (current == null) item { Empty("A fila está vazia.") }
         else {
             item {
-                Row(
+                if (LocalIdentity.current != Identity.NEBULA) {
+                    Box(Modifier.padding(horizontal = spacing.gutter)) {
+                        RecordLayout(art = { Cover(current, it.artistLink(current)) }) {
+                            Text("Faixa atual", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                            SongLabel(current.title, current.artist, Modifier.fillMaxWidth(), current)
+                            Row {
+                                PlayButton(player, state)
+                                IconButton({ currentActions = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
+                            }
+                        }
+                    }
+                } else Row(
                     Modifier.fillMaxWidth().padding(horizontal = spacing.gutter)
                         .background(colors.surfaceContainerHigh, MaterialTheme.shapes.large).padding(spacing.medium),
                     verticalAlignment = Alignment.CenterVertically
@@ -301,7 +330,10 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                             }
                         }, Alignment.Center
                     ) { Icon(Icons.Default.DragHandle, "Reordenar") }
-                    Cover(track, Modifier.size(42.dp).artistLink(track))
+                    when (val ui = LocalIdentity.current) {
+                        Identity.MONOLITH, Identity.PIXEL -> Text("${position + 1}", color = colors.primary)
+                        else -> Cover(track, Modifier.size(if (ui == Identity.NEBULA) 42.dp else ui.artSize.coerceAtMost(56).dp).artistLink(track))
+                    }
                     SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = spacing.small), track)
                     IconButton({ actions = item }) { Icon(Icons.Default.MoreVert, "Mais ações") }
                     IconButton({ player.remove(index) }) { Icon(Icons.Default.Close, "Remover da fila") }

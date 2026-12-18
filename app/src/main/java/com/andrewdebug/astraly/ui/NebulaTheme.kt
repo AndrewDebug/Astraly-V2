@@ -99,7 +99,7 @@ internal fun Palette.swatch(custom: Int) = Color((if (this == Palette.CUSTOM) cu
 private fun Color.mix(other: Color, weight: Float) =
     Color(ColorUtils.blendARGB(toArgb(), other.toArgb(), weight))
 
-private fun tonalScheme(seed: Color, light: Boolean, black: Boolean): ColorScheme {
+internal fun tonalScheme(seed: Color, light: Boolean, black: Boolean): ColorScheme {
     val paper = if (light) Color.White else Color.Black
     val ink = if (light) Color.Black else Color.White
     var primary = seed

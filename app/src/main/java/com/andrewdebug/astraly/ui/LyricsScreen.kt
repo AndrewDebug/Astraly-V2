@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,7 +60,8 @@ internal fun LyricsScreen(
     val style = appearance.lyrics
     var full by rememberSaveable { mutableStateOf(false) }
     BackHandler { if (full) full = false else close() }
-    val scheme = appearanceScheme(appearance, forceBlack = style.black)
+    val scheme = if (LocalIdentity.current == Identity.NEBULA) appearanceScheme(appearance, forceBlack = style.black)
+        else if (style.black) MaterialTheme.colorScheme.copy(background = Color.Black) else MaterialTheme.colorScheme
     val motion = when {
         !playerMotionEnabled() || style.motion == Motion.OFF -> Motion.OFF
         LocalMotion.current == Motion.REDUCED || style.motion == Motion.REDUCED -> Motion.REDUCED
@@ -159,6 +162,8 @@ private fun LyricsPage(
     var controlsPx by remember { mutableIntStateOf(0) }
     var screenBottom by remember { mutableFloatStateOf(0f) }
     var sheetTop by remember { mutableStateOf<Float?>(null) }
+    val ui = LocalIdentity.current
+    val transportFirst = ui == Identity.CASSETTE || ui == Identity.VAPOR || ui == Identity.HIFI
     val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
@@ -170,11 +175,17 @@ private fun LyricsPage(
                 .padding(horizontal = spacing.small, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
-                PlayerArtwork(track, artwork, black, motion, Modifier.size(if (full) 34.dp else 44.dp))
+                val cover: @Composable () -> Unit = {
+                    PlayerArtwork(track, artwork, black, motion,
+                        Modifier.size(if (full) 34.dp else if (ui == Identity.NEBULA) 44.dp else minOf(56.dp, ui.artSize.dp)))
+                }
+                val leading = ui != Identity.MONOLITH && ui != Identity.PIXEL && ui != Identity.VAPOR
+                if (leading) cover() else if (ui == Identity.PIXEL) PixelStar()
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    PlayerTitle(track.title, MaterialTheme.typography.titleMedium, motion)
+                    PlayerTitle(track.title, if (ui == Identity.AURORA) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, motion)
                     PlayerTitle(track.artist, MaterialTheme.typography.bodyMedium.copy(color = colors.onSurfaceVariant), motion)
                 }
+                if (!leading && ui != Identity.PIXEL) cover()
                 IconButton(toggleFull) {
                     if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
                     else Icon(Icons.Rounded.Fullscreen, "Tela cheia")
@@ -300,6 +311,20 @@ private fun LyricsPage(
             .padding(horizontal = spacing.medium, vertical = if (full) 8.dp else 12.dp)
             .widthIn(max = 360.dp).fillMaxWidth(), MaterialTheme.shapes.extraLarge, raised = true) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val controls: @Composable () -> Unit = {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                        PlayButton(player, state, motion = motion)
+                        IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                        if (lyrics?.synced == true && (manual || !style.follow)) {
+                            FilledTonalIconButton({ manual = false; jump++ }) {
+                                Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
+                            }
+                        }
+                    }
+                }
+                if (transportFirst) controls()
                 if (query != null) key(query) {
                     LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset,
                         badge, original?.sourceId, original?.source, { sheetTop = it }, { result = LyricsState.Loading; retry++ }) {
@@ -307,17 +332,7 @@ private fun LyricsPage(
                         manual = false
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
-                    PlayButton(player, state, motion = motion)
-                    IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                    if (lyrics?.synced == true && (manual || !style.follow)) {
-                        FilledTonalIconButton({ manual = false; jump++ }) {
-                            Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
-                        }
-                    }
-                }
+                if (!transportFirst) controls()
             }
         }
     }
@@ -359,7 +374,21 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
                 addStyle(SpanStyle(color = accent.copy(alpha = .57f)), through, length)
         }
     }
-    Text(text, Modifier.fillMaxWidth()
+    val panel = when (LocalIdentity.current) {
+        Identity.MOSAIC -> Modifier.background(if (selected) colors.primaryContainer else colors.surfaceContainerLow,
+            MaterialTheme.shapes.medium).padding(horizontal = 12.dp)
+        Identity.CASSETTE -> Modifier.background(if (selected) colors.surfaceContainerHigh else Color.Transparent)
+            .padding(horizontal = 8.dp)
+        Identity.PIXEL -> Modifier.border(2.dp, if (selected) colors.primary else Color.Transparent)
+            .padding(horizontal = 10.dp)
+        Identity.HIFI -> Modifier.background(Color.Black).padding(horizontal = 10.dp)
+        Identity.VAPOR -> Modifier.background(if (selected) colors.primaryContainer else Color.Transparent,
+            MaterialTheme.shapes.large).padding(horizontal = 12.dp)
+        Identity.MONOLITH -> Modifier.padding(start = if (selected) 0.dp else 14.dp)
+        Identity.AURORA -> Modifier.padding(vertical = 6.dp)
+        Identity.NEBULA -> Modifier
+    }
+    Text(text, Modifier.fillMaxWidth().then(panel)
         .then(if (verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
             else Modifier)
         .heightIn(min = 48.dp).padding(vertical = 10.dp)

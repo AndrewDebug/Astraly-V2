@@ -158,7 +158,7 @@ private fun LabNotice(text: String, content: @Composable ColumnScope.() -> Unit 
 }
 
 @Composable
-private fun LiveCanvas(session: Int, options: AudioLabSettings, primary: Color, secondary: Color) {
+internal fun LiveCanvas(session: Int, options: AudioLabSettings, primary: Color, secondary: Color) {
     val context = LocalContext.current
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
     var saving by remember { mutableStateOf(power?.isPowerSaveMode == true) }

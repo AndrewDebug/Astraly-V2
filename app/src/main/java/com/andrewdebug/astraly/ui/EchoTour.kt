@@ -96,7 +96,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                         if (!update && page > 0) {
                             IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Anterior") }
                         } else Box(Modifier.size(48.dp), Alignment.Center) { AstralyStar(Modifier.size(24.dp)) }
-                        Text(if (update) "0.0.4" else "${page + 1} / 6",
+                        Text(if (update) "0.0.5" else "${page + 1} / 6",
                             Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                         if (update || page < 5) TextButton(finish) { Text("Pular") }
                     }
@@ -121,7 +121,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                                 val title = when (step) {
                                     1 -> "Seu universo musical"
                                     2 -> "Sua identidade"
-                                    3 -> if (update) "Bem-vindo ao Echo" else "Conheça o Echo"
+                                    3 -> if (update) "Bem-vindo ao Eclipse" else "Conheça o Echo"
                                     4 -> "Sua experiência"
                                     else -> "Tudo pronto"
                                 }
@@ -166,7 +166,7 @@ private fun WelcomeHero(animated: Boolean) {
         Text("Bem-vindo ao Astraly. Descubra novas músicas, acompanhe cada verso e ajuste o som ao seu jeito.",
             Modifier.widthIn(max = 360.dp).padding(top = 22.dp), color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-        Text("0.0.4   ·   ECHO", Modifier.padding(top = 28.dp), color = colors.primary,
+        Text("0.0.5   ·   ECLIPSE", Modifier.padding(top = 28.dp), color = colors.primary,
             letterSpacing = 2.sp, style = MaterialTheme.typography.labelLarge)
     }
 }

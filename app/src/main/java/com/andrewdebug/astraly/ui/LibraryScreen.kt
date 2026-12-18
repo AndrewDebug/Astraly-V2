@@ -41,7 +41,18 @@ fun LibraryScreen(model: MusicViewModel) {
     val transfers by model.transfers.collectAsStateWithLifecycle()
     val count by remember { derivedStateOf { transfers.size } }
     val tabs = listOf("Baixadas", "Favoritas", "Playlists", "Histórico", "Álbuns", "Downloads")
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val ui = LocalIdentity.current
+    val orderOfTabs = when (ui) {
+        Identity.AURORA -> listOf(4, 1, 2, 3, 0, 5)
+        Identity.MONOLITH -> listOf(1, 0, 3, 2, 4, 5)
+        Identity.MOSAIC -> listOf(2, 4, 1, 0, 3, 5)
+        Identity.CASSETTE -> listOf(2, 0, 4, 1, 3, 5)
+        Identity.PIXEL -> listOf(3, 1, 0, 2, 4, 5)
+        Identity.HIFI -> listOf(4, 0, 5, 2, 1, 3)
+        Identity.VAPOR -> listOf(1, 2, 4, 3, 0, 5)
+        Identity.NEBULA -> tabs.indices.toList()
+    }
+    var tab by rememberSaveable { mutableIntStateOf(orderOfTabs.first()) }
     var playlist by rememberSaveable { mutableStateOf<String?>(null) }
     var albumId by rememberSaveable { mutableStateOf<String?>(null) }
     val album = albums.find { it.id == albumId }
@@ -83,24 +94,36 @@ fun LibraryScreen(model: MusicViewModel) {
         return
     }
     Column(Modifier.fillMaxSize()) {
-        Heading("Biblioteca", page = true) {
-            IconButton({ searching = !searching; filter = "" }) {
-                Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
+        val header: @Composable () -> Unit = {
+            Heading("Biblioteca", page = true) {
+                IconButton({ searching = !searching; filter = "" }) {
+                    Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
+                }
+                if (tab < 4 && tab != 2) IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar") }
             }
-            if (tab < 4 && tab != 2) IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar") }
+            if (searching) OutlinedTextField(filter, { filter = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
+                placeholder = { Text("Buscar nesta seção") }, shape = MaterialTheme.shapes.large)
+            Filters(orderOfTabs.map { tabs[it] }, orderOfTabs.indexOf(tab)) { tab = orderOfTabs[it]; root() }
         }
-        if (searching) OutlinedTextField(filter, { filter = it }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
-            placeholder = { Text("Buscar nesta seção") }, shape = MaterialTheme.shapes.large)
-        Filters(tabs, tab) { tab = it; root() }
+        val compact = ui != Identity.NEBULA &&
+            (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 600 ||
+                androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f)
+        if (!compact) header()
+        val columns = trackColumns()
         if (tab == 2) shelfState.SaveableStateProvider("playlists") {
-            YouTubeLibrary(filter)
-            PlaylistShelf(model, library, shelf, filter) { playlist = it }
+            if (ui == Identity.NEBULA) YouTubeLibrary(filter)
+            PlaylistShelf(model, library, shelf, filter, header = {
+                if (compact) header()
+                if (ui != Identity.NEBULA) YouTubeLibrary(filter)
+            }) { playlist = it }
         }
-        else key(tab, albumId, filter, order) {
-            val state = rootListState { root() }
+        else key(tab, albumId, order) {
+            // Reset the result position without recreating a focused header on each keystroke.
+            val state = key(filter) { rootListState { root() } }
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 12.dp)) {
+                if (compact) item("library-header") { header() }
                 if (tab == 0 && count > 0) item {
                     TextButton({ tab = 5 }, Modifier.padding(horizontal = 12.dp)) {
                         Text("Abrir downloads ($count)")
@@ -143,7 +166,9 @@ fun LibraryScreen(model: MusicViewModel) {
                             }
                         }
                         if (songs.isEmpty()) item { Empty("Nenhuma música nesta seleção.") }
-                        itemsIndexed(songs, key = { i, song -> history.getOrNull(i)?.id ?: song.id }) { index, song ->
+                        if (columns > 1 && tab != 3) {
+                            trackGrid(model, songs, columns) { model.playback.playAll(songs, it) }
+                        } else itemsIndexed(songs, key = { i, song -> history.getOrNull(i)?.id ?: song.id }) { index, song ->
                             val event = history.getOrNull(index)
                             event?.time?.let {
                                 Text(stamp.format(Date(it)), Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),

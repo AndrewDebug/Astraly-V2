@@ -259,10 +259,29 @@ internal fun CurveEditor(curve: EqCurve, centers: List<Int>, edit: (EqCurve.() -
         AudioSlider(frequency(centers[index]), levelsDb[index], -12..12) { adjust(it) }
     }
     TextButton({ adjust(0) }, Modifier.padding(horizontal = gutter)) { Text("Zerar esta banda") }
-    AudioSlider("Pré-amplificação", curve.preamp, -12..6) { edit { copy(preamp = it) } }
+    if (LocalIdentity.current == Identity.HIFI) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                RackDial("Pré-amplificação", (curve.preamp + 12) / 18f,
+                    label = { "${(it * 18).roundToInt() - 12} dB" }) { level ->
+                    edit { copy(preamp = (level * 18).roundToInt() - 12) }
+                }
+                Text("Pré-amp", style = MaterialTheme.typography.labelLarge)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                RackDial("Reforço de graves", curve.bass / 9f,
+                    label = { "${(it * 9).roundToInt()} dB" }) { level ->
+                    edit { copy(bass = (level * 9).roundToInt()) }
+                }
+                Text("Graves", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    } else AudioSlider("Pré-amplificação", curve.preamp, -12..6) { edit { copy(preamp = it) } }
     AudioNote(if ((levels.maxOrNull() ?: 0f) + curve.preamp > 0f)
         "Pode haver picos. Reduza o ganho para preservar a dinâmica." else "Ganho ajustado com margem para os reforços.")
-    AudioSlider("Reforço de graves", curve.bass, 0..9) { edit { copy(bass = it) } }
+    if (LocalIdentity.current != Identity.HIFI) {
+        AudioSlider("Reforço de graves", curve.bass, 0..9) { edit { copy(bass = it) } }
+    }
 }
 
 @Composable

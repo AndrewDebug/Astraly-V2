@@ -64,8 +64,11 @@ internal fun PlaylistArt(row: ShelfItem, modifier: Modifier) {
 }
 
 @Composable
-internal fun PlaylistShelf(model: MusicViewModel, library: Library, shelf: List<ShelfItem>, query: String, open: (String) -> Unit) {
-    var grid by rememberSaveable { mutableStateOf(false) }
+internal fun PlaylistShelf(model: MusicViewModel, library: Library, shelf: List<ShelfItem>, query: String, header: @Composable () -> Unit, open: (String) -> Unit) {
+    val ui = LocalIdentity.current
+    var grid by rememberSaveable(ui.id) {
+        mutableStateOf(ui == Identity.MOSAIC || ui == Identity.AURORA || ui == Identity.VAPOR)
+    }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var sorting by remember { mutableStateOf(false) }
@@ -90,18 +93,25 @@ internal fun PlaylistShelf(model: MusicViewModel, library: Library, shelf: List<
         sorted.sortedByDescending { it.info?.pinned == true }
     }
     val spacing = LocalSpacing.current
-    Heading("Playlists") {
-        IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Ordenar playlists") }
-        IconButton({ grid = !grid }) { Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, "Alternar lista e grade") }
-        FilledTonalIconButton({ create = true }) { Icon(Icons.Rounded.Add, "Criar playlist") }
+    val tools: @Composable () -> Unit = {
+        Heading("Playlists") {
+            IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Ordenar playlists") }
+            IconButton({ grid = !grid }) { Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, "Alternar lista e grade") }
+            FilledTonalIconButton({ create = true }) { Icon(Icons.Rounded.Add, "Criar playlist") }
+        }
+        Filters(listOf("Todas", "Minhas", "Inteligentes", "Offline", "Fixadas"), filter) { filter = it }
     }
-    Filters(listOf("Todas", "Minhas", "Inteligentes", "Offline", "Fixadas"), filter) { filter = it }
+    if (ui == Identity.NEBULA) tools()
     val list = key(filter, query, sort, grid) { rootListState() }
-    val columns = if (grid) 2 else 1
+    val columns = if (!grid) 1 else if (ui == Identity.MOSAIC) trackColumns().coerceAtLeast(2) else 2
     val groups = remember(rows, columns) { rows.chunked(columns) }
     LazyColumn(state = list, contentPadding = PaddingValues(start = spacing.gutter, end = spacing.gutter,
         top = spacing.small, bottom = LocalBottomSpace.current + 16.dp),
         verticalArrangement = Arrangement.spacedBy(spacing.medium)) {
+        if (ui != Identity.NEBULA) item("playlist-tools") {
+            header()
+            tools()
+        }
         if (rows.isEmpty()) item { Empty("Nenhuma playlist nesta seleção. Use + para criar uma.") }
         items(groups) { group ->
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.medium)) {
@@ -111,12 +121,12 @@ internal fun PlaylistShelf(model: MusicViewModel, library: Library, shelf: List<
                         PlaylistArt(row, Modifier.fillMaxWidth())
                         PlaylistLabel(row, Modifier.padding(top = 8.dp))
                     } else Row(action, verticalAlignment = Alignment.CenterVertically) {
-                        PlaylistArt(row, Modifier.width(64.dp))
+                        PlaylistArt(row, Modifier.width(if (ui == Identity.NEBULA) 64.dp else ui.artSize.dp))
                         PlaylistLabel(row, Modifier.weight(1f).padding(start = 14.dp))
                         Icon(Icons.Rounded.ChevronRight, null)
                     }
                 }
-                if (group.size < columns) Spacer(Modifier.weight(1f))
+                repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

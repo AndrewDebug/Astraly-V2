@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -66,7 +67,7 @@ import com.andrewdebug.astraly.data.PlayerBackdrop
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-private enum class Page(val label: String, val icon: ImageVector) {
+internal enum class Page(val label: String, val icon: ImageVector) {
     HOME("Início", Icons.Rounded.Home),
     SEARCH("Busca", Icons.Rounded.Search),
     LIBRARY("Biblioteca", Icons.Rounded.LibraryMusic),
@@ -130,7 +131,17 @@ fun AstralyApp(model: MusicViewModel) {
                 if (welcome == null) {
                     Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
                 } else {
-                    if (welcome == Welcome.DONE) AppNavigation(model)
+                    if (welcome == Welcome.DONE) {
+                        val identity = Identity.from(model.interfaceId)
+                        InterfaceTheme(identity) { AppNavigation(model) }
+                        LaunchedEffect(model.interfaceId) {
+                            if (identity.id != model.interfaceId) model.selectInterface(Identity.NEBULA.id)
+                            else if (identity != Identity.NEBULA) {
+                                repeat(2) { withFrameNanos { } }
+                                model.save { confirmInterface(identity.id) }
+                            }
+                        }
+                    }
                     if (welcome != Welcome.DONE || model.reviewingWelcome) {
                         EchoTour(model, update = welcome == Welcome.UPDATE, finish = model::finishWelcome)
                     }
@@ -143,6 +154,7 @@ fun AstralyApp(model: MusicViewModel) {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppNavigation(model: MusicViewModel) {
+    val identity = LocalIdentity.current
     val pager = rememberPagerState { Page.entries.size }
     val controllers = Page.entries.map { key(it) { rememberNavController() } }
     val reselections = remember { Page.entries.map { MutableSharedFlow<Unit>(extraBufferCapacity = 1) } }
@@ -187,6 +199,12 @@ private fun AppNavigation(model: MusicViewModel) {
         }
     }
 
+    val window = LocalConfiguration.current
+    val rail = identity != Identity.NEBULA && route != "player" && (
+        window.screenWidthDp >= 540 && window.screenHeightDp < 500 ||
+        identity == Identity.MONOLITH && window.screenWidthDp >= 400)
+    val topMenu = identity.topMenu && !rail && route != "player"
+    val start = if (rail) 60.dp else 0.dp
     val source = if (route == "player") null else rememberGlassSource()
     CompositionLocalProvider(
         LocalGlassSource provides source, LocalCatalog provides { nav.openDetail(it) },
@@ -199,6 +217,14 @@ private fun AppNavigation(model: MusicViewModel) {
         Scaffold(
             containerColor = if (blackPlayer) Color.Black else MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                if (topMenu) {
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)), Alignment.Center) {
+                        InterfaceMenu(active) { navigate(it) }
+                    }
+                }
+            },
             bottomBar = {
                 AnimatedVisibility(
                     visible = route != "player",
@@ -211,7 +237,7 @@ private fun AppNavigation(model: MusicViewModel) {
                         Modifier.fillMaxWidth().windowInsetsPadding(
                             WindowInsets.systemBars.union(WindowInsets.displayCutout)
                                 .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-                        ).padding(bottom = 6.dp),
+                        ).padding(start = start, bottom = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         if (state.current != null) {
@@ -219,16 +245,19 @@ private fun AppNavigation(model: MusicViewModel) {
                                 if (route != "player") nav.navigate("player") { launchSingleTop = true }
                             }
                         }
-                        BottomNavigation(active.name) { navigate(it) }
+                        if (!identity.topMenu && !rail) InterfaceMenu(active) { navigate(it) }
                     }
                 }
             }
         ) { padding ->
+            val top = if (topMenu) padding.calculateTopPadding() else 0.dp
             val pageModifier = Modifier.fillMaxSize()
+                .padding(top = top, start = start)
+                .consumeWindowInsets(PaddingValues(top = top))
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
             val bottom = padding.calculateBottomPadding()
-            Box(Modifier.fillMaxSize().glassSource(source, MaterialTheme.colorScheme.background),
+            Box(Modifier.fillMaxSize().glassSource(if (identity == Identity.NEBULA) source else null, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {
                 BackHandler(active != Page.HOME && route == active.name) { navigate(Page.HOME) }
                 HorizontalPager(
@@ -279,7 +308,7 @@ private fun AppNavigation(model: MusicViewModel) {
                                     composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model, state) } }
                                     composable(Page.SETTINGS.name) {
                                         Box(pageModifier) {
-                                            SettingsScreen(model, statistics = { tabNav.navigate("universe/false") { launchSingleTop = true } }, about = { tabNav.navigate("about") { launchSingleTop = true } }) {
+                                            SettingsScreen(model, gallery = { tabNav.navigate("interfaces") { launchSingleTop = true } }, statistics = { tabNav.navigate("universe/false") { launchSingleTop = true } }, about = { tabNav.navigate("about") { launchSingleTop = true } }) {
                                                 tabNav.navigate("appearance") { launchSingleTop = true }
                                             }
                                         }
@@ -292,6 +321,9 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     }
                                     composable("about") { Box(pageModifier) { AboutScreen { tabNav.popBackStack() } } }
+                                    composable("interfaces") {
+                                        Box(pageModifier) { InterfaceGallery(model) { tabNav.popBackStack() } }
+                                    }
                                     composable("appearance") {
                                         Box(pageModifier) {
                                             AppearanceScreen(model) { tabNav.popBackStack() }
@@ -315,8 +347,11 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     ) { playerEntry ->
                                         val appearance = LocalAppearance.current
-                                        val colors = if (appearance.backdrop == PlayerBackdrop.BLACK)
-                                            appearanceScheme(appearance, forceBlack = true) else MaterialTheme.colorScheme
+                                        val colors = when {
+                                            appearance.backdrop != PlayerBackdrop.BLACK -> MaterialTheme.colorScheme
+                                            LocalIdentity.current == Identity.NEBULA -> appearanceScheme(appearance, forceBlack = true)
+                                            else -> MaterialTheme.colorScheme.copy(background = Color.Black)
+                                        }
                                         MaterialTheme(colorScheme = colors) {
                                             Surface(color = colors.background) {
                                                 PlayerScreen(
@@ -332,13 +367,16 @@ private fun AppNavigation(model: MusicViewModel) {
                         }
                     }
                 }
+                if (rail) Box(Modifier.align(Alignment.CenterStart)) {
+                    InterfaceRail(active) { navigate(it) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BottomNavigation(active: String?, navigate: (Page) -> Unit) {
+internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     GlassPanel(
@@ -361,7 +399,7 @@ private fun BottomNavigation(active: String?, navigate: (Page) -> Unit) {
                     )
                     Column(
                         Modifier.weight(1f).selectable(
-                            selected = selected, role = Role.Tab, onClick = { navigate(page) }
+                            selected = selected, enabled = navigate != null, role = Role.Tab, onClick = { navigate?.invoke(page) }
                         ).heightIn(min = 48.dp).padding(vertical = LocalSpacing.current.small),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
