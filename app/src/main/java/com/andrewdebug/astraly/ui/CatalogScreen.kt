@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -15,10 +14,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.andrewdebug.astraly.data.*
+import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -101,6 +97,15 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
     LaunchedEffect(main?.next, page != null) {
         if (main?.next != null && (route.album || tracks.isEmpty())) loadMore(sections.indexOf(main))
     }
+    val ui = LocalIdentity.current
+    val split = !route.album && sections.size > 1
+    val panel = split && (ui == CASSETTE || ui == HIFI || ui == PIXEL || ui == VAPOR)
+    val folding = split && ui == MONOLITH
+    var focused by rememberSaveable(route.id) { mutableStateOf<String?>(null) }
+    fun sectionId(index: Int) = "$index/${sections[index].kind.name}"
+    val shown = sections.indices.firstOrNull { sectionId(it) == focused }
+        ?: if (folding && focused == "") -1 else sections.indexOf(main).coerceAtLeast(0)
+    val lanes = trackColumns()
     val list = rememberLazyListState()
     var expanded by rememberSaveable(route.id) { mutableIntStateOf(-1) }
     val selected = sections.getOrNull(expanded)
@@ -110,15 +115,18 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
     }
     if (selected != null) {
         val sectionIndex = expanded
-        BackHandler { expanded = -1 }
+        BackHandler(LocalTabVisible.current) { expanded = -1 }
         LaunchedEffect(sectionIndex) {
             if (selected.visited.isEmpty() && selected.next != null) loadMore(sectionIndex)
         }
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ expanded = -1 }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
-                Heading(selected.kind.title)
+        if (ui != NEBULA) {
+            Discography(selected, back = { expanded = -1 }, open = { selectCard(it, false) }) {
+                if (selected.next != null) MoreButton(loads[sectionIndex]) { loadMore(sectionIndex) }
             }
+            return
+        }
+        Column {
+            ReturnStrip(selected.kind.title, { expanded = -1 })
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(132.dp),
                 contentPadding = PaddingValues(start = spacing.gutter, end = spacing.gutter,
@@ -145,30 +153,13 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
         item("header") {
             CatalogHeader(route, page, tracks, complete, back)
             if (page != null && tracks.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = spacing.medium),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.small, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button({ model.playback.playAll(tracks) }, enabled = complete) {
-                        Icon(Icons.Rounded.PlayArrow, null)
-                        Text("Tocar")
-                    }
-                    FilledTonalIconButton({ model.playback.playAll(tracks.shuffled()) }, enabled = complete) {
-                        Icon(Icons.Rounded.Shuffle, "Reprodução aleatória")
-                    }
-                    if (!route.album) {
-                        FilledTonalIconButton({
-                            radio = RadioSeed(page.name, page.artists.firstOrNull()?.id ?: route.id)
-                        }) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
-                    }
-                    if (route.album) {
-                        FilledTonalIconButton({
+                Box(Modifier.padding(horizontal = spacing.gutter)) {
+                    CollectionTransport(complete, play = { model.playback.playAll(tracks) },
+                        mix = { model.playback.playAll(tracks.shuffled()) }, radio = !route.album) {
+                        if (route.album) {
                             tracks.forEach { model.playback.enqueue(it) }
                             model.messages.tryEmit("Álbum adicionado à fila")
-                        }, enabled = complete) {
-                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar álbum à fila")
-                        }
+                        } else radio = RadioSeed(page.name, page.artists.firstOrNull()?.id ?: route.id)
                     }
                 }
                 if (route.album && complete && (page.expectedTracks == null || page.expectedTracks <= tracks.size)) {
@@ -185,20 +176,45 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
         } else if (sections.isEmpty()) {
             item { Empty("O catálogo não disponibilizou lançamentos ou músicas deste artista.") }
         } else {
+            if (panel) item("directory") {
+                ProgrammeSelector(sections, shown) { target -> focused = sectionId(target) }
+            }
             sections.forEachIndexed { index, section ->
+                if (panel && index != shown) return@forEachIndexed
                 val kind = section.kind
-                val status = loads[index]
-                val songs = section.tracks
-                if (kind != SectionKind.TRACKS) {
-                    item("title:$index") {
-                        Heading(kind.title) {
-                            if (kind != SectionKind.RELATED && section.cards.isNotEmpty()) {
-                                TextButton({ expanded = index }) { Text("Ver tudo") }
+                if (folding) {
+                    item("fold:$index") {
+                        SectionFold(kind.title, shown == index) {
+                            focused = if (shown == index) "" else sectionId(index)
+                            scope.launch {
+                                withFrameNanos { }
+                                // The collapsed headings precede the open chapter.
+                                list.scrollToItem(index + 1)
                             }
                         }
                     }
+                    if (shown != index) return@forEachIndexed
                 }
-                if (section.cards.isNotEmpty()) {
+                val status = loads[index]
+                val songs = section.tracks
+                val canExpand = kind != SectionKind.RELATED && section.cards.isNotEmpty()
+                if (kind != SectionKind.TRACKS && (!folding && !panel || canExpand)) {
+                    item("title:$index") {
+                        val more: @Composable () -> Unit = {
+                            if (canExpand) TextButton({ expanded = index }) { Text("Ver tudo") }
+                        }
+                        if (panel || folding) Box(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter), Alignment.CenterEnd) {
+                            more()
+                        } else Heading(kind.title) { more() }
+                    }
+                }
+                val inRows = ui == MONOLITH || ui == PIXEL || ui == CASSETTE || ui == HIFI
+                val inGrid = ui == MOSAIC || ui == VAPOR
+                if (section.cards.isNotEmpty() && (inRows || inGrid)) {
+                    releaseRows(section.cards, ui, "releases:$index", if (inGrid) lanes.coerceAtLeast(1) else 1) {
+                        selectCard(it, kind == SectionKind.RELATED)
+                    }
+                } else if (section.cards.isNotEmpty()) {
                     item("cards:$index") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = spacing.gutter),
@@ -214,13 +230,12 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                         }
                     }
                 }
-                itemsIndexed(songs, key = { _, song -> "$index:${song.id}" }) { position, track ->
-                    TrackRow(model, track) {
-                        if (route.album && !complete) model.playback.playNow(track)
-                        else model.playback.playAll(songs, position)
-                    }
+                val play: (Int) -> Unit = { position ->
+                    if (route.album && !complete) model.playback.playNow(songs[position])
+                    else model.playback.playAll(songs, position)
                 }
-                if (section.cards.isEmpty() && section.next != null) {
+                programme(ui, model, songs, lanes, "section:$index", play)
+                if ((section.cards.isEmpty() || inRows || inGrid) && section.next != null) {
                     item("more:$index") {
                         Box(Modifier.fillMaxWidth(), Alignment.Center) {
                             MoreButton(status) { loadMore(index) }
@@ -242,7 +257,14 @@ private fun MoreButton(status: Load?, more: () -> Unit) {
 
 @Composable
 private fun CatalogTile(card: CatalogCard, related: Boolean, open: () -> Unit) {
-    val size = if (related) 128.dp else 152.dp
+    val size = if (LocalIdentity.current == AURORA) {
+        if (related) 162.dp else 205.dp
+    } else if (related) 128.dp else 152.dp
+    if (LocalIdentity.current != Identity.NEBULA) {
+        CollectionArt(card.name, card.year, Modifier.width(size).clickable(onClick = open),
+            index = card.id.hashCode(), small = true) { bounds -> Cover(card.cover, bounds.sharedCover(card.id)) }
+        return
+    }
     Column(
         Modifier.width(size).clickable(onClick = open),
         horizontalAlignment = if (related) Alignment.CenterHorizontally else Alignment.Start
@@ -271,11 +293,17 @@ private fun CatalogHeader(
     val name = detail?.name ?: route.name
     Box(Modifier.fillMaxWidth().playerBackground(art, black, playerMotionEnabled())) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).padding(top = spacing.section),
+            Modifier.fillMaxWidth().padding(horizontal = if (LocalIdentity.current == AURORA) 0.dp else spacing.gutter).padding(top = spacing.section),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(spacing.small)
         ) {
-            val shape = if (route.album) MaterialTheme.shapes.large else CircleShape
+            val identity = LocalIdentity.current
+            val shape = when {
+                identity == Identity.VAPOR -> Portal
+                identity != Identity.NEBULA -> MaterialTheme.shapes.small
+                route.album -> MaterialTheme.shapes.large
+                else -> CircleShape
+            }
             val side = if (route.album) 190.dp else 152.dp
             val artSlot: @Composable (Modifier) -> Unit = { size ->
                 Cover(url, size.sharedCover(route.id), shape = shape,
@@ -284,7 +312,9 @@ private fun CatalogHeader(
                     })
             }
             val metadata: @Composable ColumnScope.() -> Unit = {
-                Text(name, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                Text(name, style = if (identity == Identity.NEBULA || identity == Identity.AURORA)
+                    MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                    textAlign = if (identity == Identity.NEBULA) TextAlign.Center else TextAlign.Start)
                 if (route.album) {
                     val artists = detail?.artists.orEmpty()
                     artists.forEach { artist ->
@@ -322,6 +352,6 @@ private fun CatalogHeader(
                 RecordLayout(art = artSlot, info = metadata)
             }
         }
-        IconButton(back, Modifier.padding(spacing.small)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+        IconButton(back, Modifier.padding(spacing.small)) { IdentityIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
     }
 }

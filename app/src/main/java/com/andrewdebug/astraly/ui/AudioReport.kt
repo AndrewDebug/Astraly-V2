@@ -69,11 +69,12 @@ internal fun AudioReport(model: MusicViewModel, diagnostics: Boolean, close: () 
     GlassSheet(close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Heading(if (diagnostics) "Diagnóstico de áudio" else "Qualidade do áudio") {
-                IconButton(close) { Icon(Icons.Rounded.Close, "Fechar") }
+                IconButton(close) { IdentityIcon(Icons.Rounded.Close, "Fechar") }
             }
-            sections.forEach { (title, text) ->
-                SettingsSection(title)
-                AudioNote(text)
+            StudioBook(sections.map { it.first }) { i ->
+                val (title, text) = sections[i]
+                if (LocalIdentity.current == Identity.NEBULA) SettingsSection(title)
+                SignalReadout(text)
                 if (title == "Fonte") AudioNote("≈ usa o tamanho total dividido pela duração, incluindo o contêiner. " +
                     "Em áudio variável, a média pode diferir do bitrate informado ou nominal.")
                 if (title == "Saída do Android") AudioNote("O formato enviado ao Android pode mudar na saída física ou no Bluetooth.")
@@ -87,7 +88,7 @@ internal fun AudioReport(model: MusicViewModel, diagnostics: Boolean, close: () 
                     }.isSuccess
                     Toast.makeText(context, if (copied) "Relatório copiado" else "Não foi possível copiar", Toast.LENGTH_SHORT).show()
                 }, Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
-                    Icon(Icons.Rounded.ContentCopy, null)
+                    IdentityIcon(Icons.Rounded.ContentCopy, null)
                     Text("Copiar relatório", Modifier.padding(start = 8.dp))
                 }
             }

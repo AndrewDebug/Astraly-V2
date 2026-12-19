@@ -1,94 +1,228 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import com.andrewdebug.astraly.ui.Identity.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+private enum class Sample(val title: String, val destination: Page? = null) {
+    HOME("Início", Page.HOME), SEARCH("Busca", Page.SEARCH), LIBRARY("Biblioteca", Page.LIBRARY),
+    SLEEVE("Coleção"), PLAYER("Player")
+}
 
 @Composable
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val detail = selected?.let { Identity.from(it) }
-    var playerSample by rememberSaveable(selected) { mutableStateOf(false) }
     val current = remember(model) { model.playback.state.map { it.current }.distinctUntilChanged() }
-    val track by current.collectAsStateWithLifecycle(model.playback.state.value.current)
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val playing by current.collectAsStateWithLifecycle(model.playback.state.value.current)
+    val library by model.library.collectAsStateWithLifecycle()
+    val portrait = playing ?: library.history.firstOrNull() ?: library.favorites.firstOrNull()
+        ?: library.downloads.firstOrNull()
+    val gallery = rememberLazyGridState()
+    val bottom = LocalBottomSpace.current + 22.dp
     fun close() { if (detail != null) selected = null else back() }
     BackHandler(detail != null && LocalTabVisible.current) { close() }
+    OnReselect { if (detail != null) selected = null else gallery.scrollToItem(0) }
+    val type = MaterialTheme.typography
+    val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
-            Text(detail?.title ?: "Interfaces", style = MaterialTheme.typography.titleLarge)
-        }
-        val padding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBottomSpace.current + 16.dp)
-        if (detail == null) LazyColumn(state = list, contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item {
-                Text("Em uso  ·  ${active.title}", color = MaterialTheme.colorScheme.primary)
-                if (active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) { Text("Restaurar Nebula") }
-            }
-            InterfaceGroup.entries.forEach { group ->
-                item { Text(group.label, style = MaterialTheme.typography.headlineSmall) }
-                items(Identity.entries.filter { it.group == group }, key = { it.id }) { ui ->
-                    Surface(onClick = { selected = ui.id }, shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(ui.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                if (active == ui) Icon(Icons.Rounded.CheckCircle, "Em uso", tint = MaterialTheme.colorScheme.primary)
-                                else Icon(Icons.Rounded.ChevronRight, "Ver detalhes")
+        ReturnStrip(detail?.title ?: "Interfaces", ::close)
+        if (detail == null) {
+            val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.7f)
+            LazyVerticalGrid(GridCells.Adaptive(151.dp * scale), state = gallery,
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottom),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
+                        Text("Em uso", style = type.labelLarge, color = c.primary)
+                        Text(active.title, style = type.headlineMedium)
+                        Text(active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        if (active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
+                            IdentityIcon(Icons.Rounded.Restore, null)
+                            Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+                InterfaceGroup.entries.forEach { group ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(group.label, Modifier.semantics { heading() }, style = type.headlineSmall)
+                    }
+                    items(Identity.entries.filter { it.group == group }, key = { it.id }) { ui ->
+                        Column(Modifier.clip(MaterialTheme.shapes.medium)
+                            .clickable(role = Role.Button, onClickLabel = "Ver detalhes de ${ui.title}") { selected = ui.id }) {
+                            val frame = if (ui == active) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium)
+                                .padding(4.dp) else Modifier
+                            BoxWithConstraints(Modifier.fillMaxWidth().then(frame).clearAndSetSemantics {}) {
+                                // Render the actual record at phone width. The label and selected
+                                // state outside this small facsimile always retain system text size.
+                                val density = LocalDensity.current
+                                val ratio = (maxWidth / 334.dp).coerceIn(.36f, 1f)
+                                CompositionLocalProvider(LocalDensity provides Density(density.density * ratio, 1f)) {
+                                    InterfaceSample(ui, portrait, false)
+                                }
                             }
-                            InterfaceSample(ui, track, false)
-                            Text(ui.description, style = MaterialTheme.typography.bodyMedium)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(ui.title, Modifier.weight(1f), style = type.titleLarge)
+                                if (ui == active) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
+                                else IdentityIcon(Icons.Rounded.ChevronRight, "Ver detalhes")
+                            }
                         }
                     }
                 }
             }
-        } else LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { Text(detail.description) }
-            if (track != null) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!playerSample, { playerSample = false }, { Text("Coleção") })
-                    FilterChip(playerSample, { playerSample = true }, { Text("Player") })
+        } else {
+            var sample by rememberSaveable {
+                mutableStateOf(if (playing != null) Sample.PLAYER else Sample.HOME)
+            }
+            val visible = if (playing == null && sample == Sample.PLAYER) Sample.LIBRARY else sample
+            val tabs = Sample.entries.filter { it != Sample.PLAYER || playing != null }
+            val previous = Identity.entries[(detail.ordinal - 1).mod(Identity.entries.size)]
+            val next = Identity.entries[(detail.ordinal + 1).mod(Identity.entries.size)]
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ selected = previous.id }) {
+                            IdentityIcon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Comparar com ${previous.title}")
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${detail.group.label}  ·  ${detail.ordinal + 1} / ${Identity.entries.size}",
+                                style = type.labelLarge, color = c.primary)
+                            Text(detail.description, style = type.bodyMedium, textAlign = TextAlign.Center)
+                        }
+                        IconButton({ selected = next.id }) {
+                            IdentityIcon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Comparar com ${next.title}")
+                        }
+                    }
+                    Button({ model.selectInterface(detail.id); selected = null },
+                        Modifier.fillMaxWidth().padding(top = 13.dp), enabled = active != detail) {
+                        Text(if (active == detail) "Interface em uso" else "Aplicar interface")
+                    }
+                    Text("A música, a fila e os efeitos continuam como estão.", style = type.bodySmall,
+                        color = c.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+                item { Filters(tabs.map { it.title }, tabs.indexOf(visible)) { sample = tabs[it] } }
+                item {
+                    Text("Prévia de ${visible.title.lowercase()}", style = type.labelLarge, color = c.onSurfaceVariant)
+                    key(detail.id, visible) {
+                        if (visible == Sample.SLEEVE) InterfaceSample(detail, portrait, true)
+                        else ScreenSample(detail, visible, model)
+                    }
+                    if (playing == null) Text("Ao tocar uma música, você também pode ver o player com a capa atual.",
+                        style = type.bodySmall, modifier = Modifier.padding(top = 7.dp))
                 }
             }
-            item {
-                if (track != null && playerSample) PlayerSample(detail, model)
-                else InterfaceSample(detail, track, true)
+        }
+    }
+}
+
+// Compose only the selected page. Keep previews out of the shared transition
+// registry, keyboard focus, audio capture, tab re-selection and hit testing.
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel) {
+    val state by model.playback.state.collectAsStateWithLifecycle()
+    BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 8.dp)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+        .clip(MaterialTheme.shapes.medium).clearAndSetSemantics { contentDescription = "Prévia de ${sample.title}, ${ui.title}" }) {
+        val density = LocalDensity.current
+        val scale = (maxWidth / 358.dp).coerceIn(.44f, 1f)
+        val config = LocalConfiguration.current
+        val width = (maxWidth.value / scale).toInt()
+        val phone = remember(config, width) {
+            Configuration(config).apply {
+                screenWidthDp = width
+                screenHeightDp = 756
+                orientation = Configuration.ORIENTATION_PORTRAIT
             }
-            item {
-                Button({
-                    model.selectInterface(detail.id)
-                    selected = null
-                }, Modifier.fillMaxWidth(), enabled = active != detail) {
-                    Text(if (active == detail) "Interface em uso" else "Aplicar interface")
+        }
+        CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale),
+            LocalConfiguration provides phone, LocalTabVisible provides false, LocalGlassSource provides null, LocalBottomSpace provides 0.dp,
+            LocalSharedCovers provides null, LocalReselect provides null) {
+            NebulaTheme(LocalAppearance.current) {
+                InterfaceTheme(ui) {
+                    Surface(Modifier.fillMaxWidth().height(phone.screenHeightDp.dp)
+                        .consumeWindowInsets(WindowInsets.safeDrawing).focusProperties { canFocus = false }
+                        .onPreviewKeyEvent { true }, color = MaterialTheme.colorScheme.background) {
+                        if (sample == Sample.PLAYER && state.current != null) PlayerScreen(model, state, {}, {})
+                        else SamplePage(ui, sample.destination ?: Page.LIBRARY, model)
+                    }
                 }
-                Text("Sua música, fila e ajustes de áudio continuam como estão.",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+        // Intercept hit testing above all controls but do not consume the gallery scroll.
+        Box(Modifier.matchParentSize().pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent() }
+        })
+    }
+}
+
+// Keep the preview's bottom bar outside its own recording. This also avoids
+// sampling the parent's display list when previewing Nebula inside Nebula.
+@Composable
+private fun SamplePage(ui: Identity, page: Page, model: MusicViewModel) {
+    val state by model.playback.state.collectAsStateWithLifecycle()
+    val source = if (ui == NEBULA) rememberGlassSource() else null
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var footer by remember { mutableIntStateOf(0) }
+    val bottom = with(LocalDensity.current) { footer.toDp() }
+    CompositionLocalProvider(LocalGlassSource provides source, LocalGlassOrigin provides { origin },
+        LocalBottomSpace provides bottom) {
+        Column {
+            if (ui.topMenu) InterfaceMenu(page, null)
+            Box(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+                    .glassSource(source, MaterialTheme.colorScheme.background)) {
+                    when (page) {
+                        Page.HOME -> HomeScreen(model, {}, {}) {}
+                        Page.SEARCH -> SearchScreen(model)
+                        else -> LibraryScreen(model)
+                    }
+                }
+                Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { footer = it.height }
+                    .padding(bottom = 6.dp)) {
+                    if (state.current != null) MiniPlayer(model.playback, state) {}
+                    if (!ui.topMenu) InterfaceMenu(page, null)
+                }
             }
         }
     }
@@ -98,7 +232,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
 @Composable
 private fun InterfaceSample(ui: Identity, track: Track?, detail: Boolean) {
     // Don't sample the gallery's own glass layer inside the Nebula thumbnail.
-    CompositionLocalProvider(LocalGlassSource provides null) {
+    CompositionLocalProvider(LocalGlassSource provides null, LocalTabVisible provides false) {
         NebulaTheme(LocalAppearance.current) {
             InterfaceTheme(ui) { SampleContent(ui, track, detail) }
         }
@@ -144,30 +278,6 @@ private fun GlassSample(track: Track?) {
         }
         CompositionLocalProvider(LocalGlassSource provides source, LocalGlassOrigin provides { origin }) {
             Box(Modifier.padding(vertical = 12.dp)) { InterfaceMenu(Page.HOME, null) }
-        }
-    }
-}
-
-// An opt-in, read-only view of the actual player. No second controller or visualizer capture.
-@Composable
-private fun PlayerSample(ui: Identity, model: MusicViewModel) {
-    val state by model.playback.state.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalTabVisible provides false, LocalGlassSource provides null) {
-        NebulaTheme(LocalAppearance.current) {
-            InterfaceTheme(ui) {
-                Surface(Modifier.widthIn(max = 460.dp).fillMaxWidth().height(720.dp)
-                    .consumeWindowInsets(WindowInsets.safeDrawing)
-                    .clearAndSetSemantics { contentDescription = "Prévia do player ${ui.title}" },
-                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.background) {
-                    Box(Modifier.focusProperties { canFocus = false }) {
-                        PlayerScreen(model, state, {}, {})
-                        // Hit-test above the buttons, leaving vertical drags to the gallery.
-                        Box(Modifier.matchParentSize().pointerInput(Unit) {
-                            awaitPointerEventScope { while (true) awaitPointerEvent() }
-                        })
-                    }
-                }
-            }
         }
     }
 }

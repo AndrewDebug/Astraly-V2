@@ -4,16 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -94,35 +93,31 @@ fun SearchScreen(model: MusicViewModel) {
                 model.submit(category = Category.entries[index])
             }
         }
-        val categoriesFirst = ui == Identity.CASSETTE || ui == Identity.VAPOR || ui == Identity.HIFI
-        if (categoriesFirst) picker()
-        TextField(
-            value = state.query,
-            onValueChange = model::editQuery,
-            placeholder = { Text(when (ui) {
-                Identity.PIXEL -> "> BUSCAR"
-                Identity.AURORA -> "O que você quer ouvir?"
-                Identity.HIFI -> "Sintonizar música"
-                else -> "Buscar no YouTube Music"
-            }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            shape = if (ui == Identity.NEBULA) CircleShape else MaterialTheme.shapes.large,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceContainerHigh,
-                unfocusedContainerColor = colors.surfaceContainer,
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
-            ),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.medium),
-            leadingIcon = { IconButton(::submit) { Icon(Icons.Default.Search, "Buscar") } },
-            trailingIcon = {
-                if (state.query.isNotEmpty()) {
-                    IconButton({ model.editQuery("") }) { Icon(Icons.Default.Close, "Limpar") }
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submit() })
-        )
-        if (!categoriesFirst) picker()
+        if (ui != Identity.NEBULA) SearchConsole(state.query, model::editQuery, ::submit, picker)
+        else {
+            TextField(
+                value = state.query,
+                onValueChange = model::editQuery,
+                placeholder = { Text("Buscar no YouTube Music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainerHigh,
+                    unfocusedContainerColor = colors.surfaceContainer,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.medium),
+                leadingIcon = { IconButton(::submit) { IdentityIcon(Icons.Default.Search, "Buscar") } },
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        IconButton({ model.editQuery("") }) { IdentityIcon(Icons.Default.Close, "Limpar") }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit() })
+            )
+            picker()
+        }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val results = state.results
         val columns = trackColumns()
@@ -163,10 +158,16 @@ fun SearchScreen(model: MusicViewModel) {
                                     contentPadding = PaddingValues(horizontal = spacing.gutter, vertical = spacing.small),
                                     horizontalArrangement = Arrangement.spacedBy(spacing.medium)
                                 ) {
-                                    items(results.collections, key = { it.url }) { item ->
+                                    itemsIndexed(results.collections, key = { _, it -> it.url }) { index, item ->
                                         val album = "list=" in item.url
                                         val destination = item.route(album)
-                                        Column(Modifier.width(114.dp).combinedClickable(
+                                        if (ui != Identity.NEBULA) CollectionArt(item.title, item.subtitle,
+                                            Modifier.width(if (ui == Identity.AURORA) 174.dp else 144.dp).combinedClickable(
+                                                onClick = { open(destination) },
+                                                onLongClick = if (album) null else ({ artist = destination })),
+                                            index = index, small = true) { bounds ->
+                                            Cover(item.cover, bounds.sharedCover(destination.id))
+                                        } else Column(Modifier.width(114.dp).combinedClickable(
                                             onClick = { open(destination) },
                                             onLongClick = if (album) null else ({ artist = destination })
                                         ),
@@ -180,10 +181,18 @@ fun SearchScreen(model: MusicViewModel) {
                                 }
                             }
                         } else {
-                            items(results.collections, key = { it.url }) { item ->
+                            itemsIndexed(results.collections, key = { _, it -> it.url }) { index, item ->
                                 val album = state.category == Category.ALBUMS
                                 val destination = item.route(album)
-                                ListItem(
+                                if (ui != Identity.NEBULA) CollectionArt(item.title, item.subtitle,
+                                    Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = spacing.small)
+                                        .clickable { open(destination) }, index,
+                                    byline = item.artistId?.let { id -> { open(CatalogRoute(id, item.subtitle)) } },
+                                    extra = if (album) null else ({
+                                        IconButton({ artist = destination }) { IdentityIcon(Icons.Default.MoreVert, "Ações do artista") }
+                                    })
+                                ) { bounds -> Cover(item.cover, bounds.sharedCover(destination.id)) }
+                                else ListItem(
                                     headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                     supportingContent = {
                                         val link = item.artistId?.let { id ->
@@ -196,15 +205,15 @@ fun SearchScreen(model: MusicViewModel) {
                                         Cover(item.cover, Modifier.size(52.dp).sharedCover(destination.id), shape = shape)
                                     },
                                     trailingContent = if (album) null else ({
-                                        IconButton({ artist = destination }) { Icon(Icons.Default.MoreVert, "Ações do artista") }
+                                        IconButton({ artist = destination }) { IdentityIcon(Icons.Default.MoreVert, "Ações do artista") }
                                     }),
                                     modifier = Modifier.clickable { open(destination) }
                                 )
                             }
                         }
-                        if (columns > 1) {
-                            trackGrid(model, results.tracks, columns) { model.playback.playNow(results.tracks[it]) }
-                        } else items(results.tracks, key = { it.id }) { track -> TrackRow(model, track) }
+                        programme(ui, model, results.tracks, columns, "search") { i ->
+                            model.playback.playNow(results.tracks[i])
+                        }
                         if (!state.loading && results.tracks.isEmpty() && results.collections.isEmpty()) {
                             item { Empty("Nenhum resultado nesta seleção.") }
                         }
@@ -263,7 +272,7 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                             SongLabel(current.title, current.artist, Modifier.fillMaxWidth(), current)
                             Row {
                                 PlayButton(player, state)
-                                IconButton({ currentActions = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
+                                IconButton({ currentActions = true }) { IdentityIcon(Icons.Default.MoreVert, "Mais ações") }
                             }
                         }
                     }
@@ -278,7 +287,7 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                         SongLabel(current.title, current.artist, Modifier.fillMaxWidth(), current)
                     }
                     PlayButton(player, state)
-                    IconButton({ currentActions = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
+                    IconButton({ currentActions = true }) { IdentityIcon(Icons.Default.MoreVert, "Mais ações") }
                 }
                 Heading("A seguir") {
                     if (state.upcoming.isNotEmpty()) {
@@ -296,7 +305,8 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                     Modifier.fillMaxWidth().zIndex(if (held) 1f else 0f)
                         .graphicsLayer { translationY = if (held) shift else 0f }
                         .background(if (held) colors.surfaceContainerHigh else colors.background)
-                        .then(if (held) Modifier.border(1.dp, colors.primary) else queueSurface(ui, position))
+                        .then(queueSurface(ui, position))
+                        .then(if (held) Modifier.border(1.dp, colors.primary) else Modifier)
                         .clickable { player.playIndex(index) }
                         .heightIn(min = if (ui == Identity.MONOLITH || ui == Identity.PIXEL) 56.dp else 68.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -327,51 +337,34 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
                             ) { change, dy ->
                                 change.consume()
                                 shift += dy
-                                val height = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == index }?.size
-                                    ?: 68.dp.roundToPx()
+                                val visible = list.layoutInfo.visibleItemsInfo
                                 val from = rows.indexOf(item)
                                 val to = from + if (shift > 0) 1 else -1
-                                if (abs(shift) > height * .55f && to in rows.indices) {
+                                val beside = rows.getOrNull(to)
+                                val next = visible.firstOrNull { it.key == beside?.index }
+                                val height = next?.size ?: visible.firstOrNull { it.key == index }?.size
+                                    ?: 68.dp.roundToPx()
+                                if (from >= 0 && beside != null && abs(shift) > height * .55f) {
                                     rows = rows.toMutableList().apply { add(to, removeAt(from)) }
-                                    shift -= (to - from) * height
-                                    val visible = list.layoutInfo.visibleItemsInfo
-                                    if (visible.none { it.index == to + 2 }) {
-                                        scope.launch { list.scrollToItem((to + 1).coerceAtLeast(0)) }
+                                    val delta = (to - from) * height.toFloat()
+                                    shift -= delta
+                                    if (next == null) scope.launch {
+                                        val moved = list.scrollBy(delta)
+                                        if (dragging == index) shift += moved
                                     }
                                 }
                             }
                         }, Alignment.Center
-                    ) { Icon(Icons.Default.DragHandle, "Reordenar") }
-                    val label: @Composable RowScope.() -> Unit = {
+                    ) { IdentityIcon(Icons.Default.DragHandle, "Reordenar") }
+                    val controls: @Composable RowScope.() -> Unit = {
+                        IconButton({ actions = item }) { IdentityIcon(Icons.Default.MoreVert, "Mais ações") }
+                        IconButton({ player.remove(index) }) { IdentityIcon(Icons.Default.Close, "Remover da fila") }
+                    }
+                    if (ui == Identity.NEBULA) {
+                        Cover(track, Modifier.size(42.dp).artistLink(track))
                         SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = spacing.small), track)
-                    }
-                    val number = (position + 1).toString().padStart(2, '0')
-                    when (ui) {
-                        Identity.MONOLITH -> {
-                            Text(number, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                            label()
-                        }
-                        Identity.PIXEL -> {
-                            Text("[$number]", color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                            label()
-                        }
-                        Identity.VAPOR -> {
-                            label()
-                            Cover(track, Modifier.size(44.dp).rotate(-6f).artistLink(track))
-                        }
-                        Identity.CASSETTE -> {
-                            Text(number, Modifier.background(colors.primary).padding(6.dp),
-                                color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
-                            label()
-                        }
-                        else -> {
-                            Cover(track, Modifier.size(if (ui == Identity.NEBULA) 42.dp else ui.artSize.coerceAtMost(56).dp)
-                                .artistLink(track))
-                            label()
-                        }
-                    }
-                    IconButton({ actions = item }) { Icon(Icons.Default.MoreVert, "Mais ações") }
-                    IconButton({ player.remove(index) }) { Icon(Icons.Default.Close, "Remover da fila") }
+                        controls()
+                    } else OrderedTrack(position, track, controls = controls)
                 }
             }
         }
@@ -387,20 +380,19 @@ fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
 }
 
 @Composable
-private fun queueSurface(ui: Identity, position: Int): Modifier {
+internal fun queueSurface(ui: Identity, position: Int): Modifier {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     return when (ui) {
         Identity.NEBULA, Identity.MONOLITH -> Modifier
         Identity.AURORA -> Modifier.padding(vertical = 3.dp)
             .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh, colors.background)))
-        Identity.CASSETTE, Identity.HIFI -> Modifier.padding(vertical = 2.dp).clip(shape)
-            .fascia(brushed = ui == Identity.HIFI)
+        Identity.CASSETTE -> Modifier.padding(vertical = 2.dp).clip(shape).fascia(false)
+        Identity.HIFI -> Modifier.padding(vertical = 2.dp).rack().padding(horizontal = 6.dp)
         Identity.MOSAIC -> Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             .background(if (position % 3 == 0) colors.primaryContainer else colors.surfaceContainerHigh, shape)
         Identity.PIXEL -> Modifier.background(if (position % 2 == 0) Color(0xFF102419) else colors.background)
-        Identity.VAPOR -> Modifier.padding(vertical = 3.dp).background(
-            Brush.horizontalGradient(listOf(Color(0xFF241636), Color(0xFF392155), Color(0xFF162542))), shape)
+        Identity.VAPOR -> Modifier.padding(vertical = 3.dp, horizontal = 5.dp).windowFrame()
     }
 }
 
@@ -418,7 +410,7 @@ private fun LazyListScope.recentQueries(
         when (ui) {
             Identity.NEBULA -> ListItem(
                 headlineContent = { Text(text) },
-                leadingContent = { Icon(Icons.Default.History, null) },
+                leadingContent = { IdentityIcon(Icons.Default.History, null) },
                 modifier = Modifier.clickable { submit(text) }
             )
             Identity.AURORA -> Column(row.then(action), verticalArrangement = Arrangement.Center) {
@@ -427,9 +419,8 @@ private fun LazyListScope.recentQueries(
                 HorizontalDivider(color = colors.primary.copy(.25f))
             }
             Identity.MONOLITH -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
-                Text(number, style = type.labelMedium, color = colors.onSurfaceVariant)
-                Text(text, Modifier.weight(1f).padding(start = 20.dp), style = type.titleMedium)
-                Icon(Icons.Default.Search, null)
+                Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = type.titleMedium)
+                IdentityIcon(Icons.Default.Search, null)
             }
             Identity.MOSAIC -> Row(row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(columns) { col ->
@@ -440,34 +431,34 @@ private fun LazyListScope.recentQueries(
                     else Surface(onClick = { submit(query) }, modifier = slot, shape = MaterialTheme.shapes.large,
                         color = if (accent) colors.primaryContainer else colors.surfaceContainerHigh) {
                         Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.History, null)
+                            IdentityIcon(Icons.Default.History, null)
                             Text(query, style = type.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-            Identity.CASSETTE -> DeckSwitch(row.heightIn(min = 60.dp), false, true, { submit(text) }) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(number, style = type.labelMedium, color = colors.primary)
-                    Text(text, Modifier.weight(1f).padding(start = 14.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+            Identity.CASSETTE -> TapeSpine(text, null, line, row.then(action)) {
+                IdentityIcon(Icons.Default.History, null, tint = Carbon)
             }
             Identity.PIXEL -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
-                DigitalMark(Mark.PLAY, colors.primary, Modifier.size(14.dp))
+                DotLabel(number, scale = 1.6.sp)
                 Text(text, Modifier.weight(1f).padding(horizontal = 10.dp), style = type.labelLarge)
-                Text("↵", color = colors.primary)
+                DotSymbol(Sprite.RIGHT)
             }
-            Identity.HIFI -> Row(row.fascia(true).then(action).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Identity.HIFI -> Row(row.rack().then(action).padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 Text("M$number", style = type.labelLarge)
-                Text(text, Modifier.weight(1f).padding(start = 12.dp).background(Color.Black).padding(8.dp),
-                    color = colors.primary, style = type.labelLarge)
+                Text(text, Modifier.weight(1f).padding(start = 12.dp).inspectionGlass().padding(8.dp),
+                    color = Phosphor, style = type.labelLarge)
             }
             Identity.VAPOR -> {
                 val offset = if (line % 2 == 0) 0.dp else 20.dp
-                Text(text, row.padding(start = offset, end = 20.dp - offset).clip(MaterialTheme.shapes.large)
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF562358), Color(0xFF192251))))
-                    .then(action).padding(14.dp), style = type.titleLarge, fontWeight = FontWeight.Bold,
-                    letterSpacing = .3.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(row.padding(start = offset, end = 20.dp - offset).windowFrame().then(action).padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IdentityIcon(Icons.Default.History, null, tint = Lagoon)
+                    Text(text, Modifier.weight(1f).padding(start = 12.dp), color = Coral, style = type.titleLarge,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

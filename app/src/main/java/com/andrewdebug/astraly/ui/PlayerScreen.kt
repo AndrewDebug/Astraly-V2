@@ -5,7 +5,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -21,12 +23,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -105,29 +113,89 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
         }
         return
     }
+    if (LocalIdentity.current == Identity.HIFI) {
+        SelectorButton(state.playing, player::toggle, Modifier.width(size)) {
+            Icon(icon, label, Modifier.size((size * .48f).coerceAtMost(32.dp)))
+        }
+        return
+    }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val reduced = LocalMotion.current == Motion.REDUCED
     val scale = animateFloatAsState(
         if (motion && pressed) (if (reduced) .97f else .93f) else 1f, tween(if (pressed) 85 else 170), label = "Pressão"
     )
-    val radius by animateDpAsState(
-        if (state.playing) size * .31f else size / 2,
-        tween(if (!motion) 0 else if (reduced) 130 else 240), label = "Reprodução"
-    )
-    FilledIconButton(
-        onClick = { tick(); player.toggle() },
-        modifier = Modifier.size(size).graphicsLayer { scaleX = scale.value; scaleY = scale.value },
-        shape = when (LocalIdentity.current) {
-            Identity.PIXEL, Identity.CASSETTE, Identity.MOSAIC, Identity.VAPOR -> MaterialTheme.shapes.medium
-            else -> RoundedCornerShape(radius)
-        }, interactionSource = source
-    ) {
-        if (LocalIdentity.current == Identity.PIXEL) {
+    val ui = LocalIdentity.current
+    val target = Modifier.size(size).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+    val toggle: () -> Unit = { tick(); player.toggle() }
+    if (ui == Identity.NEBULA) {
+        val radius by animateDpAsState(
+            if (state.playing) size * .31f else size / 2,
+            tween(if (!motion) 0 else if (reduced) 130 else 240), label = "Reprodução"
+        )
+        FilledIconButton(onClick = toggle, modifier = target, shape = RoundedCornerShape(radius),
+            interactionSource = source) { Icon(icon, label, Modifier.size(size * .56f)) }
+        return
+    }
+    val c = MaterialTheme.colorScheme
+    val key = target.clickable(source, null, role = Role.Button, onClick = toggle)
+    val amount = animateFloatAsState(if (state.playing) 1f else 0f,
+        tween(if (motion && !reduced && ui != Identity.PIXEL) 180 else 0), label = "Transporte")
+    val glyph = Modifier.size(size * .52f)
+    when (ui) {
+        Identity.PIXEL -> Box(key.border(2.dp, c.primary).padding(4.dp)
+            .background(if (pressed) c.onPrimary else c.primary), Alignment.Center) {
             val mark = if (state.failed) Mark.RETRY else if (state.playing) Mark.PAUSE else Mark.PLAY
-            DigitalMark(mark, MaterialTheme.colorScheme.onPrimary,
+            DigitalMark(mark, if (pressed) c.primary else c.onPrimary,
                 Modifier.size(size * .45f).semantics { contentDescription = label })
-        } else Icon(icon, label, Modifier.size(size * .56f))
+        }
+        Identity.MONOLITH -> Box(key.background(Color.White), Alignment.Center) {
+            if (state.failed) Icon(icon, label, glyph, Color.Black)
+            else Canvas(glyph.semantics { contentDescription = label }) {
+                if (state.playing) {
+                    val bar = Size(this.size.width * .21f, this.size.height * .8f)
+                    for (x in listOf(.20f, .59f)) drawRect(Color.Black, Offset(this.size.width * x, this.size.height * .1f), bar)
+                } else {
+                    val edge = this.size.width
+                    val triangle = Path().apply {
+                        moveTo(.21f * edge, .05f * edge)
+                        lineTo(.96f * edge, .5f * edge)
+                        lineTo(.21f * edge, .95f * edge)
+                        close()
+                    }
+                    drawPath(triangle, Color.Black)
+                }
+            }
+        }
+        Identity.MOSAIC -> {
+            val r = size * .24f
+            val tile = RoundedCornerShape(r, size * .48f, r, size * .48f)
+            Box(key.clip(tile).background(c.secondary), Alignment.Center) {
+                Canvas(Modifier.matchParentSize()) {
+                    drawCircle(c.primary, this.size.minDimension * (.48f + .45f * amount.value),
+                        Offset(this.size.width * .28f, this.size.height * .66f))
+                }
+                Icon(icon, label, glyph, c.background)
+            }
+        }
+        Identity.AURORA -> Box(key, Alignment.Center) {
+            Canvas(Modifier.matchParentSize()) {
+                val r = this.size.minDimension * .5f
+                drawCircle(Color.Black.copy(.56f), r)
+                drawCircle(c.primary.copy(.72f), r - .7.dp.toPx(), style = Stroke(1.dp.toPx()))
+                drawCircle(c.primary, r - (3 + 3 * amount.value).dp.toPx())
+            }
+            Icon(icon, label, glyph, c.background)
+        }
+        Identity.VAPOR -> {
+            val edge = MaterialTheme.shapes.medium
+            val shine = remember { Brush.linearGradient(listOf(Lagoon, Coral)) }
+            Box(key.clip(edge).background(shine).padding(3.dp).clip(edge).background(Midnight),
+                Alignment.Center) {
+                Icon(icon, label, glyph, if (state.playing) Lagoon else Coral)
+            }
+        }
+        else -> Unit // Nebula, the cassette latch and the amplifier use their own switches above.
     }
 }
 
@@ -191,8 +259,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 ).artistLink(track))
         }
         if (LocalIdentity.current != Identity.NEBULA) {
-            InterfacePlayer(model, state, track, openLab,
-                header = { PlayerHeader(back, queue, openLyrics, openRadio, openEffects) }, cover = art)
+            InterfacePlayer(model, state, track, art, back, queue, openLyrics, openRadio, openEffects, openLab)
             return@BoxWithConstraints
         }
         val cover: @Composable () -> Unit = {

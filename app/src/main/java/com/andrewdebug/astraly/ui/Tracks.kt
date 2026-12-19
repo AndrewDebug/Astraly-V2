@@ -23,7 +23,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,7 +57,7 @@ fun Cover(
     val sampleColor = onBitmap != null
     Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
         if (data == null) {
-            AstralyStar(Modifier.fillMaxSize(.48f))
+            EmptySleeve(Modifier.fillMaxSize())
             return@Box
         }
         val request = remember(context, data, sampleColor, previousArtwork) {
@@ -120,7 +119,7 @@ internal fun TrackRow(
         SongLabel(track.title, track.artist, Modifier.weight(1f).padding(horizontal = LocalSpacing.current.medium), track)
         FavoriteButton(model, track)
         DownloadButton(model, track)
-        IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Mais ações") }
+        IconButton({ menu = true }) { IdentityIcon(Icons.Default.MoreVert, "Mais ações") }
     }
     if (menu) TrackActions(model, track, playlist, { menu = false }, event, onPlay)
 }
@@ -157,34 +156,33 @@ internal fun TrackActions(
                 DownloadButton(model, track)
             }
             Spacer(Modifier.height(LocalSpacing.current.medium))
-            DropdownMenuItem({ Text("Abrir artista") }, { dismiss(); open(track.artistRoute()) })
-            track.albumId?.let { id ->
-                DropdownMenuItem({ Text("Abrir álbum") }, {
+            val commands = buildList {
+                add(Command(Icons.Default.Person, "Abrir artista") { dismiss(); open(track.artistRoute()) })
+                track.albumId?.let { id ->
+                    add(Command(Icons.Default.Album, "Abrir álbum") {
+                        dismiss()
+                        open(CatalogRoute(id, track.album ?: "Álbum", true, track.cover, track.artist, track.artistId))
+                    })
+                }
+                add(Command(Icons.Default.Radio, "Iniciar rádio") { radio = true })
+                add(Command(Icons.Default.Search, "Encontrar outras versões") {
                     dismiss()
-                    open(CatalogRoute(id, track.album ?: "Álbum", true, track.cover, track.artist, track.artistId))
+                    val base = track.title.replace(versionSuffix, "").trim().ifBlank { track.title }
+                    versions("${track.artist} $base".trim())
                 })
-            }
-            DropdownMenuItem({ Text("Iniciar rádio") }, { radio = true })
-            DropdownMenuItem({ Text("Encontrar outras versões") }, {
-                dismiss()
-                val base = track.title.replace(versionSuffix, "").trim().ifBlank { track.title }
-                versions("${track.artist} $base".trim())
-            })
-            DropdownMenuItem({ Text("Tocar a seguir") }, { dismiss(); model.playback.enqueue(track, next = true) })
-            DropdownMenuItem({ Text("Adicionar à fila") }, { dismiss(); model.playback.enqueue(track) })
-            DropdownMenuItem({ Text("Adicionar à playlist") }, { picker = true })
-            if (event != null) {
-                DropdownMenuItem({ Text("Remover do histórico") }, {
+                add(Command(Icons.Default.SkipNext, "Tocar a seguir") { dismiss(); model.playback.enqueue(track, next = true) })
+                add(Command(Icons.Default.Add, "Adicionar à fila") { dismiss(); model.playback.enqueue(track) })
+                add(Command(Icons.Default.LibraryMusic, "Adicionar à playlist") { picker = true })
+                if (event != null) add(Command(Icons.Default.Delete, "Remover do histórico") {
                     dismiss()
                     model.save { removeHistory(event) }
                 })
-            }
-            if (playlist != null) {
-                DropdownMenuItem({ Text("Remover da playlist") }, {
+                if (playlist != null) add(Command(Icons.Default.RemoveCircleOutline, "Remover da playlist") {
                     dismiss()
                     model.save { removeFromPlaylist(playlist, track.id) }
                 })
             }
+            ActionBoard(commands, Modifier.padding(horizontal = LocalSpacing.current.small))
         }
     }
 }
@@ -194,8 +192,8 @@ fun FavoriteButton(model: MusicViewModel, track: Track) {
     val library by model.library.collectAsStateWithLifecycle()
     val selected = library.favorites.any { it.id == track.id }
     IconButton({ model.save { favorite(track) } }) {
-        if (selected) Icon(Icons.Default.Favorite, "Desfavoritar", tint = MaterialTheme.colorScheme.primary)
-        else Icon(Icons.Outlined.FavoriteBorder, "Favoritar")
+        if (selected) IdentityIcon(Icons.Default.Favorite, "Desfavoritar", tint = MaterialTheme.colorScheme.primary)
+        else IdentityIcon(Icons.Outlined.FavoriteBorder, "Favoritar")
     }
 }
 
@@ -218,16 +216,16 @@ fun DownloadButton(model: MusicViewModel, track: Track) {
         }
     }) {
         when {
-            downloaded -> Icon(Icons.Default.DownloadDone, "Excluir download", tint = MaterialTheme.colorScheme.primary)
-            job == null -> Icon(Icons.Default.Download, "Baixar")
-            job.paused -> Icon(Icons.Default.PlayArrow, "Retomar download")
-            job.failed -> Icon(Icons.Default.Refresh, "Tentar baixar novamente", tint = MaterialTheme.colorScheme.error)
-            !job.active -> Icon(Icons.Default.Schedule, "Na fila • pausar download",
+            downloaded -> IdentityIcon(Icons.Default.DownloadDone, "Excluir download", tint = MaterialTheme.colorScheme.primary)
+            job == null -> IdentityIcon(Icons.Default.Download, "Baixar")
+            job.paused -> IdentityIcon(Icons.Default.PlayArrow, "Retomar download")
+            job.failed -> IdentityIcon(Icons.Default.Refresh, "Tentar baixar novamente", tint = MaterialTheme.colorScheme.error)
+            !job.active -> IdentityIcon(Icons.Default.Schedule, "Na fila • pausar download",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> Box(contentAlignment = Alignment.Center) {
                 if (job.percent < 0) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp)
                 else CircularProgressIndicator({ job.percent / 100f }, Modifier.size(38.dp), strokeWidth = 2.dp)
-                Icon(Icons.Default.Pause, "Pausar download", Modifier.size(18.dp))
+                IdentityIcon(Icons.Default.Pause, "Pausar download", Modifier.size(18.dp))
             }
         }
     }
@@ -255,11 +253,13 @@ fun PlaylistDialog(model: MusicViewModel, track: Track? = null, batch: List<Trac
         title = { Text(if (batch.isEmpty()) "Nova playlist" else "Adicionar à playlist") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it.take(80) }, singleLine = true, label = { Text("Nova playlist") })
+                CaptionField("Nova playlist", name) { name = it.take(80) }
                 if (batch.isNotEmpty()) {
                     LazyColumn(Modifier.heightIn(max = 240.dp)) {
                         items(library.playlists.keys.toList()) { title ->
-                            TextButton({ select(title) }, Modifier.fillMaxWidth()) { Text(title) }
+                            if (LocalIdentity.current == Identity.NEBULA)
+                                TextButton({ select(title) }, Modifier.fillMaxWidth()) { Text(title) }
+                            else ActionBoard(listOf(Command(Icons.Default.LibraryMusic, title) { select(title) }))
                         }
                     }
                 }
@@ -276,10 +276,20 @@ fun PlaylistDialog(model: MusicViewModel, track: Track? = null, batch: List<Trac
 
 @Composable
 internal fun PlayAllButton(onClick: () -> Unit) {
-    FilledTonalButton(onClick) {
-        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(LocalSpacing.current.tiny))
-        Text("Tocar tudo")
+    val label = "Tocar tudo"
+    when (LocalIdentity.current) {
+        Identity.HIFI -> SelectorButton(false, onClick, Modifier.width(58.dp)) { Icon(Icons.Default.PlayArrow, label) }
+        Identity.CASSETTE -> DeckSwitch(Modifier.size(54.dp), false, true, onClick) { Icon(Icons.Default.PlayArrow, label) }
+        Identity.PIXEL -> IconButton(onClick) { DotSymbol(Sprite.PLAY, label) }
+        Identity.VAPOR -> IconButton(onClick) { Icon(Icons.Default.PlayArrow, label, tint = Midnight) }
+        Identity.MOSAIC -> FilledIconButton(onClick) { Icon(Icons.Default.PlayArrow, label) }
+        Identity.MONOLITH -> IconButton(onClick) { Icon(Icons.Default.PlayArrow, label) }
+        Identity.AURORA -> TextButton(onClick) { Text("Tocar", style = MaterialTheme.typography.titleLarge) }
+        Identity.NEBULA -> FilledTonalButton(onClick) {
+            IdentityIcon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(LocalSpacing.current.tiny))
+            Text(label)
+        }
     }
 }
 
@@ -288,17 +298,13 @@ fun Heading(title: String, page: Boolean = false, action: @Composable () -> Unit
     val spacing = LocalSpacing.current
     val ui = LocalIdentity.current
     if (ui != Identity.NEBULA) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = 4.dp)
-            .heightIn(min = if (page && ui == Identity.AURORA) 74.dp else 48.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (page && ui == Identity.PIXEL) PixelStar()
-            if (ui == Identity.CASSETTE || ui == Identity.HIFI)
-                Spacer(Modifier.size(5.dp, 24.dp).background(MaterialTheme.colorScheme.primary))
-            Text(if (ui == Identity.PIXEL || ui == Identity.HIFI) title.uppercase() else title,
-                Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() },
-                style = if (page) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium)
-            action()
-        }
+        if (ui == Identity.VAPOR) {
+            // TextButton reads the scheme directly, even inside a dark LocalContentColor.
+            val surface = MaterialTheme.colorScheme
+            val ribbon = remember(surface) { surface.copy(primary = Midnight, onPrimary = Lagoon,
+                onSurface = Midnight, onSurfaceVariant = Midnight, secondary = Midnight) }
+            EditionHeading(title, page) { MaterialTheme(colorScheme = ribbon) { action() } }
+        } else EditionHeading(title, page, action)
         return
     }
     Row(
@@ -315,12 +321,5 @@ fun Heading(title: String, page: Boolean = false, action: @Composable () -> Unit
 
 @Composable
 fun Empty(message: String, retry: (() -> Unit)? = null) {
-    Column(
-        Modifier.fillMaxWidth().padding(LocalSpacing.current.section),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.small)
-    ) {
-        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        if (retry != null) FilledTonalButton(retry) { Text("Tentar novamente") }
-    }
+    Vacant(message, retry)
 }

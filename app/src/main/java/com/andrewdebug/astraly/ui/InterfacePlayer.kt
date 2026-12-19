@@ -3,7 +3,11 @@ package com.andrewdebug.astraly.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -14,7 +18,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -25,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -37,10 +39,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.Player
 import com.andrewdebug.astraly.data.AudioLabSettings
 import com.andrewdebug.astraly.data.Motion
-import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.ui.Identity.*
@@ -48,248 +48,9 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 @Composable
-internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track, expand: () -> Unit) {
-    val ui = LocalIdentity.current
-    val c = MaterialTheme.colorScheme
-    val motion = playerMotionEnabled()
-    val tick = playerTick()
-    val caption: @Composable RowScope.() -> Unit = {
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            PlayerTitle(track.title, MaterialTheme.typography.titleMedium, motion)
-            Text(if (state.failed) "Erro ao tocar" else track.artist, Modifier.artistLink(track),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                color = c.onSurfaceVariant)
-        }
-    }
-    val play: @Composable () -> Unit = { PlayButton(player, state, motion = motion) }
-    val next: @Composable () -> Unit = {
-        IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-    }
-    val fallback = c.primary
-    var tint by remember(track.id) { mutableStateOf(fallback) }
-    val art: @Composable () -> Unit = {
-        val size = Modifier.size(44.dp).artistLink(track)
-        if (ui == AURORA) Cover(track.cover, size, track.id) { bitmap, _ ->
-            tint = cachedArtworkTint(track.cover ?: track.id, bitmap, fallback)
-        } else Cover(track, size)
-    }
-    val progress: @Composable () -> Unit = {
-        key(track.id) {
-            if (ui == PIXEL) PixelProgress(player, state.duration) else MiniProgress(player, state, motion)
-        }
-    }
-    val face = when (ui) {
-        AURORA -> Modifier.background(Brush.horizontalGradient(listOf(
-            androidx.compose.ui.graphics.lerp(c.background, tint, .40f), c.background)))
-        HIFI -> Modifier.fascia(true)
-        CASSETTE -> Modifier.fascia(false)
-        VAPOR -> Modifier.sunset().background(Color(0xBF190F35))
-        MONOLITH -> Modifier.background(Color.Black)
-        PIXEL -> Modifier.background(Color(0xFF0E2013)).border(1.dp, c.primary)
-        else -> Modifier.background(c.surfaceContainerHigh)
-    }
-    val top = ui == MONOLITH || ui == PIXEL || ui == CASSETTE
-    Column(Modifier.widthIn(max = 740.dp).fillMaxWidth()
-        .padding(horizontal = if (top) 0.dp else 10.dp, vertical = 3.dp)
-        .clip(MaterialTheme.shapes.large).then(face)
-        .clickable(onClickLabel = "Abrir player", onClick = expand)) {
-        if (top) progress()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            when (ui) {
-                AURORA -> { art(); caption(); play(); next() }
-                MONOLITH -> { caption(); art(); play(); next() }
-                MOSAIC -> { play(); caption(); art(); next() }
-                CASSETTE -> { play(); next(); caption(); art() }
-                PIXEL -> { PixelStar(); caption(); play(); next() }
-                HIFI -> { art(); play(); next(); caption() }
-                VAPOR -> { art(); caption(); next(); play() }
-                NEBULA -> Unit
-            }
-        }
-        if (!top) progress()
-    }
-}
-
-@Composable
-internal fun InterfacePlayer(
-    model: MusicViewModel, state: PlaybackState, track: Track, lab: () -> Unit,
-    header: @Composable () -> Unit, cover: @Composable (Modifier) -> Unit
-) {
-    val ui = LocalIdentity.current
-    val player = model.playback
-    val c = MaterialTheme.colorScheme
-    val motion = playerMotionEnabled()
-    val tick = playerTick()
-    val tall = ui == AURORA || ui == VAPOR
-    val seek: @Composable () -> Unit = { key(track.id) { SeekBar(model, state, motion) } }
-    val actions: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth(),
-            Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            IconToggleButton(state.shuffle, { tick(); player.shuffle() }) { Icon(Icons.Rounded.Shuffle, "Aleatório") }
-            FavoriteButton(model, track)
-            IconButton(lab) { Icon(Icons.Rounded.GraphicEq, "Audio Lab", tint = c.primary) }
-            DownloadButton(model, track)
-            IconToggleButton(state.repeat != Player.REPEAT_MODE_OFF, { tick(); player.repeat() }) {
-                Icon(if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repetir")
-            }
-        }
-    }
-    val transport: @Composable () -> Unit = {
-        val previous = { tick(); player.previous(); Unit }
-        val next = { tick(); player.next(); Unit }
-        val panel = when (ui) {
-            CASSETTE -> Modifier.background(Color.Black).padding(5.dp)
-            PIXEL -> Modifier.border(2.dp, c.primary).padding(6.dp)
-            VAPOR -> Modifier.background(
-                Brush.horizontalGradient(listOf(Color(0xFF451454), Color(0xFF142946))),
-                MaterialTheme.shapes.large
-            ).padding(vertical = 8.dp)
-            else -> Modifier
-        }
-        Row(Modifier.fillMaxWidth().then(panel), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            when (ui) {
-                CASSETTE, PIXEL -> {
-                    DeckKey("Anterior", previous, true, true)
-                    PlayButton(player, state, 64.dp, motion)
-                    DeckKey("Próxima", next, false, state.hasNext)
-                }
-                MONOLITH -> {
-                    TextButton(previous, Modifier.weight(1f)) { Text("Anterior") }
-                    PlayButton(player, state, 68.dp, motion)
-                    TextButton(next, Modifier.weight(1f), enabled = state.hasNext) { Text("Próxima") }
-                }
-                MOSAIC, VAPOR -> {
-                    PlayButton(player, state, if (tall) 76.dp else 68.dp, motion)
-                    Spacer(Modifier.weight(1f))
-                    FilledTonalIconButton(previous) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
-                    FilledTonalIconButton(next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                }
-                else -> {
-                    IconButton(previous) { Icon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(32.dp)) }
-                    PlayButton(player, state, if (tall) 76.dp else 60.dp, motion)
-                    IconButton(next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima", Modifier.size(32.dp)) }
-                }
-            }
-        }
-    }
-    val display: @Composable () -> Unit = {
-        val face: @Composable (() -> Float) -> Unit = { angle ->
-            RecordLayout(art = cover, rotation = angle, expanded = true) {
-                val style = when (ui) {
-                    HIFI, PIXEL, MOSAIC -> MaterialTheme.typography.titleLarge
-                    AURORA, MONOLITH -> MaterialTheme.typography.headlineMedium
-                    else -> MaterialTheme.typography.headlineSmall
-                }
-                Text(track.title, style = style, textAlign = if (ui == VAPOR) TextAlign.End else TextAlign.Start)
-                if (state.failed) Text("Erro ao tocar. Tente novamente.", color = c.error)
-                Text(if (state.buffering) "Carregando • ${track.artist}" else track.artist,
-                    Modifier.artistLink(track), color = c.primary)
-                if (ui == PIXEL) PixelProgress(player, state.duration)
-            }
-        }
-        if (ui == CASSETTE) key(track.id) { TapeDrive(player, state, motion, face) }
-        else face { 0f }
-    }
-    val tools: @Composable () -> Unit = {
-        when (ui) {
-            AURORA -> {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                    seek()
-                    transport()
-                    actions()
-                }
-            }
-            MONOLITH -> { Counter(player, state); seek(); HorizontalDivider(); transport(); actions() }
-            MOSAIC -> {
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    Surface(Modifier.weight(1f), shape = MaterialTheme.shapes.large, color = c.surfaceContainerHigh) {
-                        Column(Modifier.padding(10.dp)) { transport(); seek() }
-                    }
-                    Column(Modifier.background(c.primaryContainer, MaterialTheme.shapes.medium)) {
-                        FavoriteButton(model, track)
-                        IconButton(lab) { Icon(Icons.Rounded.GraphicEq, "Audio Lab") }
-                        DownloadButton(model, track)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-                    FilterChip(state.shuffle, { tick(); player.shuffle() }, { Text("Aleatório") },
-                        Modifier.weight(1f), leadingIcon = { Icon(Icons.Rounded.Shuffle, null) })
-                    FilterChip(state.repeat != Player.REPEAT_MODE_OFF, { tick(); player.repeat() },
-                        { Text(if (state.repeat == Player.REPEAT_MODE_ONE) "Repetir uma" else "Repetir fila") },
-                        Modifier.weight(1f), leadingIcon = { Icon(Icons.Rounded.Repeat, null) })
-                }
-            }
-            CASSETTE -> {
-                Column(Modifier.fillMaxWidth().fascia(false).padding(10.dp)) {
-                    Counter(player, state)
-                    transport()
-                    seek()
-                }
-                actions()
-            }
-            PIXEL -> {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
-                    Text(when {
-                        state.failed -> "ERRO"
-                        state.buffering -> "..."
-                        state.advancing -> "▶ PLAY"
-                        else -> "Ⅱ PAUSE"
-                    }, color = c.primary)
-                    Text("${state.upcoming.size} NA FILA", style = MaterialTheme.typography.labelLarge)
-                }
-                transport()
-                seek()
-                actions()
-            }
-            HIFI -> Column(Modifier.fillMaxWidth().fascia(true).padding(10.dp)) {
-                RackMeter(model, state, lab)
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (maxWidth < 265.dp) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        TuningDial(player, state)
-                        transport()
-                    } else Row(verticalAlignment = Alignment.CenterVertically) {
-                        TuningDial(player, state)
-                        Box(Modifier.weight(1f)) { transport() }
-                    }
-                }
-                seek()
-                actions()
-            }
-            VAPOR -> { transport(); seek(); actions() }
-            NEBULA -> Unit
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
-        val wide = maxWidth >= 620.dp && maxWidth > maxHeight
-        val gap = if (maxHeight < 600.dp) 4.dp else 14.dp
-        val pane = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)
-        if (wide) {
-            Row(Modifier.widthIn(max = 980.dp).fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).then(pane)) { header(); display() }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp),
-                    Arrangement.spacedBy(gap)) { tools() }
-            }
-        } else {
-            Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().then(pane), Arrangement.spacedBy(gap)) {
-                if (ui == AURORA) {
-                    Box(Modifier.fillMaxWidth()) {
-                        display()
-                        Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-                            listOf(Color.Black.copy(.76f), Color.Transparent)))) { header() }
-                    }
-                } else {
-                    header()
-                    display()
-                }
-                tools()
-            }
-        }
-    }
-}
-
-@Composable
-private fun Counter(player: Playback, state: PlaybackState) {
-    val clock by player.position.collectAsStateWithLifecycle(player.positionMs)
+internal fun Counter(player: Playback, state: PlaybackState) {
+    val raw = player.position.collectAsStateWithLifecycle(player.positionMs)
+    val clock by remember(raw) { derivedStateOf { raw.value / 1000 * 1000 } }
     val tape = LocalIdentity.current == CASSETTE
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -304,24 +65,37 @@ private fun Counter(player: Playback, state: PlaybackState) {
 }
 
 @Composable
-private fun TapeDrive(player: Playback, state: PlaybackState, motion: Boolean,
+internal fun TapeDrive(player: Playback, state: PlaybackState, motion: Boolean,
     face: @Composable (() -> Float) -> Unit) {
-    val position by player.position.collectAsStateWithLifecycle(player.positionMs)
-    val last = remember { mutableLongStateOf(position) }
-    val smooth = remember(position, state.advancing, motion) {
-        state.advancing && motion && position - last.longValue in 1L..550L
+    // Both the wind and the spindle angle use the same interpolated Media3
+    // position, read only by TapeWindow when drawing. A seek snaps directly.
+    val time = remember(player, state.current?.id) { Animatable(player.positionMs.toFloat()) }
+    val owner = LocalLifecycleOwner.current
+    val turn = LocalMotion.current == Motion.NORMAL && motion
+    val moving = state.advancing && motion && turn
+    val visible = LocalTabVisible.current
+    LaunchedEffect(time, owner, visible, moving) {
+        if (!visible) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var last = player.positionMs
+            time.snapTo(last.toFloat())
+            player.position.collectLatest { sample ->
+                val delta = sample - last
+                last = sample
+                if (moving && delta in 1L..550L) {
+                    time.animateTo(sample.toFloat(), tween(delta.toInt(), easing = LinearEasing))
+                } else time.snapTo(sample.toFloat())
+            }
+        }
     }
-    SideEffect { last.longValue = position }
-    val angle = animateFloatAsState(position * .09f, tween(if (smooth) 340 else 0, easing = LinearEasing), label = "Fita")
-    val wind = if (state.duration > 0L) position.toFloat() / state.duration else .5f
-    val rotate = LocalMotion.current == Motion.NORMAL && motion
-    CompositionLocalProvider(LocalWind provides { wind }) {
-        face { if (rotate) angle.value else 0f }
+    val duration = state.duration
+    CompositionLocalProvider(LocalWind provides { if (duration > 0L) time.value / duration else .5f }) {
+        face { if (turn) time.value * .09f else 0f }
     }
 }
 
 @Composable
-private fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> Unit) {
+internal fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> Unit) {
     val session by model.playback.telemetry.session.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val available = ContextCompat.checkSelfPermission(LocalContext.current, Manifest.permission.RECORD_AUDIO) ==
@@ -332,8 +106,12 @@ private fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> Un
         .onGloballyPositioned { onScreen = !it.boundsInWindow().isEmpty }, Alignment.Center) {
         when {
             !LocalTabVisible.current -> Box(Modifier.fillMaxWidth().height(116.dp)) { AnalogMeter { null } }
-            !available -> TextButton(lab) { Text("Permitir medidor no Audio Lab") }
-            session.id <= 0 -> Text("Medidor indisponível")
+            !available || session.id <= 0 -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(82.dp)) { AnalogMeter { null } }
+                if (!available) TextButton(lab) {
+                    Text("Permitir medidor no Audio Lab", textAlign = TextAlign.Center)
+                } else Text("Medidor indisponível", Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall)
+            }
             !state.advancing || !visible -> Box(Modifier.fillMaxWidth().height(116.dp)) { AnalogMeter { null } }
             visible -> Box(Modifier.fillMaxWidth().height(116.dp)) {
                 LiveCanvas(session.id, remember { AudioLabSettings(style = LabStyle.PULSE, glow = 0) },
@@ -344,7 +122,7 @@ private fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> Un
 }
 
 @Composable
-private fun TuningDial(player: Playback, state: PlaybackState) {
+internal fun TuningDial(player: Playback, state: PlaybackState) {
     val duration = state.duration
     if (duration <= 0L) return
     val id = state.current?.id
@@ -363,12 +141,15 @@ internal fun RackDial(
     title: String, value: Float, label: (Float) -> String, commit: (Float) -> Unit
 ) {
     var drag by remember { mutableStateOf<Float?>(null) }
-    val level = drag ?: value
+    val level = (drag ?: value).coerceIn(0f, 1f)
     val latest by rememberUpdatedState(commit)
+    val input by rememberUpdatedState(level)
     val c = MaterialTheme.colorScheme
-    Box(Modifier.size(92.dp).semantics {
+    val readout = label(level)
+    val below = LocalDensity.current.fontScale > 1.22f || readout.length > 7
+    Column(Modifier.width(92.dp).semantics(mergeDescendants = true) {
         contentDescription = title
-        stateDescription = label(level)
+        stateDescription = readout
         progressBarRangeInfo = ProgressBarRangeInfo(level, 0f..1f)
         setProgress { latest(it.coerceIn(0f, 1f)); true }
     }.pointerInput(Unit) {
@@ -377,33 +158,63 @@ internal fun RackDial(
             drag = null
         }) { change, _ ->
             change.consume()
-            val angle = atan2(change.position.x - size.width / 2f, size.height / 2f - change.position.y)
-            val target = (.5f + angle / 4.71f).coerceIn(0f, 1f)
-            // The unused arc between the two stops must not jump from maximum to minimum.
-            if (kotlin.math.abs(target - (drag ?: target)) < .8f) drag = target
+            val midpoint = Offset(size.width * .5f, size.width * .5f)
+            val from = change.previousPosition - midpoint
+            val to = change.position - midpoint
+            if (minOf(from.getDistance(), to.getDistance()) > size.width * .09f) {
+                // Relative travel, including crossing the 6 o'clock seam. Never
+                // jump levels just because a finger landed far from the pointer.
+                val angular = atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y)
+                drag = ((drag ?: input) + angular / 4.712389f).coerceIn(0f, 1f)
+            }
         }
-    }, Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Brush.sweepGradient(listOf(Color.Gray, Color(0xFF272829), Color.LightGray, Color(0xFF17191B), Color.Gray)))
-            drawCircle(Color(0xFF202024), size.minDimension * .415f)
-            repeat(19) { i ->
-                rotate(-135f + 15f * i) {
-                    drawLine(c.onSurface, Offset(center.x, 0f), Offset(center.x, 4.dp.toPx()), 1.dp.toPx())
+    }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(92.dp).drawWithCache {
+            val r = size.minDimension * .5f
+            val unit = 1.dp.toPx()
+            val edge = Brush.sweepGradient(listOf(Color(0xFF393732), Color(0xFFC5BFB1), Color(0xFF403F3C),
+                Color(0xFFECE6D7), Color(0xFF686761), Color(0xFF393732)))
+            val cap = Brush.radialGradient(listOf(Color(0xFF4C4A48), Color(0xFF242321), Color(0xFF100F0F)),
+                Offset(size.width * .5f - .22f * r, size.height * .5f - .34f * r), (r * 1.15f).coerceAtLeast(1f))
+            onDrawBehind {
+                drawCircle(Color(0xFF171614), r)
+                drawCircle(edge, r * .845f)
+                repeat(56) { i -> rotate(i * 360f / 56f) {
+                    drawLine(Color.Black.copy(.4f), center - Offset(0f, r * .84f),
+                        center - Offset(0f, r * .76f), unit)
+                } }
+                drawCircle(cap, r * .755f)
+                drawCircle(Color.White.copy(.22f), r * .715f, style = Stroke(unit * .55f))
+                repeat(19) { i ->
+                    rotate(-135f + 15f * i) {
+                        drawLine(c.onSurfaceVariant, center - Offset(0f, r * .97f),
+                            center - Offset(0f, r * if (i % 3 == 0) .86f else .91f), unit)
+                    }
                 }
             }
-            drawArc(c.primary, 135f, level * 270f, false, style = Stroke(3.dp.toPx()))
-            rotate(-135f + 270f * level) {
-                drawLine(c.primary, Offset(center.x, 4.dp.toPx()), Offset(center.x, 14.dp.toPx()), 3.dp.toPx())
+        }, Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val r = size.minDimension * .5f
+                val d = 1.dp.toPx()
+                drawArc(c.primary, 135f, level * 270f, false, Offset(d, d),
+                    androidx.compose.ui.geometry.Size(size.width - 2*d, size.height - 2*d), style = Stroke(1.5f*d))
+                rotate(-135f + 270f * level) {
+                    drawLine(Color.Black, center - Offset(0f, r * .81f), center - Offset(0f, r * .47f), 5 * d)
+                    drawLine(Phosphor, center - Offset(0f, r * .79f), center - Offset(0f, r * .48f), 2 * d)
+                }
             }
+            if (!below) Text(readout, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center, color = Phosphor, maxLines = 1)
         }
-        Text(label(level), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+        if (below) Text(readout, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun DeckKey(label: String, press: () -> Unit, previous: Boolean, enabled: Boolean) {
+internal fun DeckKey(label: String, press: () -> Unit, previous: Boolean, enabled: Boolean, small: Boolean = false) {
     val c = MaterialTheme.colorScheme
-    val size = Modifier.size(60.dp)
+    val size = Modifier.size(if (small) 48.dp else 60.dp)
     if (LocalIdentity.current == CASSETTE) {
         DeckSwitch(size, false, enabled, press) {
             Icon(if (previous) Icons.Rounded.SkipPrevious else Icons.Rounded.SkipNext, label,
@@ -417,7 +228,7 @@ private fun DeckKey(label: String, press: () -> Unit, previous: Boolean, enabled
 }
 
 @Composable
-private fun PixelProgress(player: Playback, duration: Long) {
+internal fun PixelProgress(player: Playback, duration: Long) {
     if (duration <= 0L) return
     val position = player.position.collectAsStateWithLifecycle(player.positionMs)
     val c = MaterialTheme.colorScheme
@@ -426,7 +237,7 @@ private fun PixelProgress(player: Playback, duration: Long) {
         val step = size.width / n
         val through = (position.value.toDouble() / duration * n).roundToInt()
         repeat(n) { i ->
-            drawRect(if (i < through) c.primary else c.outlineVariant, Offset(i * step, 0f),
+            drawRect(if (i < through) c.primary else c.primary.copy(.23f), Offset(i * step, 0f),
                 androidx.compose.ui.geometry.Size(step * .75f, size.height))
         }
     }

@@ -2,7 +2,6 @@ package com.andrewdebug.astraly.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,10 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -57,7 +54,7 @@ internal fun AudioCenter(model: MusicViewModel, close: () -> Unit) {
             return@GlassSheet
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Heading("Áudio e efeitos") { IconButton(close) { Icon(Icons.Rounded.Close, "Fechar") } }
+            Heading("Áudio e efeitos") { IconButton(close) { IdentityIcon(Icons.Rounded.Close, "Fechar") } }
             val engine = when {
                 compatible -> "Compatibilidade ativa · ajustes de som suspensos"
                 original -> "A · Original, sem equalização ou normalização"
@@ -69,31 +66,55 @@ internal fun AudioCenter(model: MusicViewModel, close: () -> Unit) {
                 else -> "Aguardando reprodução"
             }
             AudioNote("Audio Engine · $engine")
-            Setting(Icons.Rounded.Headphones, "Perfis de áudio",
-                sounds.active(route)?.let { "${it.name} · alterações salvas neste perfil" } ?: "Configurações e saídas associadas",
-                Modifier.clickable { page = 2 }) { Icon(Icons.Rounded.ChevronRight, null) }
-            Toggle(Icons.Rounded.Hearing, "Modo de compatibilidade",
-                "Suspende os efeitos internos e anuncia a sessão a equalizadores externos. Mantém perfis e transições.",
-                compatible) { model.save { compatibility(it) } }
-            Setting(Icons.Rounded.Info, "Diagnóstico de áudio", "Sessão, saída, formato e erros recentes",
-                Modifier.clickable { diagnostics = true }) { Icon(Icons.Rounded.ChevronRight, null) }
-            if (!compatible && (options.equalizer || options.leveling)) {
-                Choices(listOf(true, false), original, { if (it) "A · Original" else "B · Com efeitos" }) {
-                    model.playback.compareOriginal.value = it
+            val routes: @Composable () -> Unit = {
+                Setting(Icons.Rounded.Headphones, "Perfis de áudio",
+                    sounds.active(route)?.let { "${it.name} · alterações salvas neste perfil" } ?: "Configurações e saídas associadas",
+                    Modifier.clickable { page = 2 }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+                Toggle(Icons.Rounded.Hearing, "Modo de compatibilidade",
+                    "Suspende os efeitos internos e anuncia a sessão a equalizadores externos. Mantém perfis e transições.",
+                    compatible) { model.save { compatibility(it) } }
+                Setting(Icons.Rounded.Info, "Diagnóstico de áudio", "Sessão, saída, formato e erros recentes",
+                    Modifier.clickable { diagnostics = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            }
+            val reference: @Composable () -> Unit = {
+                if (!compatible && (options.equalizer || options.leveling)) {
+                    Choices(listOf(true, false), original, { if (it) "A · Original" else "B · Com efeitos" }) {
+                        model.playback.compareOriginal.value = it
+                    }
                 }
             }
-            QuickPresets(model, sounds, options) { page = 1 }
-            EchoControls(model, options, expanded = true)
-            SettingsSection("Compatibilidade")
-            AudioNote("Os efeitos usam a sessão de áudio do Android. A saída e o aparelho determinam o suporte. " +
-                "Se o efeito falhar, a reprodução segue sem processamento.")
-            if (status.output == Output.EQUALIZER) {
-                AudioNote("A curva é adaptada às bandas da saída. Sem limitador, " +
-                    "o ganho é limitado à atenuação e o reforço é relativo. Não há compressão nesta saída.")
+            val notes: @Composable () -> Unit = {
+                SettingsSection("Compatibilidade")
+                AudioNote("Os efeitos usam a sessão de áudio do Android. A saída e o aparelho determinam o suporte. " +
+                    "Se o efeito falhar, a reprodução segue sem processamento.")
+                if (status.output == Output.EQUALIZER) {
+                    AudioNote("A curva é adaptada às bandas da saída. Sem limitador, " +
+                        "o ganho é limitado à atenuação e o reforço é relativo. Não há compressão nesta saída.")
+                }
+                TextButton({ confirm = true }, Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
+                    IdentityIcon(Icons.Rounded.Restore, null)
+                    Text("Restaurar configurações de áudio", Modifier.padding(start = 8.dp))
+                }
             }
-            TextButton({ confirm = true }, Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
-                Icon(Icons.Rounded.Restore, null)
-                Text("Restaurar configurações de áudio", Modifier.padding(start = 8.dp))
+            if (LocalIdentity.current == Identity.NEBULA) {
+                routes()
+                reference()
+                QuickPresets(model, sounds, options) { page = 1 }
+                EchoControls(model, options, expanded = true)
+                notes()
+            } else {
+                reference()
+                StudioBook(listOf("Timbre", "Transições", "Volume", "Saída")) { area ->
+                    when (area) {
+                        0 -> {
+                            QuickPresets(model, sounds, options) { page = 1 }
+                            ToneControls(model, options, expanded = true)
+                        }
+                        1 -> TransitionControls(model, options, expanded = true)
+                        2 -> LevelControls(model, options, expanded = true)
+                        3 -> { routes(); notes() }
+                    }
+                }
             }
         }
     }
@@ -111,6 +132,13 @@ internal fun AudioNote(value: String) {
 
 @Composable
 internal fun EchoControls(model: MusicViewModel, options: EchoSettings, expanded: Boolean) {
+    ToneControls(model, options, expanded)
+    TransitionControls(model, options, expanded)
+    LevelControls(model, options, expanded)
+}
+
+@Composable
+private fun ToneControls(model: MusicViewModel, options: EchoSettings, expanded: Boolean) {
     val status by model.playback.echoStatus.collectAsStateWithLifecycle()
     Toggle(Icons.Rounded.Equalizer, "Equalizador", "Ajuste a curva, a pré-amplificação e os graves.",
         options.equalizer) { model.effect { copy(equalizer = it) } }
@@ -128,6 +156,11 @@ internal fun EchoControls(model: MusicViewModel, options: EchoSettings, expanded
             }
         }
     }
+}
+
+@Composable
+private fun TransitionControls(model: MusicViewModel, options: EchoSettings, expanded: Boolean) {
+    val status by model.playback.echoStatus.collectAsStateWithLifecycle()
     Toggle(Icons.Rounded.GraphicEq, "Crossfade",
         if (status.overlapping) "Transição em andamento" else "Sobrepõe o final de uma música ao início da próxima.",
         options.crossfade) { model.effect { copy(crossfade = it) } }
@@ -158,6 +191,11 @@ internal fun EchoControls(model: MusicViewModel, options: EchoSettings, expanded
         else if (options.crossfade) "O crossfade tem prioridade onde for permitido. A preparação não garante ausência de pausas."
         else "Prepara a próxima faixa sem cortar silêncios. O resultado depende da fonte, do formato e da conexão.",
         options.gapless) { model.effect { copy(gapless = it) } }
+}
+
+@Composable
+private fun LevelControls(model: MusicViewModel, options: EchoSettings, expanded: Boolean) {
+    val status by model.playback.echoStatus.collectAsStateWithLifecycle()
     Toggle(Icons.AutoMirrored.Rounded.VolumeUp, "Normalização de volume",
         "Usa ReplayGain. Sem essa informação, pode suavizar picos com compressão dinâmica.",
         options.normalize) { model.effect { copy(normalize = it) } }
@@ -235,24 +273,8 @@ internal fun CurveEditor(curve: EqCurve, centers: List<Int>, edit: (EqCurve.() -
         TextButton({ edit { copy(gains = List(frequencies.size) { 0 }, preamp = 0, bass = 0) } }) { Text("Flat") }
     }
     AudioNote("Resposta estimada do EQ com graves, antes do pré-amplificador. Toque para selecionar.")
-    Canvas(Modifier.padding(horizontal = gutter).fillMaxWidth().height(124.dp)
-        .background(colors.surfaceContainer, MaterialTheme.shapes.large)
-        .pointerInput(centers) {
-            detectTapGestures { selected = (it.x / size.width * centers.size).toInt().coerceIn(centers.indices) }
-        }.semantics { contentDescription = "Curva estimada. ${frequency(centers[index])}, ${levels[index]} dB." }) {
-        val dx = size.width / centers.size
-        val path = Path()
-        for (i in 1..3) {
-            val y = size.height * i / 4
-            drawLine(colors.outlineVariant, Offset(0f, y), Offset(size.width, y))
-        }
-        for (i in centers.indices) {
-            val x = dx * (i + .5f)
-            val y = center.y - size.height * levels[i] / 30f
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            drawCircle(colors.primary, if (index == i) 6.dp.toPx() else 3.dp.toPx(), Offset(x, y))
-        }
-        drawPath(path, colors.primary, style = Stroke(2.dp.toPx()))
+    ResponsePlot(levels, index, "Curva estimada. ${frequency(centers[index])}, ${levels[index]} dB.") {
+        selected = it.coerceIn(centers.indices)
     }
     Choices(centers.indices.toList(), index, { frequency(centers[it]) }) { selected = it }
     key(index) {
@@ -292,13 +314,23 @@ private fun AudioSlider(label: String, value: Int, range: IntRange, unit: String
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
             Text("${draft ?: value} $unit", color = MaterialTheme.colorScheme.primary)
         }
-        Slider((draft ?: value).toFloat(), {
-            val step = it.roundToInt()
-            if (step != (draft ?: value)) {
-                draft = step
-                change(step)
+        if (LocalIdentity.current == Identity.HIFI) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), Alignment.Center) {
+                val width = (range.last - range.first).coerceAtLeast(1)
+                RackDial(label, (value - range.first).toFloat() / width,
+                    { "${range.first + (it * width).roundToInt()} $unit" }) {
+                    change(range.first + (it * width).roundToInt())
+                }
             }
-        }, Modifier.semantics { contentDescription = label }, onValueChangeFinished = { draft = null },
-            steps = range.last - range.first - 1, valueRange = range.first.toFloat()..range.last.toFloat())
+        } else {
+            InstrumentSlider((draft ?: value).toFloat(), {
+                val step = it.roundToInt()
+                if (step != (draft ?: value)) {
+                    draft = step
+                    change(step)
+                }
+            }, Modifier.semantics { contentDescription = label }, onValueChangeFinished = { draft = null },
+                steps = range.last - range.first - 1, valueRange = range.first.toFloat()..range.last.toFloat())
+        }
     }
 }

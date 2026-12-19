@@ -58,7 +58,7 @@ internal fun AudioLab(model: MusicViewModel, state: PlaybackState, track: Track,
     val session by model.playback.telemetry.session.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val motion = playerMotionEnabled()
-    val source = rememberGlassSource()
+    val source = if (LocalIdentity.current == Identity.NEBULA) rememberGlassSource() else null
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val visible = lifecycle == Lifecycle.State.RESUMED && LocalTabVisible.current &&
@@ -90,58 +90,56 @@ internal fun AudioLab(model: MusicViewModel, state: PlaybackState, track: Track,
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.matchParentSize().glassSource(source, colors.background)
                 .playerBackground(artwork, black, motion))
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            LabStage(full, heading = {
                 Row(Modifier.widthIn(max = 820.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (!full) IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
+                    if (!full) IconButton(close) { IdentityIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
                     PlayerArtwork(track, artwork, false, motion, Modifier.size(if (full) 32.dp else 44.dp))
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         PlayerTitle(track.title, MaterialTheme.typography.titleMedium, motion)
                         if (!full) PlayerTitle(track.artist,
                             MaterialTheme.typography.bodyMedium.copy(color = colors.onSurfaceVariant), motion)
                     }
-                    if (!full) IconButton({ customize = true }) { Icon(Icons.Rounded.Tune, "Personalizar visualizador") }
+                    if (!full) IconButton({ customize = true }) { IdentityIcon(Icons.Rounded.Tune, "Personalizar visualizador") }
                     IconButton({ full = !full }) {
-                        if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
-                        else Icon(Icons.Rounded.Fullscreen, "Tela cheia")
+                        if (full) IdentityIcon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
+                        else IdentityIcon(Icons.Rounded.Fullscreen, "Tela cheia")
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-                    when {
-                        !allowed -> LabNotice("O Android pede acesso ao microfone para ler a forma de onda e as frequências da música. " +
-                            "O Astraly usa só a sua sessão de reprodução. Não liga o microfone, grava ou envia áudio.") {
-                            Button({ asked = true; permissionRequest.launch(permission) }) { Text("Permitir visualização") }
-                            if (asked) TextButton({
-                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                            }) { Text("Abrir permissões do app") }
-                        }
-                        !state.advancing -> LabNotice(when {
-                            state.failed -> "Falha na reprodução"
-                            state.buffering -> "Carregando áudio"
-                            else -> "Reprodução pausada"
-                        }) { if (full) PlayButton(model.playback, state) }
-                        session.id <= 0 -> LabNotice("Saída sem sessão de áudio disponível.")
-                        visible -> LiveCanvas(session.id, options, primary, secondary)
+            }, display = {
+                when {
+                    !allowed -> LabNotice("O Android pede acesso ao microfone para ler a forma de onda e as frequências da música. " +
+                        "O Astraly usa só a sua sessão de reprodução. Não liga o microfone, grava ou envia áudio.") {
+                        Button({ asked = true; permissionRequest.launch(permission) }) { Text("Permitir visualização") }
+                        if (asked) TextButton({
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        }) { Text("Abrir permissões do app") }
                     }
+                    !state.advancing -> LabNotice(when {
+                        state.failed -> "Falha na reprodução"
+                        state.buffering -> "Carregando áudio"
+                        else -> "Reprodução pausada"
+                    }) { if (full) PlayButton(model.playback, state) }
+                    session.id <= 0 -> LabNotice("Saída sem sessão de áudio disponível.")
+                    visible -> LiveCanvas(session.id, options, primary, secondary)
                 }
-                if (!full) {
+            }, modes = {
+                val entries = LabStyle.entries
+                if (LocalIdentity.current == Identity.NEBULA) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LabStyle.entries.forEach { choice ->
+                        entries.forEach { choice ->
                             FilterChip(style == choice, { model.save { editVisualizer { copy(style = choice) } } },
                                 label = { Text(choice.label) }, shape = CircleShape)
                         }
                     }
-                    if (allowed) GlassPanel(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(bottom = 4.dp),
-                        MaterialTheme.shapes.extraLarge, raised = true) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            IconButton({ model.playback.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
-                            PlayButton(model.playback, state)
-                            IconButton({ model.playback.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                        }
-                    }
+                } else SectionPicker(entries.map { it.label }, entries.indexOf(style)) { i ->
+                    model.save { editVisualizer { copy(style = entries[i]) } }
                 }
-            }
+            }, keys = {
+                if (allowed) GlassPanel(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(bottom = 4.dp),
+                    MaterialTheme.shapes.extraLarge, raised = true) {
+                    ListeningControls(model.playback, state, small = true, resumeFollowing = null)
+                }
+            })
         }
         if (customize) LabPreferences(model, options) { customize = false }
     }
@@ -214,7 +212,7 @@ private fun LabPreferences(model: MusicViewModel, options: AudioLabSettings, clo
     fun update(change: AudioLabSettings.() -> AudioLabSettings) = model.save { editVisualizer(change) }
     GlassSheet(close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Heading("Audio Lab") { IconButton(close) { Icon(Icons.Rounded.Close, "Fechar") } }
+            Heading("Audio Lab") { IconButton(close) { IdentityIcon(Icons.Rounded.Close, "Fechar") } }
             SettingsSection("Cores")
             Choices(LabPalette.entries, options.palette, { it.label }) { update { copy(palette = it) } }
             if (options.palette == LabPalette.CUSTOM) {

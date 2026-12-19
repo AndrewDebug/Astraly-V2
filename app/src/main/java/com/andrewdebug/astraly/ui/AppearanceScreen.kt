@@ -11,7 +11,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,71 +47,83 @@ internal fun AppearanceScreen(model: MusicViewModel, back: () -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(bottom = LocalBottomSpace.current + spacing.section)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
-            Heading("Aparência", page = true)
-        }
-        SettingsSection("Tema")
-        Choices(ThemeMode.entries, value.theme, { it.label }) { model.customize { copy(theme = it) } }
-        SettingsSection("Paleta de cores")
-        PaletteGrid(value) { selected ->
-            if (selected == Palette.CUSTOM) picker = true
-            else model.customize { copy(palette = selected) }
-        }
+        ReturnStrip("Aparência", back)
+        StudioBook(listOf("Tema", "Player", "Letras", "Movimento")) { panel ->
+            when (panel) {
+                0 -> {
+                    if (LocalIdentity.current != Identity.NEBULA) {
+                        AudioNote("Tema, paleta e vidro personalizam a Nebula. As outras interfaces têm materiais próprios.")
+                        NebulaTheme(value) { InterfaceTheme(Identity.NEBULA) { PlayerSample(value) } }
+                    }
+                    SettingsSection("Tema")
+                    Choices(ThemeMode.entries, value.theme, { it.label }) { model.customize { copy(theme = it) } }
+                    SettingsSection("Paleta de cores")
+                    PaletteGrid(value) { selected ->
+                        if (selected == Palette.CUSTOM) picker = true
+                        else model.customize { copy(palette = selected) }
+                    }
 
-        SettingsSection("Liquid Glass")
-        Choices(GlassMode.entries, glass.mode, { it.label }) { selected ->
-            draft = null
-            model.customize { copy(glass = Glass(selected)) }
-        }
-        if (glass.mode != GlassMode.OFF) {
-            if (LocalGlassSource.current == null) {
-                Text("Desfoque indisponível neste dispositivo ou no modo de economia de bateria.",
-                    Modifier.padding(horizontal = spacing.gutter), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Column(Modifier.padding(horizontal = spacing.gutter)) {
-                // Preview on the real floating surfaces. Commit only at the end of the drag.
-                Adjust("Desfoque", glass.blur, 6..22, " dp",
-                    { draft = glass.copy(blur = it) }) { amount ->
-                    model.customize { copy(glass = this.glass.copy(blur = amount)) }
-                    draft = null
+                    SettingsSection("Liquid Glass")
+                    Choices(GlassMode.entries, glass.mode, { it.label }) { selected ->
+                        draft = null
+                        model.customize { copy(glass = Glass(selected)) }
+                    }
+                    if (glass.mode != GlassMode.OFF) {
+                        if (LocalIdentity.current == Identity.NEBULA && LocalGlassSource.current == null) {
+                            Text("A barra mantém a transparência sem desfoque neste dispositivo ou no modo de economia de bateria.",
+                                Modifier.padding(horizontal = spacing.gutter), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(Modifier.padding(horizontal = spacing.gutter)) {
+                            // Preview on the real floating surfaces. Commit only at the end of the drag.
+                            Adjust("Desfoque", glass.blur, 6..22, " dp",
+                                { draft = glass.copy(blur = it) }) { amount ->
+                                model.customize { copy(glass = this.glass.copy(blur = amount)) }
+                                draft = null
+                            }
+                            Adjust("Nível de transparência", glass.transparency, 16..44, "",
+                                { draft = glass.copy(transparency = it) }) { amount ->
+                                model.customize { copy(glass = this.glass.copy(transparency = amount)) }
+                                draft = null
+                            }
+                        }
+                    }
                 }
-                Adjust("Transparência", glass.transparency, 16..44, "%",
-                    { draft = glass.copy(transparency = it) }) { amount ->
-                    model.customize { copy(glass = this.glass.copy(transparency = amount)) }
-                    draft = null
+                1 -> {
+                    SettingsSection("Player")
+                    if (LocalIdentity.current == Identity.NEBULA) PlayerSample(value)
+                    Text("Fundo", Modifier.padding(start = spacing.gutter, top = spacing.medium),
+                        style = MaterialTheme.typography.titleSmall)
+                    Choices(PlayerBackdrop.entries, value.backdrop, { it.label }) {
+                        model.customize { copy(backdrop = it) }
+                    }
+                    if (value.theme == ThemeMode.AMOLED && value.backdrop == PlayerBackdrop.ART) {
+                        Text("No modo AMOLED, o fundo permanece preto.", Modifier.padding(horizontal = spacing.gutter),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Toggle(Icons.Rounded.GraphicEq, "Barra de progresso", if (value.waves) "Ondulada" else "Tradicional",
+                        value.waves) { model.customize { copy(waves = it) } }
+                    Toggle(Icons.Rounded.Swipe, "Gestos na capa", "Trocar de faixa e minimizar", value.gestures) {
+                        model.customize { copy(gestures = it) }
+                    }
+                    Toggle(Icons.Rounded.Vibration, "Feedback tátil", "Vibração nos controles", value.haptics) {
+                        model.customize { copy(haptics = it) }
+                    }
+                    Toggle(Icons.Rounded.Info, "Codec e bitrate", "Mostrar a qualidade em reprodução", value.codec) {
+                        model.customize { copy(codec = it) }
+                    }
+                }
+                2 -> {
+                    LyricsSettings(model, value.lyrics)
+                }
+                3 -> {
+                    SettingsSection("Animações")
+                    Choices(Motion.entries, value.motion, { it.label }) { model.customize { copy(motion = it) } }
                 }
             }
         }
-        SettingsSection("Player")
-        PlayerSample(value)
-        Text("Fundo", Modifier.padding(start = spacing.gutter, top = spacing.medium),
-            style = MaterialTheme.typography.titleSmall)
-        Choices(PlayerBackdrop.entries, value.backdrop, { it.label }) {
-            model.customize { copy(backdrop = it) }
-        }
-        if (value.theme == ThemeMode.AMOLED && value.backdrop == PlayerBackdrop.ART) {
-            Text("No modo AMOLED, o fundo permanece preto.", Modifier.padding(horizontal = spacing.gutter),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Toggle(Icons.Rounded.GraphicEq, "Barra de progresso", if (value.waves) "Ondulada" else "Tradicional",
-            value.waves) { model.customize { copy(waves = it) } }
-        Toggle(Icons.Rounded.Swipe, "Gestos na capa", "Trocar de faixa e minimizar", value.gestures) {
-            model.customize { copy(gestures = it) }
-        }
-        Toggle(Icons.Rounded.Vibration, "Feedback tátil", "Vibração nos controles", value.haptics) {
-            model.customize { copy(haptics = it) }
-        }
-        Toggle(Icons.Rounded.Info, "Codec e bitrate", "Mostrar a qualidade em reprodução", value.codec) {
-            model.customize { copy(codec = it) }
-        }
-
-        LyricsSettings(model, value.lyrics)
-        SettingsSection("Animações")
-        Choices(Motion.entries, value.motion, { it.label }) { model.customize { copy(motion = it) } }
         TextButton({ reset = true }, Modifier.align(Alignment.CenterHorizontally).padding(top = spacing.large)) {
-            Icon(Icons.Rounded.Restore, null)
+            IdentityIcon(Icons.Rounded.Restore, null)
             Spacer(Modifier.width(spacing.small))
             Text("Restaurar aparência original")
         }
@@ -201,13 +212,17 @@ private fun LyricsSettings(model: MusicViewModel, style: LyricsStyle) {
 @Composable
 internal fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: Boolean, change: (Boolean) -> Unit) {
     Setting(icon, title, subtitle, Modifier.toggleable(checked, role = Role.Switch, onValueChange = change)) {
-        Switch(checked, onCheckedChange = null)
+        StudioSwitch(checked, onCheckedChange = null)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> Choices(options: List<T>, selected: T, name: (T) -> String, choose: (T) -> Unit) {
+    if (LocalIdentity.current != Identity.NEBULA) {
+        StudioChoices(options.map(name), options.indexOf(selected)) { choose(options[it]) }
+        return
+    }
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -240,7 +255,7 @@ internal fun PaletteGrid(value: Appearance, choose: (Palette) -> Unit) {
                         ) {
                             Box(Modifier.size(36.dp).background(color, CircleShape), Alignment.Center) {
                                 if (selected || palette == Palette.CUSTOM) {
-                                    Icon(if (selected) Icons.Rounded.Check else Icons.Rounded.Edit, null,
+                                    IdentityIcon(if (selected) Icons.Rounded.Check else Icons.Rounded.Edit, null,
                                         Modifier.size(20.dp), tint = if (color.luminance() > .18f) Color.Black else Color.White)
                                 }
                             }
@@ -303,7 +318,7 @@ internal fun PlayerSample(value: Appearance) {
                 drawLine(colors.outlineVariant, Offset(end + 6.dp.toPx(), y), Offset(size.width, y), stroke, StrokeCap.Round)
             }
             Box(Modifier.size(40.dp).background(colors.primary, CircleShape), Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = colors.onPrimary)
+                IdentityIcon(Icons.Rounded.PlayArrow, null, tint = colors.onPrimary)
             }
         }
     }
@@ -316,10 +331,10 @@ internal fun Adjust(
 ) {
     var last by remember { mutableStateOf<Int?>(null) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
         Text("$value$unit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     }
-    Slider(value.toFloat(), {
+    InstrumentSlider(value.toFloat(), {
         val amount = it.roundToInt()
         last = amount
         change(amount)

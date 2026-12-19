@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 @Composable
 internal fun Modifier.lyricAtmosphere(artwork: PlayerArtworkState, animate: Boolean): Modifier {
-    if (!animate || LocalGlassSource.current == null) return this
+    if (!animate) return this
     val tint = animateColorAsState(artwork.tint ?: MaterialTheme.colorScheme.primary,
         tween(1100), label = "Cor da capa")
     val phase = rememberInfiniteTransition(label = "Atmosfera").animateFloat(0f, 6.283185f,

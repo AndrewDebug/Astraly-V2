@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -91,24 +90,30 @@ internal fun WeeklyPreview(model: MusicViewModel, open: (Boolean) -> Unit) {
     val result = statsResult(model, ListeningPeriod(today.minusDays(6), today), model::weeklySummary)
     val week = result?.getOrNull()
     val colors = MaterialTheme.colorScheme
+    val ui = LocalIdentity.current
+    val summary = when {
+        result == null -> "Últimos 7 dias"
+        week == null -> "Resumo indisponível"
+        week.ms > 0 -> (if (week.ms < 60000) "< 1" else "${week.ms / 60000}") +
+            " min nos últimos 7 dias" + if (week.incomplete) " · parcial" else ""
+        week.incomplete -> "Histórico sem tempo medido"
+        else -> "Ainda sem reproduções nos últimos 7 dias"
+    }
+    if (ui != Identity.NEBULA) {
+        WeekEntry(summary, week?.artist, open)
+        return
+    }
+    val surface = Modifier.clip(MaterialTheme.shapes.extraLarge)
+        .background(Brush.linearGradient(listOf(colors.primary.copy(.15f), colors.surfaceContainer)))
     Column(Modifier.padding(horizontal = LocalSpacing.current.gutter).fillMaxWidth()
-        .clip(MaterialTheme.shapes.extraLarge).background(Brush.linearGradient(listOf(
-            colors.primary.copy(alpha = .15f), colors.surfaceContainer)))
-        .clickable(onClickLabel = "Abrir estatísticas") { open(false) }.padding(18.dp)) {
+        .then(surface).clickable(onClickLabel = "Abrir estatísticas") { open(false) }.padding(15.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AstralyStar(Modifier.size(22.dp))
             Text("Seu universo musical", Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.titleMedium)
-            Icon(Icons.Rounded.ChevronRight, null)
+            IdentityIcon(Icons.Rounded.ChevronRight, null)
         }
         Spacer(Modifier.height(12.dp))
-        Text(when {
-            result == null -> "Últimos 7 dias"
-            week == null -> "Resumo indisponível"
-            week.ms > 0 -> (if (week.ms < 60000) "< 1" else "${week.ms / 60000}") +
-                " min nos últimos 7 dias" + if (week.incomplete) " · parcial" else ""
-            week.incomplete -> "Histórico sem tempo medido"
-            else -> "Ainda sem reproduções nos últimos 7 dias"
-        }, color = colors.primary, style = MaterialTheme.typography.titleLarge)
+        Text(summary, color = colors.primary, style = MaterialTheme.typography.titleLarge)
         week?.artist?.let { Text("Artista em destaque · $it", maxLines = 2, overflow = TextOverflow.Ellipsis) }
         TextButton({ open(true) }, Modifier.align(Alignment.End)) { Text("Astraly Recap  →") }
     }
@@ -159,10 +164,8 @@ internal fun StatisticsScreen(model: MusicViewModel, recapFirst: Boolean, back: 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
-                Text("Seu universo musical", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                IconButton({ privacy = true }) { Icon(Icons.Rounded.Lock, "Privacidade e armazenamento") }
+            ReturnStrip("Seu universo musical", back) {
+                IconButton({ privacy = true }) { IdentityIcon(Icons.Rounded.Lock, "Privacidade e armazenamento") }
             }
             if (!enabled) Text("Registro de estatísticas pausado", Modifier.padding(horizontal = gutter), color = colors.primary)
         }
@@ -184,10 +187,10 @@ internal fun StatisticsScreen(model: MusicViewModel, recapFirst: Boolean, back: 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 val calendar = filter == 3 || filter == 4
                 if (calendar) IconButton({ shift++ }, enabled = period.start!!.year > 1970 || filter == 3 && month.monthValue > 1) {
-                    Icon(Icons.Rounded.ChevronLeft, "Período anterior")
+                    IdentityIcon(Icons.Rounded.ChevronLeft, "Período anterior")
                 }
                 Text(period.label, Modifier.weight(1f, fill = false).padding(horizontal = gutter), style = MaterialTheme.typography.labelLarge)
-                if (calendar) IconButton({ shift-- }, enabled = shift > 0) { Icon(Icons.Rounded.ChevronRight, "Próximo período") }
+                if (calendar) IconButton({ shift-- }, enabled = shift > 0) { IdentityIcon(Icons.Rounded.ChevronRight, "Próximo período") }
             }
         }
         when {
@@ -210,30 +213,19 @@ internal fun StatisticsScreen(model: MusicViewModel, recapFirst: Boolean, back: 
                 if (ranking.isEmpty()) item { Empty("Sem metadados para este ranking.") }
                 if (category == 0) item {
                     FilledTonalButton({ model.saveRanking(report, limits[limit]) }, Modifier.padding(horizontal = gutter)) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
+                        IdentityIcon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
                         Text("Salvar ranking como playlist", Modifier.padding(start = 8.dp))
                     }
                 }
                 itemsIndexed(ranking) { index, row ->
                     val song = row.track
-                    Row(Modifier.fillMaxWidth().clickable {
+                    RankedEntry(index, row, category) {
                         when (category) {
                             0 -> model.playback.playNow(song)
                             1 -> open(song.artistRoute())
                             else -> song.albumId?.let { open(CatalogRoute(it, song.album ?: "Álbum", true,
                                 song.cover, song.artist, song.artistId)) } ?: run { model.messages.tryEmit("Álbum sem link no catálogo") }
                         }
-                    }.padding(horizontal = gutter, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("${index + 1}", color = colors.primary, style = MaterialTheme.typography.titleLarge)
-                        Cover(song, Modifier.size(54.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(row.title(category), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (category != 1) Text(song.artist, style = MaterialTheme.typography.bodySmall)
-                            Text("${row.plays}× · ${listeningTime(row.ms)}" + if (row.legacy > 0) " (parcial)" else "",
-                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Icon(if (category == 0) Icons.Rounded.PlayArrow else Icons.Rounded.ChevronRight, null)
                     }
                 }
             }
@@ -259,6 +251,10 @@ internal fun MusicViewModel.saveRanking(report: MusicReport, count: Int) = save 
 
 @Composable
 private fun ListeningSummary(data: MusicReport, open: () -> Unit) {
+    if (LocalIdentity.current != Identity.NEBULA) {
+        ListeningLedger(data, open)
+        return
+    }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.padding(horizontal = LocalSpacing.current.gutter).fillMaxWidth()
         .clip(MaterialTheme.shapes.extraLarge)
@@ -296,7 +292,7 @@ private fun StatisticsPrivacy(model: MusicViewModel, enabled: Boolean, close: ()
                 Modifier.padding(horizontal = LocalSpacing.current.gutter))
             Setting(Icons.Rounded.Equalizer, "Registrar estatísticas", "Somente neste dispositivo",
                 Modifier.toggleable(enabled, role = Role.Switch) { model.save { recordStatistics(it) } }) {
-                Switch(enabled, null)
+                StudioSwitch(enabled, null)
             }
             TextButton({ confirm = true }, Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
                 Text("Limpar estatísticas", color = MaterialTheme.colorScheme.error)

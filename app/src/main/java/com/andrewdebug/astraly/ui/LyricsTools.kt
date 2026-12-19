@@ -3,7 +3,12 @@ package com.andrewdebug.astraly.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.andrewdebug.astraly.data.LyricSource
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
+import com.andrewdebug.astraly.ui.Identity.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,14 +47,14 @@ internal fun LyricsTools(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importLyrics(query, uri)
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Opções da letra") { tool = Tool.MENU }
-        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Opções da letra") { tool = Tool.MENU }
+        .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center) {
         Text(badge ?: "Opções da letra", Modifier.weight(1f, fill = false), maxLines = 2,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
-        Icon(Icons.Rounded.Tune, "Opções da letra", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        IdentityIcon(Icons.Rounded.Tune, "Opções da letra", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
     }
     fun dismiss() { tool = null }
     if (tool == null) return
@@ -63,29 +68,36 @@ internal fun LyricsTools(
             when (tool) {
                 Tool.MENU -> {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (revision != null) DropdownMenuItem(
-                            { Text("Ajustar sincronização") }, { tool = Tool.TIME }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }
-                        )
-                        if (sources.any { it != LyricSource.LOCAL }) DropdownMenuItem({ Text("Buscar outra letra") }, { tool = Tool.SEARCH },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) })
-                        if (LyricSource.LOCAL in sources) DropdownMenuItem({ Text("Importar LRC ou TTML para esta faixa") }, {
-                            dismiss()
-                            picker.launch(arrayOf("*/*"))
-                        }, leadingIcon = { Icon(Icons.Rounded.FileOpen, null) })
                         val imported by produceState(false, query.id) { value = model.hasImport(query.id) }
-                        if (imported && !query.selection.isImport && LyricSource.LOCAL in sources)
-                            DropdownMenuItem({ Text("Usar arquivo importado") }, {
-                                model.save { chooseLyrics(query.id, -1) }
+                        val commands = buildList {
+                            if (revision != null) add(Command(Icons.Rounded.Timer, "Ajustar sincronização") { tool = Tool.TIME })
+                            if (sources.any { it != LyricSource.LOCAL }) {
+                                add(Command(Icons.Rounded.Search, "Buscar outra letra") { tool = Tool.SEARCH })
+                            }
+                            if (LyricSource.LOCAL in sources) {
+                                add(Command(Icons.Rounded.FileOpen, "Importar LRC ou TTML para esta faixa") {
+                                    dismiss()
+                                    picker.launch(arrayOf("*/*"))
+                                })
+                                if (imported && !query.selection.isImport) {
+                                    add(Command(Icons.Rounded.Lyrics, "Usar arquivo importado") {
+                                        model.save { chooseLyrics(query.id, -1) }
+                                        dismiss()
+                                    })
+                                }
+                            }
+                            if (imported) add(Command(Icons.Rounded.Delete, "Excluir letra importada") {
+                                model.removeImport(query.id, refresh)
                                 dismiss()
                             })
-                        if (imported) DropdownMenuItem({ Text("Excluir letra importada") }, {
-                            model.removeImport(query.id, refresh)
-                            dismiss()
-                        })
-                        if (query.selection != 0L) DropdownMenuItem({ Text("Restaurar seleção automática") }, {
-                            model.save { chooseLyrics(query.id, 0) }
-                            dismiss()
-                        })
+                            if (query.selection != 0L) add(Command(Icons.Rounded.Restore, "Restaurar seleção automática") {
+                                model.save { chooseLyrics(query.id, 0) }
+                                dismiss()
+                            })
+                        }
+                        if (commands.isEmpty()) {
+                            Vacant("Ative um fornecedor de letras nos Ajustes para buscar ou importar uma letra.", null)
+                        } else ActionBoard(commands, Modifier.padding(10.dp))
                     }
                 }
                 Tool.TIME -> if (revision != null) {
@@ -127,13 +139,27 @@ private fun Calibration(ms: Int, change: (Int) -> Unit, save: (Int) -> Unit) {
             ms < 0 -> "Atrasada em $seconds"
             else -> "Sincronização original"
         }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Slider(ms / 100f, { set(it.roundToInt() * 100, false) },
+        InstrumentSlider(ms / 100f, { set(it.roundToInt() * 100, false) },
             Modifier.semantics { contentDescription = "Ajuste em décimos de segundo" },
             valueRange = -100f..100f, steps = 199, onValueChangeFinished = ::commit)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf(-1000 to "−1 s", -100 to "−0,1 s", 100 to "+0,1 s", 1000 to "+1 s").forEach { (step, label) ->
-                OutlinedButton({ set(ms + step, true) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text(label)
+                val tap = { set(ms + step, true) }
+                val key = Modifier.widthIn(min = 58.dp).heightIn(min = 48.dp)
+                when (LocalIdentity.current) {
+                    CASSETTE -> DeckSwitch(key.padding(2.dp), false, true, tap) { Text(label) }
+                    PIXEL -> Box(key.clickable(onClick = tap).background(LcdInk).padding(6.dp), Alignment.Center) {
+                        DotLabel(label.replace("−", "-"), scale = 1.5.sp)
+                    }
+                    HIFI -> SelectorButton(false, tap, Modifier.width(72.dp)) { Text(label) }
+                    VAPOR -> Box(key.windowFrame().clickable(onClick = tap).padding(6.dp), Alignment.Center) {
+                        Text(label, color = Lagoon)
+                    }
+                    MONOLITH -> TextButton(tap, key) { Text(label) }
+                    MOSAIC -> FilledTonalButton(tap, key, contentPadding = PaddingValues(horizontal = 9.dp)) { Text(label) }
+                    AURORA, NEBULA -> OutlinedButton(tap, key, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text(label)
+                    }
                 }
             }
         }
@@ -155,37 +181,53 @@ private fun Alternatives(model: MusicViewModel, query: LyricsQuery, sources: Set
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    Heading("Buscar outra letra")
-    Text("${query.artist} • ${time(query.seconds * 1000L)}",
-        Modifier.padding(horizontal = LocalSpacing.current.gutter), style = MaterialTheme.typography.bodyMedium)
-    TextButton({ choose(0) }, Modifier.padding(horizontal = 12.dp)) {
-        Text(if (query.selection == 0L) "Seleção automática ativa" else "Restaurar seleção automática")
-    }
-    when {
-        failed -> Empty("Não foi possível consultar as fontes selecionadas.") { attempt++ }
-        records == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        records.isNullOrEmpty() -> Empty("Nenhuma outra letra encontrada.")
-        else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-            items(records.orEmpty(), key = { it.selection }) { option ->
+    // Keep source selection and the automatic reset reachable with a short
+    // window or large text. Only the list scrolls, including its heading.
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+        item {
+            Heading("Buscar outra letra")
+            Text("${query.artist} • ${time(query.seconds * 1000L)}",
+                Modifier.padding(horizontal = LocalSpacing.current.gutter), style = MaterialTheme.typography.bodyMedium)
+            TextButton({ choose(0) }, Modifier.padding(horizontal = 12.dp)) {
+                Text(if (query.selection == 0L) "Seleção automática ativa" else "Restaurar seleção automática")
+            }
+        }
+        when {
+            failed -> item { Empty("Não foi possível consultar as fontes selecionadas.") { attempt++ } }
+            records == null -> item {
+                if (LocalIdentity.current == NEBULA) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else EditionSkeleton(Modifier.fillMaxWidth())
+            }
+            records.isNullOrEmpty() -> item { Empty("Nenhuma outra letra encontrada.") }
+            else -> items(records.orEmpty(), key = { it.selection }) { option ->
                 val record = option.record
                 val compatible = option.compatible
                 val current = option.source == activeSource && record.id == activeId
+                val checked = current || activeId == null && option.selection == query.selection
                 val type = listOfNotNull(option.source.title, syncLabel(option.detail),
                     record.duration.takeIf { it > 0 }?.let { time((it * 1000).toLong()) }).joinToString(" · ")
-                ListItem(
+                val detail = listOf(record.artistName, record.albumName).filter(String::isNotBlank).joinToString(" • ") +
+                    "\n$type" + when {
+                        current -> " • Em uso"
+                        compatible -> ""
+                        else -> " • Gravação incompatível"
+                    }
+                val key = Modifier.selectable(checked, enabled = compatible, role = Role.RadioButton) {
+                    choose(option.selection)
+                }
+                if (LocalIdentity.current == NEBULA) ListItem(
                     headlineContent = { Text(record.trackName) },
-                    supportingContent = {
-                        Text(listOf(record.artistName, record.albumName).filter(String::isNotBlank).joinToString(" • ") +
-                            "\n$type" +
-                            when {
-                                current -> " • Em uso"
-                                compatible -> ""
-                                else -> " • Gravação incompatível"
-                            })
-                    },
-                    trailingContent = { RadioButton(current || activeId == null && option.selection == query.selection, null, enabled = compatible) },
-                    modifier = Modifier.clickable(enabled = compatible) { choose(option.selection) }
-                )
+                    supportingContent = { Text(detail) },
+                    trailingContent = { RadioButton(checked, null, enabled = compatible) },
+                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                    modifier = key
+                ) else EditionSetting(Icons.Rounded.Lyrics, record.trackName, detail, key) {
+                    when (LocalIdentity.current) {
+                        HIFI -> Pilot(checked)
+                        PIXEL -> DotSymbol(if (checked) Sprite.CHECK else Sprite.BOX)
+                        else -> if (checked) Icon(Icons.Rounded.Check, null)
+                    }
+                }
             }
         }
     }

@@ -2,8 +2,12 @@ package com.andrewdebug.astraly.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -71,29 +75,40 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
     }
     BackHandler(LocalTabVisible.current && selecting) { finish() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ if (selecting) finish() else back() }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar")
-            }
-            Text(if (selecting) "${chosen.size}" else if (row.smart) "Inteligente" else "Playlist",
-                Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        val tools: @Composable () -> Unit = {
             if (selecting) {
-                IconButton({ selected = selected + rows.map { it.id } }) { Icon(Icons.Rounded.SelectAll, "Selecionar visíveis") }
+                IconButton({ selected = selected + rows.map { it.id } }) { IdentityIcon(Icons.Rounded.SelectAll, "Selecionar visíveis") }
                 IconButton({ enqueue(chosen); finish() }, enabled = chosen.isNotEmpty()) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Adicionar à fila")
+                    IdentityIcon(Icons.AutoMirrored.Rounded.QueueMusic, "Adicionar à fila")
                 }
                 IconButton({ tool = PlaylistTool.COPY }, enabled = chosen.isNotEmpty()) {
-                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar a outra playlist")
+                    IdentityIcon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar a outra playlist")
                 }
                 if (!row.smart) IconButton({
                     val ids = selected
                     model.save { removeSongs(name, ids) }
                     finish()
-                }, enabled = chosen.isNotEmpty()) { Icon(Icons.Rounded.RemoveCircleOutline, "Remover selecionadas") }
+                }, enabled = chosen.isNotEmpty()) { IdentityIcon(Icons.Rounded.RemoveCircleOutline, "Remover selecionadas") }
             } else {
-                IconButton({ selecting = true }, enabled = tracks.isNotEmpty()) { Icon(Icons.Rounded.Checklist, "Selecionar músicas") }
-                if (!row.smart) IconButton({ tool = PlaylistTool.ADD }) { Icon(Icons.Rounded.Add, "Adicionar músicas") }
-                IconButton({ tool = PlaylistTool.ACTIONS }) { Icon(Icons.Rounded.MoreVert, "Ações da playlist") }
+                IconButton({ selecting = true }, enabled = tracks.isNotEmpty()) { IdentityIcon(Icons.Rounded.Checklist, "Selecionar músicas") }
+                if (!row.smart) IconButton({ tool = PlaylistTool.ADD }) { IdentityIcon(Icons.Rounded.Add, "Adicionar músicas") }
+                IconButton({ tool = PlaylistTool.ACTIONS }) { IdentityIcon(Icons.Rounded.MoreVert, "Ações da playlist") }
+            }
+        }
+        val currentTitle = if (selecting) "${chosen.size} selecionadas" else if (row.smart) "Inteligente" else "Playlist"
+        val leave: () -> Unit = { if (selecting) finish() else back() }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val dense = maxWidth < (if (selecting) 410.dp else 320.dp) *
+                androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+            Column(Modifier.fillMaxWidth()) {
+                if (!dense) ReturnStrip(currentTitle, leave, tools)
+                else {
+                    Row(Modifier.fillMaxWidth().housing(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(leave) { IdentityIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+                        Text(currentTitle, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) { tools() }
+                }
             }
         }
         val scope = rememberCoroutineScope()
@@ -117,14 +132,11 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     RecordLayout(art = { PlaylistArt(row, it) }, info = metadata)
-                    if (tracks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                        PlayAllButton { model.playback.playAll(tracks) }
-                        IconButton({ model.playback.playAll(tracks.shuffled()) }) { Icon(Icons.Rounded.Shuffle, "Aleatória") }
-                        IconButton({ enqueue(tracks) }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Adicionar à fila") }
+                    if (tracks.isNotEmpty()) CollectionTransport(true, play = { model.playback.playAll(tracks) },
+                        mix = { model.playback.playAll(tracks.shuffled()) }) { enqueue(tracks) }
+                    CollectionFilter(search, { search = it }, "Buscar na playlist") {
+                        IconButton({ tool = PlaylistTool.SORT }) { IdentityIcon(Icons.AutoMirrored.Rounded.Sort, "Ordenar") }
                     }
-                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("Buscar na playlist") }, shape = MaterialTheme.shapes.large,
-                        trailingIcon = { IconButton({ tool = PlaylistTool.SORT }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Ordenar") } })
                     if (order != null) TextButton({ order = null }) { Text("${order?.label} • Restaurar ordem") }
                 }
             }
@@ -137,53 +149,67 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
                 val dragging = held == song.id
                 var menu by remember { mutableStateOf(false) }
                 fun play() = model.playback.playAll(rows, i)
+                val ui = LocalIdentity.current
                 Row(Modifier.fillMaxWidth().zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer { translationY = if (dragging) shift else 0f }
-                    .clickable { if (selecting) toggle(song) else play() }
+                    .then(queueSurface(ui, i))
+                    .then(if (selecting) Modifier.toggleable(song.id in selected, role = Role.Checkbox) { toggle(song) }
+                        else Modifier.clickable { play() })
                     .heightIn(min = 68.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (selecting) Checkbox(song.id in selected, null, Modifier.padding(end = 12.dp))
-                    Cover(song, Modifier.size(46.dp))
-                    SongLabel(song.title, song.artist, Modifier.weight(1f).padding(horizontal = 10.dp), song.takeUnless { selecting })
-                    if (!selecting) IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Ações da música") }
-                    if (manual) Box(Modifier.size(48.dp).semantics {
-                        fun step(delta: Int): Boolean {
-                            val ids = rows.map { it.id }.toMutableList()
-                            ids.add(i + delta, ids.removeAt(i))
-                            model.save { reorder(name, ids) }
-                            return true
-                        }
-                        customActions = buildList {
-                            if (i > 0) add(CustomAccessibilityAction("Mover para cima") { step(-1) })
-                            if (i < rows.lastIndex) add(CustomAccessibilityAction("Mover para baixo") { step(1) })
-                        }
-                    }.pointerInput(song.id, filtered, name) {
-                        detectVerticalDragGestures(
-                            onDragStart = { held = song.id; shift = 0f },
-                            onDragCancel = { held = null; rows = filtered },
-                            onDragEnd = {
-                                val ids = rows.map { it.id }
-                                held = null
+                    if (selecting) {
+                        if (ui == Identity.PIXEL) DotSymbol(if (song.id in selected) Sprite.CHECK else Sprite.BOX,
+                            modifier = Modifier.padding(end = 8.dp))
+                        else Checkbox(song.id in selected, null, Modifier.padding(end = 12.dp))
+                    }
+                    val controls: @Composable RowScope.() -> Unit = {
+                        if (!selecting) IconButton({ menu = true }) { IdentityIcon(Icons.Rounded.MoreVert, "Ações da música") }
+                        if (manual) Box(Modifier.size(48.dp).semantics {
+                            fun step(delta: Int): Boolean {
+                                val ids = rows.map { it.id }.toMutableList()
+                                ids.add(i + delta, ids.removeAt(i))
                                 model.save { reorder(name, ids) }
+                                return true
                             }
-                        ) { change, dy ->
-                            change.consume()
-                            shift += dy
-                            val from = rows.indexOf(song)
-                            val to = from + if (shift > 0) 1 else -1
-                            val visible = list.layoutInfo.visibleItemsInfo
-                            val height = visible.find { it.key == song.id }?.size ?: 68.dp.roundToPx()
-                            if (from >= 0 && to in rows.indices && abs(shift) > height * .55f) {
-                                rows = rows.toMutableList().apply { add(to, removeAt(from)) }
-                                val delta = (to - from) * height.toFloat()
-                                shift -= delta
-                                if (visible.none { it.index == to + 1 }) scope.launch {
-                                    // Scroll only one row and retain the pointer anchor.
-                                    val moved = list.scrollBy(delta)
-                                    if (held == song.id) shift += moved
+                            customActions = buildList {
+                                if (i > 0) add(CustomAccessibilityAction("Mover para cima") { step(-1) })
+                                if (i < rows.lastIndex) add(CustomAccessibilityAction("Mover para baixo") { step(1) })
+                            }
+                        }.pointerInput(song.id, filtered, name) {
+                            detectVerticalDragGestures(
+                                onDragStart = { held = song.id; shift = 0f },
+                                onDragCancel = { held = null; rows = filtered },
+                                onDragEnd = {
+                                    val ids = rows.map { it.id }
+                                    held = null
+                                    model.save { reorder(name, ids) }
+                                }
+                            ) { change, dy ->
+                                change.consume()
+                                shift += dy
+                                val from = rows.indexOf(song)
+                                val to = from + if (shift > 0) 1 else -1
+                                val visible = list.layoutInfo.visibleItemsInfo
+                                val neighbor = rows.getOrNull(to)
+                                val next = visible.find { it.key == neighbor?.id }
+                                val height = next?.size ?: visible.find { it.key == song.id }?.size ?: 68.dp.roundToPx()
+                                if (from >= 0 && to in rows.indices && abs(shift) > height * .55f) {
+                                    rows = rows.toMutableList().apply { add(to, removeAt(from)) }
+                                    val delta = (to - from) * height.toFloat()
+                                    shift -= delta
+                                    if (next == null) scope.launch {
+                                        // Scroll only one row and retain the pointer anchor.
+                                        val moved = list.scrollBy(delta)
+                                        if (held == song.id) shift += moved
+                                    }
                                 }
                             }
-                        }
-                    }, Alignment.Center) { Icon(Icons.Rounded.DragHandle, "Reordenar") }
+                        }, Alignment.Center) { IdentityIcon(Icons.Rounded.DragHandle, "Reordenar") }
+                    }
+                    if (ui == Identity.NEBULA) {
+                        Cover(song, Modifier.size(46.dp))
+                        SongLabel(song.title, song.artist, Modifier.weight(1f).padding(horizontal = 10.dp), song.takeUnless { selecting })
+                        controls()
+                    } else OrderedTrack(i, song, selecting, controls)
                 }
                 if (menu) TrackActions(model, song, name.takeUnless { row.smart }, { menu = false }) { play() }
             }
@@ -192,19 +218,28 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
     fun dismiss() { tool = null }
     when (tool) {
         PlaylistTool.ACTIONS -> GlassSheet(::dismiss) {
-            Heading(name)
-            if (row.smart) DropdownMenuItem({ Text("Salvar como playlist") }, {
-                model.save {
-                    val saved = saveMix(name, tracks)
-                    model.messages.tryEmit("Playlist salva • $saved")
-                }
-                dismiss()
-            }, enabled = tracks.isNotEmpty()) else {
-                DropdownMenuItem({ Text("Editar playlist") }, { tool = PlaylistTool.EDIT })
-                DropdownMenuItem({ Text(if (row.info?.pinned == true) "Desafixar" else "Fixar no início") },
-                    { model.save { pinPlaylist(name) }; dismiss() })
-                DropdownMenuItem({ Text("Duplicar playlist") }, { model.save { duplicatePlaylist(name) }; dismiss() })
-                DropdownMenuItem({ Text("Excluir playlist") }, { tool = PlaylistTool.DELETE })
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
+                Heading(name)
+                if (row.smart) ActionBoard(listOf(
+                    Command(Icons.Rounded.Save, "Salvar como playlist", tracks.isNotEmpty()) {
+                        model.save {
+                            val saved = saveMix(name, tracks)
+                            model.messages.tryEmit("Playlist salva • $saved")
+                        }
+                        dismiss()
+                    }
+                )) else ActionBoard(listOf(
+                    Command(Icons.Rounded.Edit, "Editar playlist") { tool = PlaylistTool.EDIT },
+                    Command(Icons.Rounded.PushPin, if (row.info?.pinned == true) "Desafixar" else "Fixar no início") {
+                        model.save { pinPlaylist(name) }
+                        dismiss()
+                    },
+                    Command(Icons.Rounded.ContentCopy, "Duplicar playlist") {
+                        model.save { duplicatePlaylist(name) }
+                        dismiss()
+                    },
+                    Command(Icons.Rounded.Delete, "Excluir playlist") { tool = PlaylistTool.DELETE }
+                ))
             }
         }
         PlaylistTool.EDIT -> PlaylistEditor(model, library, name, ::dismiss) { dismiss(); rename("p$it") }
@@ -214,12 +249,10 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
             }, dismissButton = { TextButton(::dismiss) { Text("Cancelar") } })
         PlaylistTool.COPY -> PlaylistDialog(model, batch = chosen) { dismiss(); finish() }
         PlaylistTool.ADD -> AddSongs(model, library, name, ::dismiss)
-        PlaylistTool.SORT -> GlassSheet(::dismiss) {
-            Heading("Ordenar por")
-            DropdownMenuItem({ Text(if (row.smart) "Original" else "Manual") }, { order = null; dismiss() })
-            LibraryOrder.entries.filter { !row.smart || it != LibraryOrder.ADDED }.forEach { item ->
-                DropdownMenuItem({ Text(item.label) }, { order = item; dismiss() })
-            }
+        PlaylistTool.SORT -> {
+            val options = listOf(null) + LibraryOrder.entries.filter { !row.smart || it != LibraryOrder.ADDED }
+            val labels = options.map { it?.label ?: if (row.smart) "Original" else "Manual" }
+            ChoiceSheet("Ordenar por", labels, options.indexOf(order), ::dismiss) { order = options[it] }
         }
         null -> Unit
     }
@@ -237,7 +270,7 @@ private fun AddSongs(model: MusicViewModel, library: Library, name: String, dism
     val matches = remember(candidates, query) { candidates.filter { it.matches(query) } }
     GlassSheet(dismiss) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Biblioteca") })
+            CollectionFilter(query, { query = it }, "Biblioteca", Modifier.weight(1f))
             TextButton({
                 val songs = candidates.filter { it.id in ids }
                 model.save { addSongs(name, songs) }
@@ -246,10 +279,20 @@ private fun AddSongs(model: MusicViewModel, library: Library, name: String, dism
         }
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
             if (matches.isEmpty()) item { Empty("Nenhuma outra música aqui. Você também pode adicionar pela Busca.") }
-            items(matches, key = { it.id }) { song ->
-                ListItem(headlineContent = { Text(song.title) }, supportingContent = { Text(song.artist) },
-                    leadingContent = { Checkbox(song.id in ids, null) },
-                    modifier = Modifier.clickable { ids = if (song.id in ids) ids - song.id else ids + song.id })
+            itemsIndexed(matches, key = { _, song -> song.id }) { i, song ->
+                val selected = song.id in ids
+                val ui = LocalIdentity.current
+                val action = Modifier.toggleable(selected, role = Role.Checkbox) {
+                    ids = if (it) ids + song.id else ids - song.id
+                }
+                if (ui == Identity.NEBULA) ListItem(headlineContent = { Text(song.title) }, supportingContent = { Text(song.artist) },
+                    leadingContent = { Checkbox(selected, null) }, modifier = action)
+                else Row(Modifier.fillMaxWidth().then(queueSurface(ui, i)).then(action)
+                    .padding(horizontal = 10.dp).heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (ui == Identity.PIXEL) DotSymbol(if (selected) Sprite.CHECK else Sprite.BOX, modifier = Modifier.padding(end = 10.dp))
+                    else Checkbox(selected, null, Modifier.padding(end = 12.dp))
+                    OrderedTrack(i, song, selecting = true)
+                }
             }
         }
     }

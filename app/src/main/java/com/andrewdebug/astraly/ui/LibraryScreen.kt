@@ -2,6 +2,9 @@ package com.andrewdebug.astraly.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.rounded.*
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,8 +65,39 @@ fun LibraryScreen(model: MusicViewModel) {
     var sorting by remember { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(LibraryOrder.ADDED) }
     var limit by rememberSaveable(filter, order) { mutableIntStateOf(100) }
+    val directory = androidx.compose.foundation.lazy.rememberLazyListState()
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    val index = ui != Identity.NEBULA && !browsing && playlist == null && albumId == null && !searching
+    fun toIndex() { browsing = false; albumId = null; playlist = null; filter = ""; searching = false }
+    OnReselect {
+        if (ui != Identity.NEBULA) {
+            toIndex()
+            if (index) directory.scrollToItem(0)
+        }
+    }
+    BackHandler(ui != Identity.NEBULA && LocalTabVisible.current && !index) { toIndex() }
+    if (index) {
+        val icons = listOf(Icons.Rounded.OfflinePin, Icons.Rounded.Favorite, Icons.Rounded.LibraryMusic,
+            Icons.Rounded.History, Icons.Rounded.Album, Icons.Rounded.Download)
+        val offline = library.downloads
+        val favorite = library.favorites
+        val previews = listOf(offline.firstOrNull(), favorite.firstOrNull(),
+            library.playlists.values.firstNotNullOfOrNull { it.firstOrNull() }, library.history.firstOrNull(),
+            albums.firstOrNull()?.tracks?.firstOrNull(), transfers.values.firstOrNull()?.track)
+        val info = listOf(trackCount(offline.size), trackCount(favorite.size), "${library.playlists.size} pessoais",
+            "Reproduções", "${albums.size} salvos", "$count na central")
+        val sections = orderOfTabs.map { i ->
+            val song = previews[i]
+            val picture: (@Composable (Modifier) -> Unit)? = if (song != null) ({ mod -> Cover(song, mod) }) else null
+            Destination(tabs[i], icons[i], info[i], picture) { tab = i; browsing = true }
+        }
+        DestinationIndex("Biblioteca", sections, directory)
+        return
+    }
     val revision by model.historyRevision.collectAsStateWithLifecycle()
     var events by remember { mutableStateOf(emptyList<PlayEvent>()) }
+    val day = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val stamp = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     LaunchedEffect(tab, revision, filter, limit, order) {
         if (tab == 3) {
@@ -95,37 +129,63 @@ fun LibraryScreen(model: MusicViewModel) {
     }
     Column(Modifier.fillMaxSize()) {
         val header: @Composable () -> Unit = {
-            Heading("Biblioteca", page = true) {
+            val actions: @Composable () -> Unit = {
                 IconButton({ searching = !searching; filter = "" }) {
-                    Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
+                    IdentityIcon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
                 }
-                if (tab < 4 && tab != 2) IconButton({ sorting = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar") }
+                if (tab < 4 && tab != 2) IconButton({ sorting = true }) { IdentityIcon(Icons.AutoMirrored.Filled.Sort, "Ordenar") }
             }
-            if (searching) OutlinedTextField(filter, { filter = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter),
-                placeholder = { Text("Buscar nesta seção") }, shape = MaterialTheme.shapes.large)
-            Filters(orderOfTabs.map { tabs[it] }, orderOfTabs.indexOf(tab)) { tab = orderOfTabs[it]; root() }
+            if (ui == Identity.NEBULA) Heading("Biblioteca", page = true, action = actions)
+            else ReturnStrip(tabs[tab], ::toIndex, actions)
+            if (searching) CollectionFilter(filter, { filter = it }, "Buscar nesta seção",
+                Modifier.padding(horizontal = LocalSpacing.current.gutter))
+            if (ui == Identity.NEBULA) Filters(orderOfTabs.map { tabs[it] }, orderOfTabs.indexOf(tab)) { tab = orderOfTabs[it]; root() }
         }
-        val compact = ui != Identity.NEBULA &&
-            (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 600 ||
-                androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f)
+        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 600 ||
+            androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
         if (!compact) header()
         val columns = trackColumns()
         if (tab == 2) shelfState.SaveableStateProvider("playlists") {
-            if (ui == Identity.NEBULA) YouTubeLibrary(filter)
-            PlaylistShelf(model, library, shelf, filter, header = {
+            if (ui == Identity.NEBULA && !compact) YouTubeLibrary(filter)
+            PlaylistShelf(model, library, shelf, filter, compact, header = {
                 if (compact) header()
-                if (ui != Identity.NEBULA) YouTubeLibrary(filter)
+                if (ui != Identity.NEBULA || compact) YouTubeLibrary(filter)
             }) { playlist = it }
         }
         else key(tab, albumId, order) {
             // Reset the result position without recreating a focused header on each keystroke.
             val state = key(filter) { rootListState { root() } }
+            val jumpScope = rememberCoroutineScope()
+            val canIndex = ui == Identity.MONOLITH && tab in 0..1 && songs.size >= 10 && order != LibraryOrder.ADDED
+            val initials = remember(canIndex, songs, order) {
+                if (!canIndex) emptyMap() else buildMap<String, Int> {
+                    songs.forEachIndexed { i, track ->
+                        val label = when (order) {
+                            LibraryOrder.ALBUM -> track.album
+                            LibraryOrder.ARTIST -> track.artist
+                            else -> track.title
+                        }
+                        val char = label?.trim()?.firstOrNull()
+                        val token = if (char != null && char.isLetter()) char.uppercase() else "#"
+                        if (!containsKey(token)) put(token, i)
+                    }
+                }
+            }
+            if (initials.isNotEmpty() && !compact) {
+                val before = 1 + (if (tab == 0 && count > 0) 1 else 0)
+                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    items(initials.keys.toList()) { mark ->
+                        Box(Modifier.size(48.dp).clickable {
+                            jumpScope.launch { state.scrollToItem(before + initials.getValue(mark)) }
+                        }, Alignment.Center) { Text(mark, style = MaterialTheme.typography.titleMedium) }
+                    }
+                }
+            }
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 12.dp)) {
                 if (compact) item("library-header") { header() }
                 if (tab == 0 && count > 0) item {
-                    TextButton({ tab = 5 }, Modifier.padding(horizontal = 12.dp)) {
+                    TextButton({ tab = 5; browsing = true }, Modifier.padding(horizontal = 12.dp)) {
                         Text("Abrir downloads ($count)")
                     }
                 }
@@ -164,27 +224,37 @@ fun LibraryScreen(model: MusicViewModel) {
                         item {
                             album?.title?.let { title ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton({ root() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
+                                    IconButton({ root() }) { IdentityIcon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
                                     Heading(title)
                                 }
                             }
                             if (album != null) AlbumDownload(model, album)
                             if (songs.isNotEmpty()) Heading(trackCount(songs.size)) {
-                                if (tab == 3) IconButton({ confirm = true }) { Icon(Icons.Default.Delete, "Limpar histórico") }
+                                if (tab == 3) IconButton({ confirm = true }) { IdentityIcon(Icons.Default.Delete, "Limpar histórico") }
                                 PlayAllButton { model.playback.playAll(songs) }
                             }
                         }
                         if (songs.isEmpty()) item { Empty("Nenhuma música nesta seleção.") }
-                        if (columns > 1 && tab != 3) {
-                            trackGrid(model, songs, columns) { model.playback.playAll(songs, it) }
+                        if (tab != 3) {
+                            programme(ui, model, songs, columns, "library:$tab") { model.playback.playAll(songs, it) }
                         } else itemsIndexed(songs, key = { i, song -> history.getOrNull(i)?.id ?: song.id }) { index, song ->
-                            val event = history.getOrNull(index)
-                            event?.time?.let {
-                                Text(stamp.format(Date(it)), Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            CompositionLocalProvider(LocalTrackNumber provides index + 1) {
-                                TrackRow(model, song, event = event) { model.playback.playAll(songs, index) }
+                            val event = history[index]
+                            val play: () -> Unit = { model.playback.playAll(songs, index) }
+                            if (ui == Identity.NEBULA) {
+                                event.time?.let {
+                                    Text(stamp.format(Date(it)), Modifier.padding(start = LocalSpacing.current.gutter, top = 8.dp),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TrackRow(model, song, event = event, onPlay = play)
+                            } else {
+                                val recorded = event.time?.let { Date(it) }
+                                val label = recorded?.let { day.format(it) } ?: "Sem data"
+                                val previous = history.getOrNull(index - 1)?.time?.let { day.format(Date(it)) } ?: "Sem data"
+                                val byDate = order == LibraryOrder.ADDED
+                                if (byDate && (index == 0 || previous != label)) Heading(label)
+                                val time = if (byDate) recorded?.let { clock.format(it) }
+                                    else recorded?.let { stamp.format(it) } ?: label
+                                HistoryEntry(model, event, index, time, play)
                             }
                         }
                         if (tab == 3 && events.size > limit) item {
@@ -195,14 +265,8 @@ fun LibraryScreen(model: MusicViewModel) {
             }
         }
     }
-    if (sorting) GlassSheet({ sorting = false }) {
-        Heading("Ordenar por")
-        LibraryOrder.entries.forEach { choice ->
-            DropdownMenuItem(text = { Text(choice.label) }, leadingIcon = {
-                RadioButton(order == choice, null)
-            }, onClick = { order = choice; sorting = false })
-        }
-    }
+    if (sorting) ChoiceSheet("Ordenar por", LibraryOrder.entries.map { it.label },
+        order.ordinal, { sorting = false }) { order = LibraryOrder.entries[it] }
     if (confirm) {
         GlassDialog(
             onDismissRequest = { confirm = false },

@@ -2,7 +2,6 @@ package com.andrewdebug.astraly.ui
 
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -11,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,83 +37,90 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     var providers by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var timer by remember { mutableStateOf(false) }
-    val remaining by produceState(0L, settings.sleepUntil) {
-        do {
-            value = (settings.sleepUntil - System.currentTimeMillis()).coerceAtLeast(0)
-            if (value > 0) delay(1000)
-        } while (value > 0)
-    }
     if (LocalTabVisible.current) LaunchedEffect(Unit) { model.storage() }
 
-    val scroll = rememberScrollState()
-    OnReselect { scroll.scrollTo(0) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
-        Heading("Ajustes", page = true)
-        val ui = LocalIdentity.current
-        val interfaces: @Composable () -> Unit = {
-            Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title,
-                Modifier.clickable(onClick = gallery)) { Icon(Icons.Rounded.ChevronRight, null) }
+    val directory = androidx.compose.foundation.lazy.rememberLazyListState()
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    val scroll = key(page) { rememberScrollState() }
+    val ui = LocalIdentity.current
+    val look = LocalAppearance.current
+    val original = ui == Identity.NEBULA
+    val playbackTitle = "Reprodução"
+    val storageTitle = "Armazenamento"
+    OnReselect {
+        if (original) scroll.scrollTo(0) else {
+            if (page == null) directory.scrollToItem(0)
+            page = null
         }
-        val audio: @Composable () -> Unit = {
+    }
+    BackHandler(!original && page != null && LocalTabVisible.current) { page = null }
+    if (!original && page == null) {
+        val sections = listOf(
+            Destination("Interfaces", Icons.Rounded.Dashboard, ui.title, enter = gallery),
+            Destination("Áudio e efeitos", Icons.Rounded.Tune, "Equalizador e transições") { effects = true },
+            Destination("Aparência", Icons.Rounded.Palette, look.palette.label, enter = appearance),
+            Destination(playbackTitle, Icons.Rounded.GraphicEq, "Qualidade, sequência e timer") { page = playbackTitle },
+            Destination("Letras", Icons.Rounded.Lyrics, "Fontes e prioridade") { providers = true },
+            Destination("Seu universo musical", Icons.Rounded.Equalizer, "Estatísticas e Recap", enter = statistics),
+            Destination(storageTitle, Icons.Rounded.Download, "Downloads e capas") { page = storageTitle },
+            Destination("Conhecer o Echo", Icons.Rounded.AutoAwesome, "Rever configuração") { model.reviewingWelcome = true },
+            Destination("Sobre o Astraly", Icons.Rounded.Info, "$version Eclipse", enter = about)
+        )
+        val order = when (ui) {
+            Identity.AURORA -> listOf(5,2,4,1,0,3,6,7,8)
+            Identity.HIFI -> listOf(1,3,0,2,4,5,6,7,8)
+            Identity.CASSETTE -> listOf(3,6,1,4,0,2,5,7,8)
+            Identity.MONOLITH -> listOf(0,2,1,3,4,5,6,7,8)
+            else -> sections.indices.toList()
+        }
+        DestinationIndex("Ajustes", order.map { sections[it] }, directory) { YouTubeAccountSetting() }
+    } else Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
+        if (!original) ReturnStrip(page.orEmpty(), { page = null })
+        if (original) {
+            Heading("Ajustes", page = true)
+            Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title, Modifier.clickable(onClick = gallery)) {
+                IdentityIcon(Icons.Rounded.ChevronRight, null)
+            }
+            YouTubeAccountSetting()
             Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
-                Modifier.clickable { effects = true }) { Icon(Icons.Rounded.ChevronRight, null) }
+                Modifier.clickable { effects = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            Setting(
+                Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
+                Modifier.clickable(onClick = appearance)
+            ) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            Setting(Icons.Rounded.Lyrics, "Fornecedores de letras", "Fontes e ordem de preferência",
+            Modifier.clickable { providers = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            Setting(Icons.Rounded.Equalizer, "Seu universo musical", "Estatísticas, Astraly Recap e privacidade",
+            Modifier.clickable(onClick = statistics)) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
         }
-        when (ui) {
-            Identity.NEBULA -> { interfaces(); YouTubeAccountSetting(); audio() }
-            Identity.HIFI, Identity.CASSETTE -> {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), onClick = { effects = true }) {
-                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.GraphicEq, null)
-                        Text("Áudio e efeitos", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleLarge)
-                        Icon(Icons.Rounded.Tune, null)
-                    }
-                }
-                interfaces()
-                YouTubeAccountSetting()
+        if (original || page == playbackTitle) {
+            if (original) SettingsSection("Reprodução")
+            Setting(
+                Icons.Rounded.GraphicEq, "Qualidade de áudio",
+                "${settings.quality.label} • Streaming e novos downloads",
+                Modifier.clickable { showQuality = true }
+            ) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            Setting(
+                Icons.Rounded.AllInclusive, "Reprodução contínua", "Ao fim da fila, tocar faixas relacionadas ao que você ouve",
+                Modifier.toggleable(settings.autoplay, role = Role.Switch) { enabled -> model.save { autoplay(enabled) } }
+            ) { StudioSwitch(settings.autoplay, onCheckedChange = null) }
+            SleepTimerSetting(settings.sleepUntil, LocalTabVisible.current && !effects && !model.reviewingWelcome) {
+                timer = true
             }
-            Identity.MOSAIC, Identity.VAPOR -> {
-                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(gallery, Modifier.weight(1f)) { Text("Interfaces") }
-                    Button({ effects = true }, Modifier.weight(1f)) { Text("Áudio e efeitos") }
-                }
-                YouTubeAccountSetting()
+        }
+        if (original || page == storageTitle) {
+            if (original) SettingsSection("Armazenamento")
+            Setting(Icons.Rounded.Download, "Músicas baixadas", Formatter.formatFileSize(context, model.audioBytes))
+            Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
+                TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
             }
-            else -> { interfaces(); audio(); YouTubeAccountSetting() }
         }
-        val look = LocalAppearance.current
-        Setting(
-            Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
-            Modifier.clickable(onClick = appearance)
-        ) { Icon(Icons.Rounded.ChevronRight, null) }
-        Setting(Icons.Rounded.Lyrics, "Fornecedores de letras", "Fontes e ordem de preferência",
-            Modifier.clickable { providers = true }) { Icon(Icons.Rounded.ChevronRight, null) }
-        Setting(Icons.Rounded.Equalizer, "Seu universo musical", "Estatísticas, Astraly Recap e privacidade",
-            Modifier.clickable(onClick = statistics)) { Icon(Icons.Rounded.ChevronRight, null) }
-        SettingsSection("Reprodução")
-        Setting(
-            Icons.Rounded.GraphicEq, "Qualidade de áudio",
-            "${settings.quality.label} • Streaming e novos downloads",
-            Modifier.clickable { showQuality = true }
-        ) { Icon(Icons.Rounded.ChevronRight, null) }
-        Setting(
-            Icons.Rounded.AllInclusive, "Reprodução contínua", "Ao fim da fila, tocar faixas relacionadas ao que você ouve",
-            Modifier.toggleable(settings.autoplay, role = Role.Switch) { enabled -> model.save { autoplay(enabled) } }
-        ) { Switch(settings.autoplay, onCheckedChange = null) }
-        Setting(
-            Icons.Rounded.Bedtime, "Temporizador para dormir",
-            if (remaining == 0L) "Desativado" else "Pausar em ${time(remaining)}",
-            Modifier.clickable { timer = true }
-        ) { Icon(Icons.Rounded.ChevronRight, null) }
-        SettingsSection("Armazenamento")
-        Setting(Icons.Rounded.Download, "Músicas baixadas", Formatter.formatFileSize(context, model.audioBytes))
-        Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
-            TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
-        }
-        Setting(Icons.Rounded.AutoAwesome, "Conhecer o Echo", "Rever a configuração e as novidades",
-            Modifier.clickable { model.reviewingWelcome = true }) { Icon(Icons.Rounded.ChevronRight, null) }
-        Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Eclipse", Modifier.clickable(onClick = about)) {
-            Icon(Icons.Rounded.ChevronRight, null)
+        if (original) {
+            Setting(Icons.Rounded.AutoAwesome, "Conhecer o Echo", "Rever a configuração e as novidades",
+            Modifier.clickable { model.reviewingWelcome = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+            Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Eclipse", Modifier.clickable(onClick = about)) {
+                IdentityIcon(Icons.Rounded.ChevronRight, null)
+            }
         }
     }
     if (providers) GlassSheet({ providers = false }) {
@@ -127,16 +135,33 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
                     order.add(index + delta, order.removeAt(index))
                     model.save { setSources(sources.copy(order = order)) }
                 }
-                ListItem(headlineContent = { Text(source.title) },
-                    leadingContent = { Checkbox(source in sources.enabled, { checked ->
-                        model.save { setSources(sources.copy(enabled = if (checked) sources.enabled + source else sources.enabled - source)) }
-                    }) },
-                    trailingContent = {
-                        Row {
-                            IconButton({ move(-1) }, enabled = index > 0) { Icon(Icons.Rounded.ArrowUpward, "Subir") }
-                            IconButton({ move(1) }, enabled = index < sources.order.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Descer") }
+                val enabled = source in sources.enabled
+                val change: (Boolean) -> Unit = { on ->
+                    model.save { setSources(sources.copy(enabled = if (on) sources.enabled + source else sources.enabled - source)) }
+                }
+                val orderKeys: @Composable () -> Unit = {
+                    Row {
+                        IconButton({ move(-1) }, enabled = index > 0) { IdentityIcon(Icons.Rounded.ArrowUpward, "Subir ${source.title}") }
+                        IconButton({ move(1) }, enabled = index < sources.order.lastIndex) {
+                            IdentityIcon(Icons.Rounded.ArrowDownward, "Descer ${source.title}")
                         }
-                    })
+                    }
+                }
+                if (original) ListItem(headlineContent = { Text(source.title) },
+                    leadingContent = { Checkbox(enabled, change) }, trailingContent = orderKeys)
+                else Column(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 4.dp)
+                    .housing().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Row(Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch, onValueChange = change),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (ui == Identity.PIXEL) DotLabel(source.title, Modifier.weight(1f))
+                        else Text(source.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        StudioSwitch(enabled, null)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Prioridade ${index + 1}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        orderKeys()
+                    }
+                }
             }
         }
     }
@@ -149,7 +174,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         ChoiceDialog(
             "Pausar reprodução", mapOf(0 to "Desativar", 15 to "15 minutos", 30 to "30 minutos",
                 45 to "45 minutos", 60 to "1 hora", 90 to "1 h 30 min"),
-            if (remaining == 0L) 0 else null, { timer = false }
+            if (settings.sleepUntil <= System.currentTimeMillis()) 0 else null, { timer = false }
         ) { minutes ->
             model.save { sleepUntil(if (minutes == 0) 0 else System.currentTimeMillis() + minutes * 60000L) }
         }
@@ -157,7 +182,27 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
 }
 
 @Composable
+private fun SleepTimerSetting(until: Long, visible: Boolean, open: () -> Unit) {
+    val remaining by produceState(0L, until, visible) {
+        if (!visible) return@produceState
+        do {
+            value = (until - System.currentTimeMillis()).coerceAtLeast(0)
+            if (value > 0) delay(1000)
+        } while (value > 0)
+    }
+    Setting(
+        Icons.Rounded.Bedtime, "Temporizador para dormir",
+        if (remaining == 0L) "Desativado" else "Pausar em ${time(remaining)}",
+        Modifier.clickable(onClick = open)
+    ) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
+}
+
+@Composable
 internal fun SettingsSection(title: String) {
+    if (LocalIdentity.current != Identity.NEBULA) {
+        EditionHeading(title, false) {}
+        return
+    }
     val spacing = LocalSpacing.current
     Text(
         title, Modifier.padding(start = spacing.gutter, top = spacing.large, bottom = spacing.tiny)
@@ -173,25 +218,12 @@ internal fun Setting(
 ) {
     val ui = LocalIdentity.current
     if (ui != Identity.NEBULA) {
-        val c = MaterialTheme.colorScheme
-        val tile = ui == Identity.MOSAIC || ui == Identity.HIFI || ui == Identity.VAPOR
-        Row(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 4.dp)
-            .background(if (tile) c.surfaceContainer else c.background, MaterialTheme.shapes.medium)
-            .then(modifier).heightIn(min = 52.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (ui == Identity.PIXEL) Text("> ", color = c.primary)
-            else if (ui != Identity.MONOLITH && ui != Identity.AURORA) Icon(icon, null, tint = c.primary)
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(title, style = if (ui == Identity.AURORA) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
-                Text(value, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-            }
-            action?.invoke()
-        }
-        if (ui == Identity.MONOLITH) HorizontalDivider()
+        EditionSetting(icon, title, value, modifier, action)
         return
     }
     ListItem(
         modifier = modifier,
-        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        leadingContent = { IdentityIcon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         headlineContent = { Text(title) },
         supportingContent = { Text(value) },
         trailingContent = action
@@ -207,7 +239,13 @@ private fun ChoiceDialog(
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                choices.forEach { (value, label) ->
+                if (LocalIdentity.current != Identity.NEBULA) {
+                    val keys = choices.keys.toList()
+                    StudioChoices(choices.values.toList(), keys.indexOfFirst { it == selected }, dialog = true) { i ->
+                        select(keys[i])
+                        dismiss()
+                    }
+                } else choices.forEach { (value, label) ->
                     Row(
                         Modifier.fillMaxWidth().clickable { select(value); dismiss() }.heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -26,13 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -54,6 +51,7 @@ internal fun AstralyRecap(model: MusicViewModel, report: MusicReport, close: () 
     val data = remember(report.period) { report }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val colors = MaterialTheme.colorScheme
+        val ui = LocalIdentity.current
         val pager = rememberPagerState { 10 }
         val scope = rememberCoroutineScope()
         val motion = playerMotionEnabled() && LocalMotion.current == Motion.NORMAL
@@ -65,13 +63,17 @@ internal fun AstralyRecap(model: MusicViewModel, report: MusicReport, close: () 
         Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                AstralyStar(Modifier.size(24.dp))
+                if (ui == Identity.PIXEL) DotSymbol(Sprite.STAR) else AstralyStar(Modifier.size(24.dp))
                 Text("Astraly Recap", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
-                IconButton(close) { Icon(Icons.Rounded.Close, "Fechar retrospectiva") }
+                IconButton(close) { IdentityIcon(Icons.Rounded.Close, "Fechar retrospectiva") }
             }
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 repeat(pager.pageCount) { i ->
-                    Box(Modifier.weight(1f).height(3.dp).clip(CircleShape)
+                    if (ui == Identity.HIFI) Box(Modifier.weight(1f), Alignment.Center) {
+                        Pilot(i == pager.currentPage)
+                    } else Box(Modifier.weight(if (ui == Identity.MOSAIC && i == pager.currentPage) 3f else 1f)
+                        .height(if (ui == Identity.PIXEL || ui == Identity.CASSETTE) 7.dp else 3.dp)
+                        .clip(if (ui == Identity.NEBULA) CircleShape else MaterialTheme.shapes.extraSmall)
                         .background(if (i <= pager.currentPage) colors.primary else colors.outlineVariant))
                 }
             }
@@ -81,11 +83,9 @@ internal fun AstralyRecap(model: MusicViewModel, report: MusicReport, close: () 
                 BoxWithConstraints(Modifier.fillMaxSize().pointerInput(motion) {
                     detectTapGestures { move(if (it.x < size.width * .36f) -1 else 1) }
                 }, contentAlignment = Alignment.Center) {
-                    val tint = if (colors.background == Color.Black) .13f else .24f
-                    Box(Modifier.matchParentSize().background(Brush.radialGradient(
-                        listOf(accent.copy(alpha = tint), Color.Transparent),
+                    Box(Modifier.matchParentSize().recapScene(page, accent,
                         Offset(constraints.maxWidth * x, constraints.maxHeight * (.25f + .05f * page)),
-                        constraints.maxWidth.coerceAtLeast(1) * .94f)))
+                        constraints.maxWidth.coerceAtLeast(1) * .94f))
                     Column(Modifier.widthIn(max = 550.dp).fillMaxWidth().graphicsLayer {
                         if (motion) {
                             val distance = abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceAtMost(1f)
@@ -93,17 +93,20 @@ internal fun AstralyRecap(model: MusicViewModel, report: MusicReport, close: () 
                             scaleY = scaleX
                             alpha = 1f - .5f * distance
                         }
-                    }.verticalScroll(rememberScrollState()).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    }.verticalScroll(rememberScrollState()).padding(horizontal = 23.dp, vertical = 18.dp)
+                        .then(if (ui == Identity.VAPOR) Modifier.background(Midnight.copy(.87f)).padding(10.dp) else Modifier),
+                        horizontalAlignment = if (ui == Identity.MONOLITH || ui == Identity.AURORA) Alignment.Start
+                            else Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (ui == Identity.MONOLITH) 10.dp else 16.dp)) {
                         RecapPage(page, data, model)
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                IconButton({ move(-1) }, enabled = pager.currentPage > 0) { Icon(Icons.Rounded.ChevronLeft, "Anterior") }
+                IconButton({ move(-1) }, enabled = pager.currentPage > 0) { IdentityIcon(Icons.Rounded.ChevronLeft, "Anterior") }
                 Text("${pager.currentPage + 1} / ${pager.pageCount}", style = MaterialTheme.typography.labelLarge)
                 if (pager.currentPage == 9) TextButton(close) { Text("Concluir") }
-                else IconButton({ move(1) }) { Icon(Icons.Rounded.ChevronRight, "Seguinte") }
+                else IconButton({ move(1) }) { IdentityIcon(Icons.Rounded.ChevronRight, "Seguinte") }
             }
         }
     }
@@ -120,57 +123,57 @@ private fun RecapPage(page: Int, data: MusicReport, model: MusicViewModel) {
     val labels = listOf("Sua música, seu universo.", "Tempo em música", "A sua mais ouvida",
         "Seu top 5", "Artista em destaque", "Os seus artistas", "Seu álbum favorito",
         "O dia mais musical", "Primeiras escutas", "Sua jornada")
-    Text(data.period.label, color = colors.primary, style = type.labelLarge)
-    Text(labels[page], style = type.headlineLarge, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+    val ui = LocalIdentity.current
+    RecapTitle(data.period.label, labels[page], page)
     when (page) {
         0 -> {
-            CoverFan(ranking)
+            if (ui == Identity.NEBULA) CoverFan(ranking) else HighlightSleeves(ranking)
             Text("${data.songs} músicas · ${data.plays} reproduções", style = type.titleLarge, textAlign = TextAlign.Center)
             Text("Toque ou deslize para explorar", color = colors.onSurfaceVariant)
         }
         1 -> {
-            AstralyStar(Modifier.size(80.dp))
-            BigNumber(duration)
+            when (ui) {
+                Identity.NEBULA -> AstralyStar(Modifier.size(80.dp))
+                Identity.PIXEL -> DotSymbol(Sprite.CLOCK, modifier = Modifier.size(72.dp))
+                else -> if (data.ms > 0L) HourPrint(data.hourly)
+            }
+            RecapNumber(duration)
             if (data.ms > 0L) Text("${listeningTime(data.average)} por dia, em média", textAlign = TextAlign.Center)
         }
         2, 4, 6 -> if (best != null) {
             val song = best.track
-            val shape = when (page) { 4 -> CircleShape; 2 -> MaterialTheme.shapes.extraLarge; else -> MaterialTheme.shapes.small }
-            Cover(song.cover, Modifier.fillMaxWidth(if (page == 6) .72f else .82f).aspectRatio(1f)
-                .rotate(if (page == 6) -4f else 0f), song.id, shape)
-            Text(best.title(category), style = type.headlineMedium, textAlign = TextAlign.Center, color = colors.primary)
-            Text(if (page == 4) "Com ${song.title}" else song.artist, textAlign = TextAlign.Center)
-            Text("${best.plays} reproduções" + if (best.ms > 0) " · ${listeningTime(best.ms)}" else "")
+            val details: @Composable ColumnScope.() -> Unit = {
+                Text(best.title(category), style = type.headlineMedium, color = colors.primary)
+                Text(if (page == 4) "Com ${song.title}" else song.artist)
+                Text("${best.plays} reproduções" + if (best.ms > 0) " · ${listeningTime(best.ms)}" else "")
+            }
+            if (ui == Identity.NEBULA) {
+                val shape = when (page) { 4 -> CircleShape; 2 -> MaterialTheme.shapes.extraLarge; else -> MaterialTheme.shapes.small }
+                Cover(song.cover, Modifier.fillMaxWidth(if (page == 6) .72f else .82f).aspectRatio(1f)
+                    .rotate(if (page == 6) -4f else 0f), song.id, shape)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, content = details)
+            } else RecordLayout(art = { Cover(song, it) }, info = details)
         } else Text("Sem identificação no histórico deste período.", textAlign = TextAlign.Center)
         3, 5 -> {
             if (ranking.isEmpty()) Text("Sem artistas identificados.")
             ranking.take(5).forEachIndexed { i, rank ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("0${i + 1}", style = type.titleLarge, color = colors.primary)
-                    Cover(rank.track.cover, Modifier.size(if (i == 0) 66.dp else 48.dp), rank.track.id,
-                        if (page == 5) CircleShape else MaterialTheme.shapes.medium)
-                    Column(Modifier.weight(1f)) {
-                        Text(rank.title(category), style = type.titleMedium)
-                        Text("${rank.plays}×", style = type.bodyMedium, color = colors.primary)
-                    }
-                }
+                RankedEntry(i, rank, category)
             }
         }
         7 -> data.busiest?.let { peak ->
-            BigNumber(peak.key.displayDay())
+            RecapNumber(peak.key.displayDay())
             Text(listeningTime(peak.value), style = type.headlineMedium)
             Text("${data.streak} dias seguidos ao final do período", textAlign = TextAlign.Center)
         } ?: Text("Ainda não há tempo medido neste período.")
         8 -> {
-            BigNumber("${data.discoveries}")
+            RecapNumber("${data.discoveries}")
             Text("músicas", style = type.titleLarge)
-            BigNumber("${data.newArtists}")
+            RecapNumber("${data.newArtists}")
             Text("artistas", style = type.titleLarge)
             Text("Primeira aparição no histórico estatístico disponível, com data conhecida.", textAlign = TextAlign.Center)
         }
         9 -> {
-            CoverFan(ranking)
+            if (ui == Identity.NEBULA) CoverFan(ranking) else HighlightSleeves(ranking)
             Text(duration, style = type.headlineMedium, color = colors.primary)
             Text("${data.songs} músicas · ${data.artists} artistas · ${data.albums} álbuns", textAlign = TextAlign.Center)
             data.topArtists.firstOrNull()?.let { Text(it.track.artist, style = type.titleLarge, textAlign = TextAlign.Center) }
@@ -180,12 +183,6 @@ private fun RecapPage(page: Int, data: MusicReport, model: MusicViewModel) {
     }
     if (data.legacy > 0) Text("Histórico parcial · ${data.legacy} reproduções sem tempo medido",
         style = type.bodySmall, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
-}
-
-@Composable
-private fun BigNumber(text: String) {
-    Text(text, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Black,
-        color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
 }
 
 @Composable
@@ -223,7 +220,7 @@ private fun ShareSummary(data: MusicReport) {
             finally { busy = false }
         }
     }, enabled = !busy) {
-        Icon(Icons.Rounded.Share, null)
+        IdentityIcon(Icons.Rounded.Share, null)
         Text("Compartilhar resumo", Modifier.padding(start = 8.dp))
     }
     if (failure) Text("Não foi possível compartilhar.", color = colors.error)

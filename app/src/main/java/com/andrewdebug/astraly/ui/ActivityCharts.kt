@@ -28,12 +28,13 @@ import java.util.Locale
 
 @Composable
 internal fun ActivityCharts(data: MusicReport) {
-    val start = data.period.start ?: data.daily.keys.first()
+    val start = data.period.start ?: data.daily.keys.minOrNull() ?: return
     val end = data.period.end
     var page by rememberSaveable(data.period.label) { mutableLongStateOf(0L) }
     val month = maxOf(YearMonth.from(start), YearMonth.from(end).minusMonths(page))
     val from = maxOf(start, month.atDay(1))
     val to = minOf(end, month.atEndOfMonth())
+    if (to < from) return
     val dates = List((to.toEpochDay() - from.toEpochDay() + 1).toInt()) { from.plusDays(it.toLong()) }
     val values = dates.map { data.daily[it] ?: 0L }
     val days = dates.map { it.displayDay() }
@@ -43,7 +44,8 @@ internal fun ActivityCharts(data: MusicReport) {
     LaunchedEffect(motion) {
         if (motion) progress.animateTo(1f, tween(390)) else progress.snapTo(1f)
     }
-    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val stage = if (LocalIdentity.current == Identity.NEBULA) Modifier else Modifier.housing().padding(10.dp)
+    Column(Modifier.padding(horizontal = LocalSpacing.current.gutter).then(stage), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Ritmo de escuta", style = MaterialTheme.typography.titleLarge)
         data.previousMs?.takeIf { it > 0 }?.let { last ->
             val change = (data.ms.toDouble() / last - 1) * 100
@@ -53,10 +55,10 @@ internal fun ActivityCharts(data: MusicReport) {
         } ?: Text(if (data.period.start == null) "Selecione um intervalo para comparar períodos."
             else "Sem medição no período anterior de mesma duração.", style = MaterialTheme.typography.bodyMedium)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ page++ }, enabled = month > YearMonth.from(start)) { Icon(Icons.Rounded.ChevronLeft, "Mês anterior") }
+            IconButton({ page++ }, enabled = month > YearMonth.from(start)) { IdentityIcon(Icons.Rounded.ChevronLeft, "Mês anterior") }
             Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("pt-BR"))),
                 Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            IconButton({ page-- }, enabled = page > 0) { Icon(Icons.Rounded.ChevronRight, "Mês seguinte") }
+            IconButton({ page-- }, enabled = page > 0) { IdentityIcon(Icons.Rounded.ChevronRight, "Mês seguinte") }
         }
         Text("Minutos por dia", style = MaterialTheme.typography.titleMedium)
         Bars(days, values, "${from.dayOfMonth}", "${to.dayOfMonth}") { progress.value }
@@ -93,9 +95,18 @@ internal fun ActivityCharts(data: MusicReport) {
 }
 
 @Composable
+internal fun HourPrint(hourly: List<Long>) {
+    if (hourly.size == 24 && hourly.any { it > 0L }) {
+        Text("Horários de escuta", style = MaterialTheme.typography.labelMedium)
+        Bars(List(24) { "$it h – ${it + 1} h" }, hourly, "0 h", "24 h") { 1f }
+    }
+}
+
+@Composable
 private fun Bars(labels: List<String>, values: List<Long>, first: String, last: String, amount: () -> Float) {
     val colors = MaterialTheme.colorScheme
-    val highest = values.max().coerceAtLeast(1)
+    val ui = LocalIdentity.current
+    val highest = values.maxOrNull()?.coerceAtLeast(1) ?: return
     InspectableChart(labels, values, 124, { (it.x * values.size).toInt().coerceIn(values.indices) }) { selected ->
         val dx = size.width / values.size
         drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
@@ -103,8 +114,31 @@ private fun Bars(labels: List<String>, values: List<Long>, first: String, last: 
             if (value > 0L) {
                 val height = (size.height * value / highest * amount()).coerceAtLeast(2f)
                 val width = (dx * .75f).coerceAtMost(44.dp.toPx())
-                drawRoundRect(colors.primary.copy(alpha = if (selected == i) 1f else .53f),
-                    Offset(dx * (i + .5f) - width / 2, size.height - height), Size(width, height), CornerRadius(width / 3))
+                val x = dx * (i + .5f)
+                val top = size.height - height
+                val ink = colors.primary.copy(alpha = if (selected == i) 1f else .55f)
+                when (ui) {
+                    Identity.PIXEL, Identity.HIFI -> {
+                        val unit = 6.dp.toPx()
+                        var y = 0f
+                        while (y < height) {
+                            val h = minOf(unit * .79f, height - y)
+                            drawRect(ink, Offset(x - width / 2, size.height - y - h), Size(width, h))
+                            y += unit
+                        }
+                    }
+                    Identity.CASSETTE, Identity.MONOLITH -> {
+                        val weight = if (ui == Identity.MONOLITH) 1.5.dp.toPx() else 3.dp.toPx()
+                        drawLine(ink, Offset(x, size.height), Offset(x, top), minOf(width, weight))
+                        drawLine(ink, Offset(x - width / 2, top), Offset(x + width / 2, top), 2.dp.toPx())
+                    }
+                    Identity.VAPOR -> {
+                        drawRect(ink, Offset(x - width / 2, top), Size(width, height))
+                        drawLine(Coral, Offset(x - width / 2, top), Offset(x + width / 2, top), 2.dp.toPx())
+                    }
+                    else -> drawRoundRect(ink, Offset(x - width / 2, top), Size(width, height),
+                        CornerRadius(if (ui == Identity.MOSAIC) width * .14f else width / 3))
+                }
             }
         }
     }
@@ -117,6 +151,7 @@ private fun Bars(labels: List<String>, values: List<Long>, first: String, last: 
 @Composable
 private fun CalendarGrid(dates: List<LocalDate>, values: List<Long>) {
     val colors = MaterialTheme.colorScheme
+    val ui = LocalIdentity.current
     val indent = dates.first().dayOfWeek.value - 1
     val rows = (indent + dates.size + 6) / 7
     val peak = values.max().coerceAtLeast(1L)
@@ -136,9 +171,24 @@ private fun CalendarGrid(dates: List<LocalDate>, values: List<Long>) {
         values.forEachIndexed { i, value ->
             val corner = Offset(dx * ((indent + i) % 7) + pad, dy * ((indent + i) / 7) + pad)
             val cell = Size(dx - pad * 2, dy - pad * 2)
-            drawRoundRect(if (value == 0L) colors.surfaceContainerHighest
-                else colors.primary.copy(alpha = .16f + .84f * value / peak), corner, cell, CornerRadius(6.dp.toPx()))
-            if (i == chosen) drawRoundRect(colors.onSurface, corner, cell, CornerRadius(6.dp.toPx()),
+            val ink = if (value == 0L) colors.surfaceContainerHighest
+                else colors.primary.copy(alpha = .16f + .84f * value / peak)
+            val radius = when (ui) {
+                Identity.MONOLITH, Identity.PIXEL, Identity.CASSETTE -> 0f
+                Identity.HIFI -> 2.dp.toPx()
+                Identity.AURORA, Identity.VAPOR -> cell.minDimension / 2
+                else -> 6.dp.toPx()
+            }
+            val round = CornerRadius(radius)
+            if (ui == Identity.HIFI || ui == Identity.PIXEL) {
+                // Activity uses the same lamp pitch as the transport scale.
+                val strips = if (ui == Identity.HIFI) 5 else 3
+                val h = cell.height / strips
+                repeat(strips) { strip ->
+                    drawRect(ink, corner + Offset(0f, strip * h), Size(cell.width, h * .8f))
+                }
+            } else drawRoundRect(ink, corner, cell, round)
+            if (i == chosen) drawRoundRect(colors.onSurface, corner, cell, round,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
     }
@@ -147,6 +197,7 @@ private fun CalendarGrid(dates: List<LocalDate>, values: List<Long>) {
 @Composable
 private fun InspectableChart(labels: List<String>, values: List<Long>, height: Int, hit: (Offset) -> Int,
                              plot: DrawScope.(Int) -> Unit) {
+    if (values.isEmpty() || labels.size != values.size) return
     var index by remember(labels) { mutableIntStateOf(values.indices.maxBy { values[it] }) }
     val detail = labels[index] + "  ·  " + if (values[index] == 0L) "Sem tempo registrado" else listeningTime(values[index])
     val locate by rememberUpdatedState(hit)

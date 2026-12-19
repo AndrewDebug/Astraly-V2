@@ -20,22 +20,22 @@ internal enum class Identity(
     val accent: Color, val radius: Int, val lanes: Int, val artSize: Int,
     val family: FontFamily = FontFamily.Default
 ) {
-    NEBULA("nebula", "Nebula", InterfaceGroup.MODERN, "A experiência original com vidro, capas arredondadas e a sua paleta.",
+    NEBULA("nebula", "Nebula", InterfaceGroup.MODERN, "Capas flutuantes, vidro óptico e um player que acompanha as cores de cada faixa.",
         Color(0xFFC5A3FF), 16, 1, 48),
-    AURORA("aurora", "Aurora", InterfaceGroup.MODERN, "Capas panorâmicas, manchetes editoriais e um palco para cada álbum.",
-        Color(0xFF8EE9DF), 22, 1, 88, FontFamily.Serif),
-    MONOLITH("monolith", "Monolith", InterfaceGroup.MODERN, "Preto AMOLED, índices e listas compactas com foco nos títulos.",
+    AURORA("aurora", "Aurora", InterfaceGroup.MODERN, "Uma edição de música em capítulos. Abra as fotografias, percorra as seleções e leia as letras em cena.",
+        Color(0xFFEED9B7), 5, 1, 88, FontFamily.Serif),
+    MONOLITH("monolith", "Monolith", InterfaceGroup.MODERN, "Uma coleção tipográfica com índice alfabético, seções recolhíveis e um player para ouvir sem distrações.",
         Color.White, 0, 4, 36),
-    MOSAIC("mosaic", "Mosaic", InterfaceGroup.MODERN, "Blocos adaptáveis, atalhos e coleções em grade.",
-        Color(0xFFFFCA87), 18, 2, 68),
-    CASSETTE("cassette", "Cassette", InterfaceGroup.RETRO, "Teclas mecânicas e carretéis que acompanham a posição da música.",
-        Color(0xFFFFB485), 5, 2, 54, FontFamily.Monospace),
-    PIXEL("pixel", "Pixel", InterfaceGroup.RETRO, "Menu de bolso, comandos digitais e caracteres monoespaçados.",
-        Color(0xFFACF999), 0, 3, 40, FontFamily.Monospace),
-    HIFI("hifi", "Hi-Fi", InterfaceGroup.RETRO, "Painéis de som, ajuste rotativo e medidor do Audio Lab quando disponível.",
-        Color(0xFFFFDA84), 8, 3, 48, FontFamily.Monospace),
-    VAPOR("vapor", "Vapor", InterfaceGroup.RETRO, "Horizonte neon, recortes diagonais e capas em destaque.",
-        Color(0xFFFF9BE5), 14, 1, 64);
+    MOSAIC("mosaic", "Mosaic", InterfaceGroup.MODERN, "Um mural de música com destaques interligados. Toque em uma peça para abrir a seleção completa.",
+        Color(0xFFC5F47A), 20, 2, 68),
+    CASSETTE("cassette", "Cassette", InterfaceGroup.RETRO, "Escolha uma fita pela lombada, leia o encarte e veja a fita passar entre os carretéis.",
+        Color(0xFFFFA570), 5, 2, 54, FontFamily.Monospace),
+    PIXEL("pixel", "Pixel", InterfaceGroup.RETRO, "Um aparelho de bolso com matriz de pontos, programas por página e teclas de comando.",
+        Color(0xFFB5F58D), 0, 3, 40, FontFamily.Monospace),
+    HIFI("hifi", "Hi-Fi", InterfaceGroup.RETRO, "Sintonize uma seleção, regule o som no rack e acompanhe o nível do sinal quando disponível.",
+        Color(0xFFFFD589), 6, 3, 48, FontFamily.Monospace),
+    VAPOR("vapor", "Vapor", InterfaceGroup.RETRO, "Passeie por galerias suspensas, escadarias e arcos. As capas abrem passagens entre as salas.",
+        Color(0xFFFFAECA), 9, 1, 64);
 
     companion object {
         fun from(id: String?) = entries.firstOrNull { it.id == id } ?: NEBULA
@@ -49,24 +49,25 @@ internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit)
     val base = MaterialTheme.typography
     val alternate = identity != NEBULA
     val colors = if (!alternate) MaterialTheme.colorScheme else remember(identity) {
-        tonalScheme(identity.accent, light = false, black = identity == MONOLITH)
+        identity.studioPalette()
     }
     val type = if (!alternate) base else remember(identity, base) {
-        val family = identity.family
-        val body = if (identity == PIXEL) family else FontFamily.Default
+        val family = if (identity == VAPOR) FontFamily.Serif else identity.family
+        val body = if (identity == PIXEL || identity == MONOLITH) family else FontFamily.Default
         val tight = identity == MONOLITH
         val weight = when (identity) {
             AURORA -> FontWeight.Normal
-            MONOLITH, VAPOR -> FontWeight.Black
+            MONOLITH -> FontWeight.Medium
+            VAPOR -> FontWeight.SemiBold
             HIFI -> FontWeight.Medium
             else -> FontWeight.Bold
         }
-        val slant = if (identity == VAPOR) FontStyle.Italic else FontStyle.Normal
+        val slant = if (identity == AURORA) FontStyle.Italic else FontStyle.Normal
         base.copy(
             headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = weight,
-                fontStyle = slant, letterSpacing = if (tight) (-1.4).sp else 0.sp,
-                fontSize = if (tight || identity == AURORA) 34.sp else 26.sp,
-                lineHeight = if (tight || identity == AURORA) 40.sp else 32.sp),
+                fontStyle = slant, letterSpacing = if (tight) (-.8).sp else 0.sp,
+                fontSize = if (identity == AURORA) 32.sp else if (tight) 27.sp else 25.sp,
+                lineHeight = if (identity == AURORA) 38.sp else 32.sp),
             headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = weight, fontStyle = slant),
             titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = weight, fontStyle = slant),
             titleMedium = base.titleMedium.copy(fontFamily = body, fontSize = if (tight) 15.sp else 16.sp),
@@ -89,4 +90,42 @@ internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit)
     CompositionLocalProvider(LocalIdentity provides identity, LocalSpacing provides spacing) {
         MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
     }
+}
+
+
+// Each material has its own neutral scale. Never override the user's Nebula tones.
+private fun Identity.studioPalette(): ColorScheme {
+    val base = tonalScheme(accent, light = false, black = this == MONOLITH)
+    val ground = when (this) {
+        AURORA -> Color(0xFF101315)
+        MONOLITH -> Color.Black
+        MOSAIC -> Color(0xFF141524)
+        CASSETTE -> Color(0xFF1A1917)
+        PIXEL -> Color(0xFF091C13)
+        HIFI -> Color(0xFF100F0E)
+        VAPOR -> Color(0xFF15102B)
+        NEBULA -> return base
+    }
+    val paper = when (this) {
+        AURORA -> Color(0xFFF7F2E6)
+        MOSAIC -> Color(0xFFF4F5FF)
+        CASSETTE -> Color(0xFFF6E9CE)
+        PIXEL -> Color(0xFFDAF8BB)
+        HIFI -> Color(0xFFF3E9DA)
+        VAPOR -> Color(0xFFFFF0FB)
+        else -> Color(0xFFF4F4F4)
+    }
+    val signal = when (this) {
+        MOSAIC -> Color(0xFFA6B6FF)
+        VAPOR -> Color(0xFF91EFE8)
+        AURORA -> Color(0xFFB5DBD4)
+        else -> base.primary
+    }
+    fun shade(amount: Float) = androidx.compose.ui.graphics.lerp(ground, paper, amount)
+    return base.copy(background = ground, surface = ground, onBackground = paper, onSurface = paper,
+        secondary = signal, surfaceContainerLowest = ground, surfaceContainerLow = shade(.042f),
+        surfaceContainer = shade(.075f), surfaceContainerHigh = shade(.12f),
+        surfaceContainerHighest = shade(.16f), surfaceVariant = shade(.14f),
+        primaryContainer = androidx.compose.ui.graphics.lerp(ground, accent, .20f),
+        onPrimaryContainer = paper, onSurfaceVariant = shade(.75f), outlineVariant = shade(.22f))
 }

@@ -1,13 +1,11 @@
 package com.andrewdebug.astraly.ui
 
 import android.app.Activity
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,8 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,13 +25,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -50,6 +46,8 @@ import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
+
+private val LocalVerseBlur = compositionLocalOf { false }
 
 @Composable
 internal fun LyricsScreen(
@@ -69,7 +67,11 @@ internal fun LyricsScreen(
     }
     ImmersiveSystemBars(full, scheme.background.luminance() > .5f)
     MaterialTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalMotion provides motion, LocalGlassSource provides rememberGlassSource()) {
+        val capable = rememberLayerSupport()
+        val source = if (LocalIdentity.current == Identity.NEBULA && capable &&
+            LocalGlass.current.mode != GlassMode.OFF) rememberGraphicsLayer() else null
+        CompositionLocalProvider(LocalMotion provides motion, LocalGlassSource provides source,
+            LocalVerseBlur provides capable) {
             key(track.id) {
                 LyricsPage(model, state, track, artwork, style, full, { full = !full }, close)
             }
@@ -163,42 +165,31 @@ private fun LyricsPage(
     var screenBottom by remember { mutableFloatStateOf(0f) }
     var sheetTop by remember { mutableStateOf<Float?>(null) }
     val ui = LocalIdentity.current
-    val transportFirst = ui == Identity.CASSETTE || ui == Identity.VAPOR || ui == Identity.HIFI
     val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        val inset = with(LocalDensity.current) { controlsPx.toDp() }.coerceAtMost(maxHeight)
+        val compact = maxHeight < 510.dp || LocalDensity.current.fontScale >= 1.5f || full
+        val side = !full && ui != Identity.NEBULA && maxWidth >= 650.dp && maxWidth > maxHeight &&
+            maxHeight >= 285.dp && LocalDensity.current.fontScale < 1.7f
+        val aside = if (side) (maxWidth * .405f).coerceIn(266.dp, 366.dp) else 0.dp
+        val paper = if (ui == Identity.VAPOR && !black) Modifier.loggia(Room.ORACLE, dim = true) else Modifier
         Box(Modifier.fillMaxSize().glassSource(LocalGlassSource.current, colors.background)
             .playerBackground(artwork, black, motion)
-            .lyricAtmosphere(artwork, !black && moving && style.atmosphere)
+            .then(paper)
+            .lyricAtmosphere(artwork, !black && moving && style.atmosphere && LocalVerseBlur.current)
             .windowInsetsPadding(safe), contentAlignment = Alignment.TopCenter) {
-            Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().zIndex(1f)
-                .onGloballyPositioned { headerPx = it.size.height }
-                .padding(horizontal = spacing.small, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar ao player") }
-                val cover: @Composable () -> Unit = {
-                    PlayerArtwork(track, artwork, black, motion,
-                        Modifier.size(if (full) 34.dp else if (ui == Identity.NEBULA) 44.dp else minOf(56.dp, ui.artSize.dp)))
-                }
-                val leading = ui != Identity.MONOLITH && ui != Identity.PIXEL && ui != Identity.VAPOR
-                if (leading) cover() else if (ui == Identity.PIXEL) PixelStar()
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    PlayerTitle(track.title, if (ui == Identity.AURORA) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, motion)
-                    PlayerTitle(track.artist, MaterialTheme.typography.bodyMedium.copy(color = colors.onSurfaceVariant), motion)
-                }
-                if (!leading && ui != Identity.PIXEL) cover()
-                IconButton(toggleFull) {
-                    if (full) Icon(Icons.Rounded.FullscreenExit, "Sair da tela cheia")
-                    else Icon(Icons.Rounded.Fullscreen, "Tela cheia")
-                }
-            }
-            BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxSize().onGloballyPositioned {
+            val mast = if (side) Modifier.align(Alignment.TopStart).width(aside)
+                .fillMaxHeight().padding(bottom = inset)
+            else Modifier.widthIn(max = 720.dp).fillMaxWidth().onGloballyPositioned { headerPx = it.size.height }
+            LyricMasthead(track, artwork, full, compact, side, close, toggleFull, mast.zIndex(1f))
+            BoxWithConstraints(Modifier.padding(start = aside).widthIn(max = 720.dp).fillMaxSize().onGloballyPositioned {
                 val bottom = it.localToScreen(Offset(0f, it.size.height.toFloat())).y
                 if (bottom.isFinite()) screenBottom = bottom
             }, Alignment.Center) {
                 val density = LocalDensity.current
-                val top = with(density) { headerPx.toDp() }.coerceAtMost(maxHeight)
+                val top = if (side) 0.dp else with(density) { headerPx.toDp() }.coerceAtMost(maxHeight)
                 val covered = sheetTop?.let { screenBottom - it } ?: 0f
-                val bottom = with(density) { maxOf(controlsPx.toFloat(), covered).toDp() }
+                val bottom = with(density) { maxOf(if (side) 0f else controlsPx.toFloat(), covered).toDp() }
                     .coerceAtMost(maxHeight - top)
                 val room = (maxHeight - top - bottom).coerceAtLeast(0.dp)
                 val fade = minOf(32.dp, room * .09f)
@@ -264,7 +255,13 @@ private fun LyricsPage(
                             else list.scrollToItem(destination)
                         }
                     }
-                    val lead = if (lyrics.synced) room * .26f else fade
+                    val focal = when (ui) {
+                        Identity.AURORA -> .33f
+                        Identity.PIXEL, Identity.HIFI -> .17f
+                        Identity.CASSETTE -> .21f
+                        else -> .26f
+                    }
+                    val lead = if (lyrics.synced) room * focal else fade
                     val tail = if (lyrics.synced) room * .55f else fade
                     LazyColumn(Modifier.fillMaxSize().lyricEdges(top, bottom, fade), state = list,
                         contentPadding = PaddingValues(
@@ -285,7 +282,10 @@ private fun LyricsPage(
                                 val end = verse.end
                                 end != null && verse.at != null && clock.longValue in verse.at until end
                             } }
-                            VerseText(verse, style, index == active.intValue || overlap, clock, manual, false, wordEffects) { seek(verse) }
+                            val live = index == active.intValue || overlap
+                            VerseLeaf(verse, live, false, index) {
+                                VerseText(verse, style, live, clock, manual, false, wordEffects) { seek(verse) }
+                            }
                             if (style.backing) verse.backing.forEach { voice ->
                                 val singing by remember(voice, clock) { derivedStateOf {
                                     val start = voice.at
@@ -293,7 +293,9 @@ private fun LyricsPage(
                                     else clock.longValue >= start && clock.longValue < (voice.end ?: verse.end
                                         ?: lyrics.lines.getOrNull(index + 1)?.at ?: Long.MAX_VALUE)
                                 } }
-                                VerseText(voice, style, singing, clock, manual, true, style.immersive) { seek(voice) }
+                                VerseLeaf(voice, singing, true, index) {
+                                    VerseText(voice, style, singing, clock, manual, true, style.immersive) { seek(voice) }
+                                }
                             }
                             if (gap.intValue == index) IntervalDots(moving)
                         }
@@ -306,25 +308,18 @@ private fun LyricsPage(
                 }
             }
         }
-        GlassPanel(Modifier.windowInsetsPadding(safe)
-            .onGloballyPositioned { controlsPx = it.size.height }
-            .padding(horizontal = spacing.medium, vertical = if (full) 8.dp else 12.dp)
-            .widthIn(max = 360.dp).fillMaxWidth(), MaterialTheme.shapes.extraLarge, raised = true) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val controls: @Composable () -> Unit = {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ tick(); player.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
-                        PlayButton(player, state, motion = motion)
-                        IconButton({ tick(); player.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                        if (lyrics?.synced == true && (manual || !style.follow)) {
-                            FilledTonalIconButton({ manual = false; jump++ }) {
-                                Icon(Icons.Rounded.CenterFocusStrong, "Voltar ao verso atual")
-                            }
-                        }
-                    }
-                }
-                if (transportFirst) controls()
+        val dock = if (side) Modifier.align(Alignment.BottomStart).windowInsetsPadding(safe).width(aside)
+            else Modifier.windowInsetsPadding(safe).widthIn(max = 440.dp).fillMaxWidth()
+        GlassPanel(dock.onGloballyPositioned { controlsPx = it.size.height }
+            .padding(horizontal = if (compact) 6.dp else spacing.medium, vertical = if (compact) 4.dp else 12.dp),
+            MaterialTheme.shapes.extraLarge, raised = true) {
+            val controls: @Composable () -> Unit = {
+                val follow: (() -> Unit)? = if (lyrics?.synced == true && (manual || !style.follow)) {
+                    { manual = false; jump++ }
+                } else null
+                ListeningControls(player, state, compact || side, follow)
+            }
+            val tools: @Composable () -> Unit = {
                 if (query != null) key(query) {
                     LyricsTools(model, query, sources?.enabled.orEmpty(), revision.takeIf { calibrated }, offset,
                         badge, original?.sourceId, original?.source, { sheetTop = it }, { result = LyricsState.Loading; retry++ }) {
@@ -332,7 +327,21 @@ private fun LyricsPage(
                         manual = false
                     }
                 }
-                if (!transportFirst) controls()
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val horizontal = maxWidth >= 334.dp && (compact || ui == Identity.MOSAIC || ui == Identity.MONOLITH)
+                if (horizontal) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { tools() }
+                    Box(Modifier.width(220.dp)) { controls() }
+                } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (ui == Identity.CASSETTE || ui == Identity.HIFI || ui == Identity.VAPOR) {
+                        controls()
+                        tools()
+                    } else {
+                        tools()
+                        controls()
+                    }
+                }
             }
         }
     }
@@ -354,7 +363,7 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
         Motion.NORMAL -> if (selected) 85 else 200
     }
     val color by animateColorAsState(target, tween(duration), label = "Verso")
-    val soften = inactive && !manual && style.blur && Build.VERSION.SDK_INT >= 31 && LocalGlassSource.current != null
+    val soften = inactive && !manual && style.blur && style.blurStrength > 0 && LocalVerseBlur.current
     val immersive = wordEffects && selected && verse.words.isNotEmpty()
     val layout = remember(verse) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val through by remember(verse, selected, immersive, clock) { derivedStateOf {
@@ -374,21 +383,12 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
                 addStyle(SpanStyle(color = accent.copy(alpha = .57f)), through, length)
         }
     }
-    val panel = when (LocalIdentity.current) {
-        Identity.MOSAIC -> Modifier.background(if (selected) colors.primaryContainer else colors.surfaceContainerLow,
-            MaterialTheme.shapes.medium).padding(horizontal = 12.dp)
-        Identity.CASSETTE -> Modifier.background(if (selected) colors.surfaceContainerHigh else Color.Transparent)
-            .padding(horizontal = 8.dp)
-        Identity.PIXEL -> Modifier.border(2.dp, if (selected) colors.primary else Color.Transparent)
-            .padding(horizontal = 10.dp)
-        Identity.HIFI -> Modifier.background(Color.Black).padding(horizontal = 10.dp)
-        Identity.VAPOR -> Modifier.background(if (selected) colors.primaryContainer else Color.Transparent,
-            MaterialTheme.shapes.large).padding(horizontal = 12.dp)
-        Identity.MONOLITH -> Modifier.padding(start = if (selected) 0.dp else 14.dp)
-        Identity.AURORA -> Modifier.padding(vertical = 6.dp)
-        Identity.NEBULA -> Modifier
+    val weight = when (LocalIdentity.current) {
+        Identity.AURORA, Identity.VAPOR -> FontWeight.Medium
+        Identity.HIFI, Identity.MONOLITH -> FontWeight.SemiBold
+        else -> FontWeight.Bold
     }
-    Text(text, Modifier.fillMaxWidth().then(panel)
+    Text(text, Modifier.fillMaxWidth()
         .then(if (verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
             else Modifier)
         .heightIn(min = 48.dp).padding(vertical = 10.dp)
@@ -396,7 +396,7 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
         .then(if (immersive) Modifier.sungText(verse, layout, clock, accent, style, LocalMotion.current == Motion.NORMAL) else Modifier),
         onTextLayout = { layout.value = it },
         style = MaterialTheme.typography.headlineMedium, fontSize = font.sp, lineHeight = (font * 1.27f).sp,
-        fontWeight = FontWeight.Bold, textAlign = align,
+        fontWeight = weight, textAlign = align,
         color = if (immersive) accent.copy(alpha = .52f) else color)
     listOfNotNull(verse.translation.takeIf { style.translations }, verse.romanization.takeIf { style.romanization }).forEach {
         Text(it, Modifier.fillMaxWidth().padding(bottom = 6.dp), color = color,
@@ -406,20 +406,21 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
 
 @Composable
 private fun LyricsMessage(state: LyricsState, retry: () -> Unit) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = LocalSpacing.current.gutter),
+    val message = when (state) {
+        is LyricsState.Error -> state.message
+        LyricsState.Instrumental -> "Faixa instrumental"
+        LyricsState.Loading -> "Buscando letra…"
+        else -> "Letra indisponível para esta gravação."
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state is LyricsState.Loading) {
-            if (LocalMotion.current == Motion.NORMAL) CircularProgressIndicator(Modifier.size(28.dp))
-            else Text("Buscando letra…")
-        } else {
-            AstralyStar(Modifier.size(36.dp))
-            Text(when (state) {
-                is LyricsState.Error -> state.message
-                LyricsState.Instrumental -> "Faixa instrumental"
-                else -> "Letra indisponível para esta gravação."
-            }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-            if (state is LyricsState.Error || state == LyricsState.Missing)
-                TextButton(retry) { Text("Tentar novamente") }
-        }
+            if (LocalIdentity.current != Identity.NEBULA) {
+                val width = Modifier.padding(horizontal = LocalSpacing.current.gutter)
+                EditionSkeleton(width.fillMaxWidth(.94f))
+                EditionSkeleton(width.fillMaxWidth(.75f))
+            } else if (LocalMotion.current == Motion.NORMAL) CircularProgressIndicator(Modifier.size(28.dp))
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        } else Vacant(message, if (state is LyricsState.Error || state == LyricsState.Missing) retry else null)
     }
 }

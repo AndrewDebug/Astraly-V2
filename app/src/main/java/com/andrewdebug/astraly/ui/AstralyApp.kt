@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,12 +40,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -90,7 +96,7 @@ private inline fun Motion.exit(normal: () -> ExitTransition) = when (this) {
     Motion.NORMAL -> normal()
 }
 
-private val LocalReselect = compositionLocalOf<MutableSharedFlow<Unit>?> { null }
+internal val LocalReselect = compositionLocalOf<MutableSharedFlow<Unit>?> { null }
 internal val LocalVersions = compositionLocalOf<(String) -> Unit> { error("Missing search") }
 internal val LocalTabVisible = compositionLocalOf { true }
 
@@ -201,13 +207,19 @@ private fun AppNavigation(model: MusicViewModel) {
     }
 
     val window = LocalConfiguration.current
-    val rail = identity != Identity.NEBULA && route != "player" && (
+    val railLayout = identity != Identity.NEBULA && (
         window.screenWidthDp >= 540 && window.screenHeightDp < 500 ||
-        identity == Identity.MONOLITH && window.screenWidthDp >= 400)
+        identity == Identity.MONOLITH && window.screenWidthDp >= 388)
+    val rail = railLayout && route != "player"
     val topMenu = identity.topMenu && !rail && route != "player"
-    val start = if (rail) 60.dp else 0.dp
-    val source = if (route == "player") null else rememberGlassSource()
+    val start = if (rail) identity.railWidth else 0.dp
+    val source = if (route == "player" || identity != Identity.NEBULA) null else rememberGlassSource()
+    val viewport = remember { GlassViewport() }
+    val observer = if (source == null) Modifier else Modifier.nestedScroll(viewport)
+        .onGloballyPositioned { viewport.topLeft = it.positionInRoot() }
     CompositionLocalProvider(
+        LocalGlassOrigin provides remember(viewport) { viewport::origin },
+        LocalPlayingTrack provides state.current?.id?.takeIf { state.advancing },
         LocalGlassSource provides source, LocalCatalog provides { nav.openDetail(it) },
         LocalVersions provides { query ->
             model.submit(query, com.andrewdebug.astraly.data.Category.ALL)
@@ -217,7 +229,15 @@ private fun AppNavigation(model: MusicViewModel) {
     ) {
         Scaffold(
             containerColor = if (blackPlayer) Color.Black else MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    if (identity == Identity.NEBULA) Snackbar(data)
+                    else Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        .background(MaterialTheme.colorScheme.background, MaterialTheme.shapes.medium).housing().padding(12.dp)) {
+                        Text(data.visuals.message, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            },
             topBar = {
                 if (topMenu) {
                     Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing
@@ -246,7 +266,7 @@ private fun AppNavigation(model: MusicViewModel) {
                                 if (route != "player") nav.navigate("player") { launchSingleTop = true }
                             }
                         }
-                        if (!identity.topMenu && !rail) InterfaceMenu(active) { navigate(it) }
+                        if (!identity.topMenu && !railLayout) InterfaceMenu(active) { navigate(it) }
                     }
                 }
             }
@@ -258,7 +278,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
             val bottom = padding.calculateBottomPadding()
-            Box(Modifier.fillMaxSize().glassSource(if (identity == Identity.NEBULA) source else null, MaterialTheme.colorScheme.background),
+            Box(Modifier.fillMaxSize().then(observer).glassSource(source, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {
                 BackHandler(active != Page.HOME && route == active.name) { navigate(Page.HOME) }
                 HorizontalPager(
@@ -291,9 +311,16 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     },
                                     exitTransition = { motion.exit { if (identity == Identity.PIXEL) ExitTransition.None else fadeOut(tween(135)) } },
-                                    popEnterTransition = { motion.enter { fadeIn(tween(185)) } },
+                                    popEnterTransition = { motion.enter { if (identity == Identity.PIXEL) EnterTransition.None else fadeIn(tween(185)) } },
                                     popExitTransition = {
-                                        motion.exit { fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 } }
+                                        motion.exit {
+                                            when (identity) {
+                                                Identity.PIXEL -> ExitTransition.None
+                                                Identity.MONOLITH -> fadeOut(tween(95))
+                                                Identity.MOSAIC -> fadeOut(tween(160)) + scaleOut(tween(185), targetScale = .93f)
+                                                else -> fadeOut(tween(145)) + slideOutVertically(tween(195)) { it / 42 }
+                                            }
+                                        }
                                     }
                                 ) {
                                     composable(Page.HOME.name) {
@@ -345,16 +372,33 @@ private fun AppNavigation(model: MusicViewModel) {
                                         "player",
                                         enterTransition = {
                                             motion.enter {
-                                                slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } +
-                                                    fadeIn(tween(180)) + scaleIn(tween(330), initialScale = .88f,
-                                                        transformOrigin = TransformOrigin(.5f, 1f))
+                                                when (identity) {
+                                                    Identity.AURORA -> fadeIn(tween(360)) + scaleIn(tween(425), initialScale = 1.075f)
+                                                    Identity.MONOLITH -> fadeIn(tween(130))
+                                                    Identity.MOSAIC -> scaleIn(tween(240), initialScale = .82f,
+                                                        transformOrigin = TransformOrigin(.18f, .94f)) + fadeIn(tween(190))
+                                                    Identity.PIXEL -> EnterTransition.None
+                                                    Identity.HIFI -> fadeIn(tween(245))
+                                                    Identity.CASSETTE -> slideInVertically(tween(270)) { -it / 5 } + fadeIn(tween(150))
+                                                    Identity.VAPOR -> slideInHorizontally(tween(270)) { it / 4 } +
+                                                        scaleIn(tween(330), initialScale = 1.10f) + fadeIn(tween(180))
+                                                    Identity.NEBULA -> slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } +
+                                                        fadeIn(tween(180)) + scaleIn(tween(330), initialScale = .88f,
+                                                            transformOrigin = TransformOrigin(.5f, 1f))
+                                                }
                                             }
                                         },
                                         popExitTransition = {
                                             motion.exit {
-                                                slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
-                                                    scaleOut(tween(245), targetScale = .88f,
-                                                        transformOrigin = TransformOrigin(.5f, 1f))
+                                                when (identity) {
+                                                    Identity.PIXEL -> ExitTransition.None
+                                                    Identity.MONOLITH, Identity.HIFI -> fadeOut(tween(120))
+                                                    Identity.AURORA, Identity.VAPOR -> fadeOut(tween(205)) + scaleOut(tween(250), targetScale = 1.05f)
+                                                    Identity.CASSETTE -> slideOutVertically(tween(220)) { -it / 6 } + fadeOut(tween(160))
+                                                    else -> slideOutVertically(tween(245)) { it / 3 } + fadeOut(tween(200)) +
+                                                        scaleOut(tween(245), targetScale = .88f,
+                                                            transformOrigin = TransformOrigin(.5f, 1f))
+                                                }
                                             }
                                         }
                                     ) { playerEntry ->
@@ -391,20 +435,42 @@ private fun AppNavigation(model: MusicViewModel) {
 internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalMotion.current
-    GlassPanel(
+    val glass = LocalGlassPreview.current.value ?: LocalGlass.current
+    val clear = glass.mode != com.andrewdebug.astraly.data.GlassMode.OFF
+    val paper = if (colors.background.luminance() > .5f) Color.Black else Color.White
+    NavigationGlass(
         Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = LocalSpacing.current.medium, vertical = 4.dp),
         MaterialTheme.shapes.extraLarge
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val labels = maxWidth >= 320.dp * LocalDensity.current.fontScale && maxHeight >= 480.dp
+            val slot = maxWidth / Page.entries.size
+            val label = MaterialTheme.typography.labelMedium
+            val labelInk = if (!clear) label else with(LocalDensity.current) {
+                val shade = if (paper == Color.White) Color.Black else Color.White
+                label.copy(shadow = Shadow(shade.copy(.83f), Offset(0f, .5.dp.toPx()), 2.dp.toPx()))
+            }
+            val selectedIndex = Page.entries.indexOfFirst { it.name == active }.coerceAtLeast(0)
+            val light = animateFloatAsState(selectedIndex.toFloat(),
+                tween(if (motion == Motion.NORMAL) 270 else 0), label = "Lente")
+            val density = LocalDensity.current
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.width(slot).fillMaxHeight().offset {
+                    androidx.compose.ui.unit.IntOffset(with(density) { (slot * light.value).roundToPx() }, 0)
+                }.padding(horizontal = 4.dp, vertical = 5.dp)
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                        colors.primary.copy(if (clear) .15f else .21f), colors.primary.copy(.055f))), CircleShape)
+                    .border(.75.dp, colors.primary.copy(if (clear) .49f else .18f), CircleShape))
+            }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 Page.entries.forEach { page ->
                     val selected = page.name == active
                     val tint by animateColorAsState(
-                        if (selected) colors.primary else colors.onSurfaceVariant, tween(if (motion == Motion.OFF) 0 else 180), label = "Ícone"
-                    )
-                    val indicator by animateColorAsState(
-                        if (selected) colors.primary.copy(alpha = .15f) else Color.Transparent, tween(if (motion == Motion.OFF) 0 else 180), label = "Aba"
+                        when {
+                            !clear -> if (selected) colors.primary else colors.onSurfaceVariant
+                            selected -> lerp(colors.primary, paper, .65f)
+                            else -> lerp(colors.onSurface, paper, .50f)
+                        }, tween(if (motion == Motion.OFF) 0 else 180), label = "Ícone"
                     )
                     val scale by animateFloatAsState(
                         if (selected || motion != Motion.NORMAL) 1f else .9f, spring(dampingRatio = .75f, stiffness = 520f), label = "Seleção"
@@ -415,11 +481,11 @@ internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
                         ).heightIn(min = 48.dp).padding(vertical = LocalSpacing.current.small),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(Modifier.size(52.dp, 32.dp).graphicsLayer { scaleX = scale; scaleY = scale }.background(indicator, CircleShape), Alignment.Center) {
+                        Box(Modifier.size(52.dp, 32.dp).graphicsLayer { scaleX = scale; scaleY = scale }, Alignment.Center) {
                             Icon(page.icon, if (labels) null else page.label, tint = tint)
                         }
                         if (labels) {
-                            Text(page.label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+                            Text(page.label, style = labelInk, color = tint, maxLines = 1)
                         }
                     }
                 }

@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.geometry.CornerRadius
+import com.andrewdebug.astraly.ui.Identity.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -102,16 +106,7 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
             valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
             enabled = duration > 0,
             thumb = {
-                val color = if (duration > 0) colors.primary else colors.outline
-                val ui = LocalIdentity.current
-                val width = when (ui) {
-                    Identity.PIXEL -> 10.dp
-                    Identity.HIFI, Identity.MONOLITH -> 2.dp
-                    Identity.CASSETTE -> 12.dp
-                    else -> 5.dp
-                }
-                Spacer(Modifier.size(width, if (drag == null) 24.dp else 30.dp)
-                    .background(color, if (ui == Identity.NEBULA) CircleShape else MaterialTheme.shapes.extraSmall))
+                LevelGrip(LocalIdentity.current, if (duration > 0) colors.primary else colors.outline, drag != null)
             },
             track = {
                 val ui = LocalIdentity.current
@@ -191,36 +186,150 @@ private fun WaveTrack(fraction: Float, moving: Boolean) {
     })
 }
 
+// Use Material's hit testing, keyboard steps, RTL and TalkBack range semantics.
+// Only the track and the grip change between instruments.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PositionScale(ui: Identity, fraction: Float) {
+internal fun InstrumentSlider(
+    value: Float, onValueChange: (Float) -> Unit, modifier: Modifier,
+    valueRange: ClosedFloatingPointRange<Float>, steps: Int = 0, onValueChangeFinished: () -> Unit
+) {
+    val ui = LocalIdentity.current
+    if (ui == NEBULA) {
+        Slider(value, onValueChange, modifier, valueRange = valueRange,
+            steps = steps, onValueChangeFinished = onValueChangeFinished)
+        return
+    }
+    val source = remember { MutableInteractionSource() }
+    val drag by source.collectIsDraggedAsState()
+    val width = (valueRange.endInclusive - valueRange.start).coerceAtLeast(.0001f)
+    Slider(value, onValueChange, modifier.heightIn(min = 48.dp), valueRange = valueRange,
+        steps = steps, onValueChangeFinished = onValueChangeFinished, interactionSource = source,
+        thumb = { LevelGrip(ui, MaterialTheme.colorScheme.primary, drag) },
+        track = { PositionScale(ui, (value - valueRange.start) / width) })
+}
+
+@Composable
+private fun LevelGrip(ui: Identity, ink: Color, dragging: Boolean) {
+    val width = when (ui) {
+        CASSETTE, HIFI -> 21.dp
+        MONOLITH -> 2.dp
+        VAPOR -> 16.dp
+        MOSAIC -> 14.dp
+        PIXEL -> 11.dp
+        else -> 5.dp
+    }
+    val thumb = Modifier.size(width, if (dragging) 31.dp else 24.dp)
+    when (ui) {
+        HIFI, CASSETTE -> Spacer(thumb.drawWithCache {
+            val steel = ui == HIFI
+            val face = Brush.verticalGradient(if (steel)
+                listOf(Color(0xFFF9F3E1), Color(0xFF958F7D), Color(0xFFDEDACC), Color(0xFF625C53))
+                else listOf(Color(0xFF777570), Color(0xFF474440), Color(0xFF272521)))
+            val pad = 2.dp.toPx()
+            onDrawBehind {
+                drawRoundRect(Color.Black, cornerRadius = CornerRadius(3.dp.toPx()))
+                drawRoundRect(face, Offset(pad, pad), Size(size.width - pad * 2, size.height - pad * 2),
+                    CornerRadius(1.dp.toPx()))
+                for (i in -1..1) {
+                    val x = center.x + size.width * .21f * i
+                    drawLine(if (i == 0) if (steel) Carbon else ink else Carbon.copy(.55f),
+                        Offset(x, pad), Offset(x, size.height - pad), if (i == 0) pad else pad * .55f)
+                }
+            }
+        })
+        VAPOR -> Spacer(thumb.drawWithCache {
+            val midpoint = Offset(size.width * .5f, size.height * .5f)
+            val kite = Path().apply {
+                moveTo(midpoint.x, 0f)
+                lineTo(size.width, midpoint.y)
+                lineTo(midpoint.x, size.height)
+                lineTo(0f, midpoint.y)
+                close()
+            }
+            onDrawBehind {
+                drawPath(kite, Midnight)
+                drawPath(kite, ink, style = Stroke(2.dp.toPx()))
+                drawCircle(Lagoon, 2.dp.toPx())
+            }
+        })
+        PIXEL -> Spacer(thumb.background(ink).padding(3.dp).background(LcdInk))
+        NEBULA -> Spacer(thumb.background(ink, CircleShape))
+        else -> Spacer(thumb.background(ink, MaterialTheme.shapes.extraSmall))
+    }
+}
+
+@Composable
+internal fun PositionScale(ui: Identity, fraction: Float) {
     val c = MaterialTheme.colorScheme
-    val neon = remember(c.primary) { Brush.horizontalGradient(listOf(Color(0xFF82ECFF), c.primary)) }
+    val neon = remember(c.primary) { Brush.horizontalGradient(listOf(Lagoon, c.primary)) }
     Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-        val elapsed = fraction * size.width
+        if (size.width <= 0f) return@Canvas
+        val elapsed = fraction.coerceIn(0f, 1f) * size.width
+        val unit = 1.dp.toPx()
         scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
             when (ui) {
-                Identity.HIFI, Identity.CASSETTE -> {
-                    drawLine(Color.Black, Offset(0f, center.y), Offset(size.width, center.y), 5.dp.toPx())
-                    for (i in 0..60) {
-                        val x = size.width * i / 60
-                        val h = if (i % 5 == 0) size.height * .45f else size.height * .2f
-                        drawLine(if (x <= elapsed) c.primary else c.outline,
-                            Offset(x, center.y - h), Offset(x, center.y + h), 1.dp.toPx())
+                HIFI -> {
+                    drawRect(Color.Black)
+                    val steps = ((size.width / unit / 5).toInt() / 5 * 5).coerceIn(10, 80)
+                    val pitch = size.width / steps
+                    repeat(steps) { i ->
+                        val x = i * pitch
+                        val ink = if (x < elapsed) Phosphor else Phosphor.copy(.24f)
+                        drawRect(ink, Offset(x, center.y - 2 * unit), Size(.68f * pitch, 4 * unit))
+                        if (i % 5 == 0) drawLine(ink, Offset(x, 0f), Offset(x, 3 * unit), unit)
                     }
                 }
-                Identity.PIXEL, Identity.MOSAIC -> {
-                    val steps = if (ui == Identity.PIXEL) 32 else 12
-                    val cell = size.width / steps
-                    repeat(steps) { i ->
-                        drawRect(if (i < steps * fraction) c.primary else c.outlineVariant,
-                            Offset(cell * i, 3.dp.toPx()), Size(cell * .8f, 12.dp.toPx()))
+                CASSETTE -> {
+                    drawRect(Carbon)
+                    drawLine(Color.Black, Offset(0f, center.y), Offset(size.width, center.y), 5 * unit)
+                    for (i in 0..40) {
+                        val x = size.width * i / 40
+                        val h = if (i % 5 == 0) size.height * .45f else size.height * .2f
+                        drawLine(if (x <= elapsed) c.primary else Manila.copy(.62f),
+                            Offset(x, center.y - h), Offset(x, center.y + h), unit)
+                    }
+                }
+                PIXEL -> {
+                    val cells = (size.width / (8 * unit)).toInt().coerceIn(8, 36)
+                    val pitch = size.width / cells
+                    drawRect(LcdInk)
+                    repeat(cells) { i ->
+                        val x = pitch * i
+                        drawRect(if (x < elapsed) c.primary else c.primary.copy(.25f),
+                            Offset(x, 3 * unit), Size(pitch * .77f, 12 * unit))
+                    }
+                }
+                MOSAIC -> {
+                    val pitch = size.width / 8
+                    repeat(8) { i ->
+                        val h = unit * if (i % 3 == 0) 14f else 10f
+                        val bounds = Offset(i * pitch, center.y - h * .5f)
+                        val cell = Size(pitch * .93f, h)
+                        drawRoundRect(c.outlineVariant, bounds, cell, CornerRadius(h / 3))
+                        clipRect(right = elapsed) {
+                            drawRoundRect(if (i % 3 == 0) c.secondary else c.primary, bounds, cell, CornerRadius(h / 3))
+                        }
+                    }
+                }
+                VAPOR -> {
+                    drawLine(c.outline, Offset(0f, center.y), Offset(size.width, center.y), unit)
+                    drawLine(neon, Offset(0f, center.y), Offset(elapsed, center.y), 3 * unit)
+                    for (i in 1..9) {
+                        val x = size.width * i / 10
+                        val d = if (i == 5) 6 * unit else 3 * unit
+                        drawLine(if (x < elapsed) Lagoon else c.onSurfaceVariant, Offset(x - d * .45f, center.y + d),
+                            Offset(x + d * .45f, center.y - d), unit)
                     }
                 }
                 else -> {
-                    val stroke = if (ui == Identity.MONOLITH) 1.dp.toPx() else 4.dp.toPx()
+                    val stroke = if (ui == MONOLITH) unit else 2 * unit
                     drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), stroke)
-                    if (ui == Identity.VAPOR) drawLine(neon, Offset(0f, center.y), Offset(elapsed, center.y), stroke)
-                    else drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), stroke)
+                    drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), stroke * 1.5f)
+                    if (ui == AURORA) for (i in 1..3) {
+                        val x = i * size.width / 4
+                        drawCircle(c.primary, 2 * unit, Offset(x, center.y))
+                    }
                 }
             }
         }

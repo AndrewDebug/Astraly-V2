@@ -36,7 +36,7 @@ import com.andrewdebug.astraly.data.Track
 import java.time.LocalTime
 import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+
 import com.andrewdebug.astraly.data.Motion
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,35 +72,63 @@ fun HomeScreen(
             pulled = false
         }
     }
+    val greeting = dayGreeting()
+    var mix by remember { mutableStateOf<com.andrewdebug.astraly.data.Mix?>(null) }
+    mix?.let { MixActions(model, it) { mix = null } }
     PullToRefreshBox(isRefreshing = pulled, onRefresh = { pulled = true; home.refresh() }) {
-        val list = rootListState()
-        val scope = rememberCoroutineScope()
-        val motion = LocalMotion.current
-        val order = ui.homeOrder.filter {
-            when (it) {
-                "weekly" -> personalized
-                "mixes" -> mixes.isNotEmpty()
-                "because" -> becauseOf != null
-                else -> true
+        if (ui != NEBULA) {
+            val recent by home.recent.collectAsStateWithLifecycle()
+            val edition = remember(personal, weekly, recent, because, charts, albums, artists, mixes, personalized,
+                becauseOf, open, ui) {
+                val chapters = mutableListOf<Chapter>()
+                fun songs(id: String, name: String, tracks: List<Track>, loading: Boolean, refresh: (() -> Unit)?) {
+                    chapters += Chapter(id, name, tracks.map { song ->
+                        Selection(song.id, song.title, song.artist, song.cover, song.id, song.durationMs,
+                            open = { play(song) }, more = { options(song) }, byline = { open(song.artistRoute()) })
+                    }, loading, refresh)
+                }
+                songs("recent", "Tocadas recentemente", recent.orEmpty(), recent == null, null)
+                songs("personal", "Feito para você", personal.items, personal.loading, home.madeForYou::refresh)
+                if (personalized) songs("weekly", "Descobertas da semana", weekly.items, weekly.loading, home.weekly::refresh)
+                becauseOf?.let { songs("because", "Porque você ouviu ${it.title}", because.items, because.loading, home.because::refresh) }
+                songs("brasil", "Em alta no Brasil", charts.items, charts.loading, home.trending::refresh)
+                chapters += Chapter("albums", "Álbuns recomendados", albums.items.map { item ->
+                    val route = item.route(true)
+                    Selection(item.url, item.title, item.subtitle, item.cover, open = { open(route) },
+                        byline = item.artistId?.let { id -> { open(CatalogRoute(id, item.subtitle)) } })
+                }, albums.loading, home.albums::refresh)
+                chapters += Chapter("artists", if (personalized) "Seus artistas favoritos" else "Artistas recomendados",
+                    artists.items.map { item ->
+                        val route = item.route(false)
+                        Selection(item.url, item.title, item.subtitle, item.cover,
+                            open = { open(route) }, more = { selectedArtist = route })
+                    }, artists.loading, home.artists::refresh)
+                if (mixes.isNotEmpty()) chapters += Chapter("mixes", "Seus mixes", mixes.map { entry ->
+                    Selection(entry.name, entry.name, entry.description, null, mix = entry, open = { mix = entry })
+                })
+                val order = ui.homeOrder
+                chapters.sortedBy { order.indexOf(it.id) }
             }
-        }
-        LazyColumn(
-            Modifier.fillMaxSize(), state = list,
+            val desk = DiscoveryDesk(greeting, edition, search, settings, home::refresh) { WeeklyPreview(model, statistics) }
+            key(ui) {
+                when (ui) {
+                    AURORA -> AuroraEdition(desk)
+                    MONOLITH -> MonolithIndex(desk)
+                    MOSAIC -> MosaicWall(desk)
+                    CASSETTE -> CassetteCase(desk)
+                    PIXEL -> PixelDirectory(desk)
+                    HIFI -> HiFiReceiver(desk)
+                    VAPOR -> VaporAtrium(desk)
+                    else -> Unit
+                }
+            }
+        } else LazyColumn(
+            Modifier.fillMaxSize(), state = rootListState(),
             contentPadding = PaddingValues(top = spacing.medium, bottom = spacing.section + LocalBottomSpace.current),
             verticalArrangement = Arrangement.spacedBy(spacing.section)
         ) {
-            item("header") {
-                HomeHeader(search, settings, home::refresh,
-                    featured = personal.items.firstOrNull() ?: charts.items.firstOrNull(),
-                    play = play, options = options, sections = order) { section ->
-                    val target = order.indexOf(section) + 1
-                    if (target > 0) scope.launch {
-                        if (motion == Motion.NORMAL) list.animateScrollToItem(target)
-                        else list.scrollToItem(target)
-                    }
-                }
-            }
-            for (section in order) when (section) {
+            item("header") { HomeHeader(greeting, search, settings, home::refresh) }
+            for (section in ui.homeOrder) when (section) {
                 "recent" -> item("recent") {
                     val tracks by home.recent.collectAsStateWithLifecycle()
                     RecentGrid(tracks, play, options)
@@ -142,12 +170,8 @@ fun HomeScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomeHeader(
-    search: () -> Unit, settings: () -> Unit, refresh: () -> Unit, featured: Track?,
-    play: (Track) -> Unit, options: (Track) -> Unit, sections: List<String>, jump: (String) -> Unit
-) {
+private fun dayGreeting(): String {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible = LocalTabVisible.current
     val hour by produceState(LocalTime.now().hour, lifecycle, visible) {
@@ -159,17 +183,17 @@ private fun HomeHeader(
             }
         }
     }
-    val greeting = when (hour) {
+    return when (hour) {
         in 5..11 -> "Bom dia"
         in 12..17 -> "Boa tarde"
         else -> "Boa noite"
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeHeader(greeting: String, search: () -> Unit, settings: () -> Unit, refresh: () -> Unit) {
     val spacing = LocalSpacing.current
-    val ui = LocalIdentity.current
-    if (ui != NEBULA) {
-        HomeMasthead(greeting, search, settings, refresh, featured, play, options, sections, jump)
-        return
-    }
     FlowRow(
         Modifier.fillMaxWidth().padding(start = spacing.gutter, end = spacing.small),
         horizontalArrangement = Arrangement.SpaceBetween
@@ -182,9 +206,9 @@ private fun HomeHeader(
             )
         }
         Row {
-            IconButton(refresh) { Icon(Icons.Default.Refresh, "Atualizar início") }
-            IconButton(search) { Icon(Icons.Default.Search, "Buscar") }
-            IconButton(settings) { Icon(Icons.Default.Settings, "Ajustes") }
+            IconButton(refresh) { IdentityIcon(Icons.Default.Refresh, "Atualizar início") }
+            IconButton(search) { IdentityIcon(Icons.Default.Search, "Buscar") }
+            IconButton(settings) { IdentityIcon(Icons.Default.Settings, "Ajustes") }
         }
     }
 }
@@ -196,7 +220,7 @@ private fun SectionTitle(title: String, retry: (() -> Unit)? = null) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, Modifier.weight(1f).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
-        if (retry != null) IconButton(retry) { Icon(Icons.Default.Refresh, "Atualizar $title") }
+        if (retry != null) IconButton(retry) { IdentityIcon(Icons.Default.Refresh, "Atualizar $title") }
     }
 }
 
@@ -211,10 +235,6 @@ private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Tr
             Modifier.padding(start = spacing.gutter, top = spacing.small, end = spacing.gutter),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
         )
-        return
-    }
-    if (tracks != null && LocalIdentity.current != NEBULA) {
-        RecentCollection(tracks, play, options)
         return
     }
     val count = tracks?.size ?: 6
@@ -292,12 +312,7 @@ private fun <T> Shelf(
     }
     val spacing = LocalSpacing.current
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = spacing.medium)) {
-        val ui = LocalIdentity.current
-        val lanes = if (ui == MOSAIC && maxWidth > 620.dp) 1 else ui.lanes
-        val width = if (ui == AURORA) (maxWidth * .64f).coerceIn(164.dp, 320.dp)
-            else if (ui == VAPOR) (maxWidth * .51f).coerceIn(146.dp, 226.dp)
-            else if (ui != NEBULA && ui != MOSAIC) (maxWidth * .8f).coerceIn(210.dp, 340.dp)
-            else if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
+        val width = if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
             else (maxWidth * .405f).coerceIn(128.dp, 192.dp)
         LazyRow(
             Modifier.fillMaxWidth().pulseWhile(empty),
@@ -305,20 +320,8 @@ private fun <T> Shelf(
             horizontalArrangement = Arrangement.spacedBy(spacing.medium),
             userScrollEnabled = !empty
         ) {
-            if (empty) {
-                items(5) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        repeat(lanes) { HomeCard(width, null, if (round) null else "", null) }
-                    }
-                }
-            } else {
-                if (lanes == 1) items(state.items, key = key) { content(it, width) }
-                else items(state.items.chunked(lanes), key = { key(it.first()) }) { group ->
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        group.forEach { content(it, width) }
-                    }
-                }
-            }
+            if (empty) items(5) { HomeCard(width, null, if (round) null else "", null) }
+            else items(state.items, key = key) { content(it, width) }
         }
     }
 }
@@ -335,33 +338,9 @@ private fun HomeCard(
     val action = if (onClick == null) Modifier else Modifier.combinedClickable(
         onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Mais ações"
     )
-    val ui = LocalIdentity.current
-    if (ui != NEBULA && ui != MOSAIC && ui != VAPOR && ui != AURORA) {
-        Row(Modifier.width(width).heightIn(min = 52.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small)
-            .then(action).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val image = Modifier.size(ui.artSize.dp)
-            if (title == null) Skeleton(image) else {
-                if (ui == PIXEL) Text("> ", color = MaterialTheme.colorScheme.primary)
-                Cover(cover, image.sharedCover(sharedId), trackId, shape)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (subtitle != null) Text(subtitle,
-                        if (subtitleClick == null) Modifier else Modifier.combinedClickable(onClick = subtitleClick, onLongClick = onLongClick),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        return
-    }
     Column(Modifier.width(width).then(action),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-        val image = when {
-            ui == AURORA && !round -> Modifier.width(width).height(width * .72f)
-            ui == VAPOR && !round -> Modifier.width(width).height(width * 1.14f)
-            else -> Modifier.size(width)
-        }
+        val image = Modifier.size(width)
         if (title == null) Skeleton(image.clip(shape)) else Cover(cover, image.sharedCover(sharedId), trackId, shape)
         Spacer(Modifier.height(LocalSpacing.current.small))
         if (title == null) {
@@ -382,6 +361,10 @@ private fun HomeCard(
 @Composable
 internal fun TrackSkeleton() {
     val spacing = LocalSpacing.current
+    if (LocalIdentity.current != NEBULA) {
+        EditionSkeleton(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter, vertical = 4.dp).pulseWhile(true))
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = spacing.gutter).height(68.dp).pulseWhile(true),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.medium)

@@ -10,7 +10,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +19,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.sin
+import kotlin.math.cos
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.andrewdebug.astraly.data.Motion
@@ -65,8 +67,20 @@ internal fun DeckSwitch(
         interactionSource = source, indication = null, role = role, enabled = enabled, onClick = action
     )).padding(top = depth).clip(shape).background(lip).padding(bottom = 6.dp - depth)
         .background(Brush.verticalGradient(face), shape)
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.38f), Color.Transparent)), shape),
-        contentAlignment = Alignment.Center) { content() }
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.38f), Color.Transparent)), shape)
+        .drawWithCache {
+            val line = 1.dp.toPx()
+            val gap = size.width * .15f
+            onDrawWithContent {
+                drawContent()
+                if (size.height > 32.dp.toPx()) for (rib in 0..1) {
+                    val start = Offset(gap, size.height - line * (3 + rib * 2))
+                    val end = Offset(size.width - gap, start.y)
+                    drawLine(Color.Black.copy(.35f), start, end, line)
+                    drawLine(Color.White.copy(.13f), start + Offset(0f, line), end + Offset(0f, line), line)
+                }
+            }
+        }, contentAlignment = Alignment.Center) { content() }
 }
 
 @Composable
@@ -91,58 +105,60 @@ internal fun DigitalMark(mark: Mark, color: Color, modifier: Modifier) {
 // Only the needle reads the real session's smoothed waveform energy. No dB scale or fake stereo.
 @Composable
 internal fun AnalogMeter(energy: () -> Float?) {
-    Canvas(Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(6.dp))
-        .semantics { contentDescription = "Nível relativo do sinal de áudio" }.drawWithCache {
-            val lamp = Brush.radialGradient(listOf(Color(0xFFFFE5AD), Color(0xFFB68850)),
-                Offset(size.width * .5f, size.height), size.width * .64f)
-            onDrawBehind { drawRect(lamp) }
+    // The Android Visualizer provides one relative signal, not calibrated dB
+    // or independent L/R channels. The needle is absent without a real sample.
+    val ink = Color(0xFF392C22)
+    Box(Modifier.fillMaxSize().background(Color(0xFF1B1917)).padding(4.dp)
+        .background(Color.Black, RoundedCornerShape(8.dp)).padding(3.dp)
+        .clip(RoundedCornerShape(6.dp)).semantics { contentDescription = "Nível relativo do sinal de áudio" }
+        .drawWithCache {
+            val lamp = Brush.radialGradient(listOf(Color(0xFFFFE9BB), Color(0xFFEAC48B), Color(0xFFA57345)),
+                Offset(size.width * .5f, size.height * .75f), (size.maxDimension * .72f).coerceAtLeast(1f))
+            val glaze = Brush.verticalGradient(0f to Color.Black.copy(.54f),
+                .09f to Color.Black.copy(.03f), .41f to Color.White.copy(.085f),
+                .415f to Color.Transparent, .95f to Color.Transparent, 1f to ink.copy(.42f))
+            val pivot = Offset(size.width * .5f, size.height * .94f)
+            val radius = minOf(size.width * .51f, size.height * .84f)
+            val heavy = Path()
+            val minor = Path()
+            val hot = Path()
+            val step = 1.dp.toPx()
+            for (i in 0..40) {
+                val t = Math.toRadians(-65.0 + i * 3.25)
+                val dx = sin(t).toFloat() * radius
+                val dy = -cos(t).toFloat() * radius
+                val cut = if (i % 5 == 0) .84f else .93f
+                val marks = if (i > 32) hot else if (i % 5 == 0) heavy else minor
+                marks.moveTo(pivot.x + dx, pivot.y + dy)
+                marks.lineTo(pivot.x + dx * cut, pivot.y + dy * cut)
+            }
+            val copper = Color(0xFFA12D21)
+            val dial = pivot - Offset(radius, radius)
+            val face = Size(2f * radius, 2f * radius)
+            val hub = Brush.linearGradient(listOf(Color.Black, Color(0xFF977246), ink),
+                pivot - Offset(7 * step, 7 * step), pivot + Offset(7 * step, 7 * step))
+            onDrawWithContent {
+                drawRect(lamp)
+                drawPath(heavy, ink, style = Stroke(1.6f * step))
+                drawPath(minor, ink, style = Stroke(.85f * step))
+                drawPath(hot, copper, style = Stroke(1.5f * step))
+                drawArc(ink, 205f, 104f, false, dial, face, style = Stroke(step))
+                drawArc(copper, 309f, 26f, false, dial, face, style = Stroke(3 * step))
+                drawContent()
+                drawCircle(ink, 10 * step, pivot)
+                drawCircle(hub, 7 * step, pivot)
+                drawCircle(Color.Black, 2 * step, pivot)
+                drawRect(glaze)
+            }
         }) {
-        val pivot = Offset(center.x, size.height * .93f)
-        val radius = minOf(size.width * .53f, size.height * .85f)
-        val ink = Color(0xFF392C22)
-        repeat(41) { i ->
-            rotate(-65f + i * 3.25f, pivot) {
-                val len = if (i % 5 == 0) .15f else .068f
-                drawLine(if (i >= 33) Color(0xFFA12D21) else ink,
-                    pivot - Offset(0f, radius), pivot - Offset(0f, radius * (1f - len)),
-                    if (i % 5 == 0) 2.dp.toPx() else 1.dp.toPx())
-            }
-        }
-        energy()?.let { level ->
+        Canvas(Modifier.fillMaxSize()) {
+            val level = energy() ?: return@Canvas
+            val pivot = Offset(size.width * .5f, size.height * .94f)
+            val radius = minOf(size.width * .51f, size.height * .84f)
             rotate(-65f + level.coerceIn(0f, 1f) * 130f, pivot) {
-                drawLine(Color.Black.copy(.25f), pivot, pivot + Offset(4.dp.toPx(), -radius * .94f), 2.dp.toPx())
-                drawLine(Color(0xFF9C2316), pivot, pivot - Offset(0f, radius * .96f), 2.dp.toPx())
+                drawLine(Color.Black.copy(.23f), pivot, pivot + Offset(4.dp.toPx(), -radius * .94f), 2.dp.toPx())
+                drawLine(Color(0xFF9C2316), pivot, pivot - Offset(0f, radius * .96f), 1.8.dp.toPx())
             }
         }
-        drawCircle(ink, 10.dp.toPx(), pivot)
-        drawCircle(Color(0xFF77634C), 4.dp.toPx(), pivot)
-    }
-}
-
-internal fun Modifier.sunset() = drawWithCache {
-    val sky = Brush.verticalGradient(listOf(Color(0xFF151231), Color(0xFF512263), Color(0xFF101126)))
-    val neon = Brush.verticalGradient(listOf(Color(0xFFFFB578), Color(0xFFE659BC)), 0f, size.height * .7f)
-    val r = minOf(size.width * .27f, size.height * .46f)
-    val sun = Offset(size.width * .75f, size.height * .51f)
-    val horizon = size.height * .67f
-    val grid = Path()
-    for (x in -6..6) {
-        grid.moveTo(sun.x, horizon)
-        grid.lineTo(sun.x + x * size.width * .18f, size.height)
-    }
-    for (n in 0..5) {
-        val y = horizon + (size.height - horizon) * n * n / 25f
-        grid.moveTo(0f, y)
-        grid.lineTo(size.width, y)
-    }
-    onDrawBehind {
-        drawRect(sky)
-        drawCircle(neon, r, sun)
-        for (n in 0..4) {
-            val y = sun.y + (n - 2) * r * .13f
-            drawLine(Color(0xFF472059), Offset(sun.x - r, y), Offset(sun.x + r, y), (1 + n).dp.toPx())
-        }
-        drawRect(Color(0xFF151230), Offset(0f, horizon), Size(size.width, size.height - horizon))
-        drawPath(grid, Color(0xFF85EDFF).copy(.45f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
     }
 }

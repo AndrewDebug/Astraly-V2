@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,11 +46,15 @@ internal fun QuickPresets(model: MusicViewModel, sounds: SoundLibrary, audio: Ec
         Text(current?.name ?: "Curva manual", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         TextButton(open) { Text("Galeria de presets") }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = gutter),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        picks.forEach { preset ->
-            FilterChip(preset == current, { model.save { choosePreset(preset) } }, { Text(preset.name) })
+    if (LocalIdentity.current == Identity.NEBULA) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = gutter),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            picks.forEach { preset ->
+                FilterChip(preset == current, { model.save { choosePreset(preset) } }, { Text(preset.name) })
+            }
         }
+    } else StudioChoices(picks.map { it.name }, picks.indexOfFirst { it == current }) { index ->
+        model.save { choosePreset(picks[index]) }
     }
     if (!audio.equalizer) AudioNote("A escolha será ouvida ao ligar o equalizador.")
 }
@@ -131,14 +134,8 @@ internal fun PresetGallery(model: MusicViewModel, audio: EchoSettings, library: 
             AudioNote("Selecionado · ${current?.name ?: "Curva manual"}" +
                 if (audio.equalizer) "" else " · equalizador desligado")
             AudioNote("Curvas estimadas dos presets antes da adaptação à saída.")
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = gutter),
-                singleLine = true, label = { Text("Pesquisar presets") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = gutter),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Shelf.entries.forEach { filter ->
-                    FilterChip(shelf == filter, { shelf = filter }, { Text(filter.label) })
-                }
-            }
+            CollectionFilter(query, { query = it }, "Pesquisar presets", Modifier.padding(horizontal = gutter))
+            Filters(Shelf.entries.map { it.label }, shelf.ordinal) { shelf = Shelf.entries[it] }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = gutter)) {
                 TextButton({ edit = Draft(null, "", audio.curve) }) { Text("Salvar ajuste atual") }
                 TextButton({ importFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
@@ -153,41 +150,40 @@ internal fun PresetGallery(model: MusicViewModel, audio: EchoSettings, library: 
             val favorite = preset.id in library.favorites
             val active = current == preset
             var menu by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().background(if (active) MaterialTheme.colorScheme.primaryContainer
-                else androidx.compose.ui.graphics.Color.Transparent)
-                .clickable { model.save { choosePreset(preset) } }.padding(start = gutter, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                SmallCurve(preset.curve)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(preset.name, style = MaterialTheme.typography.titleSmall,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                    Text(preset.description, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            PresetFace(preset.name, preset.description, active, { model.save { choosePreset(preset) } },
+                curve = { SmallCurve(preset.curve) }) {
                 IconButton({ model.save { editSounds {
                     copy(favorites = if (preset.id in favorites) favorites - preset.id else favorites + preset.id)
                 } } }) {
-                    Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    IdentityIcon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         if (favorite) "Remover dos favoritos" else "Favoritar",
                         tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Box {
-                    IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Opções de ${preset.name}") }
-                    DropdownMenu(menu, { menu = false }) {
-                        if (custom) DropdownMenuItem({ Text("Editar ou renomear") }, {
-                            menu = false
-                            edit = Draft(preset.id, preset.name, preset.curve)
-                        })
-                        DropdownMenuItem({ Text("Duplicar") }, {
-                            menu = false
-                            edit = Draft(null, preset.name.take(48) + " · cópia", preset.curve)
-                        })
-                        DropdownMenuItem({ Text("Exportar JSON") }, {
-                            menu = false
-                            exporting = preset.curve.export()
-                            export.launch("Astraly-preset.json")
-                        })
-                        if (custom) DropdownMenuItem({ Text("Excluir") }, { menu = false; deleting = preset })
+                    IconButton({ menu = true }) { IdentityIcon(Icons.Rounded.MoreVert, "Opções de ${preset.name}") }
+                    if (menu) GlassSheet({ menu = false }) {
+                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                            Heading(preset.name)
+                            ActionBoard(buildList {
+                                if (custom) add(Command(Icons.Rounded.Edit, "Editar ou renomear") {
+                                    menu = false
+                                    edit = Draft(preset.id, preset.name, preset.curve)
+                                })
+                                add(Command(Icons.Rounded.ContentCopy, "Duplicar") {
+                                    menu = false
+                                    edit = Draft(null, preset.name.take(48) + " · cópia", preset.curve)
+                                })
+                                add(Command(Icons.Rounded.Save, "Exportar JSON") {
+                                    menu = false
+                                    exporting = preset.curve.export()
+                                    export.launch("Astraly-preset.json")
+                                })
+                                if (custom) add(Command(Icons.Rounded.Delete, "Excluir") {
+                                    menu = false
+                                    deleting = preset
+                                })
+                            })
+                        }
                     }
                 }
             }
@@ -226,16 +222,12 @@ internal fun PresetGallery(model: MusicViewModel, audio: EchoSettings, library: 
 
 @Composable
 private fun NameField(name: String, duplicate: Boolean, change: (String) -> Unit) {
-    OutlinedTextField(name, { change(it.take(60)) }, singleLine = true, isError = duplicate,
-        label = { Text(if (duplicate) "Nome já usado" else "Nome") })
+    CaptionField(if (duplicate) "Nome já usado" else "Nome", name, invalid = duplicate) { change(it.take(60)) }
 }
 
 @Composable
 private fun GalleryHeading(title: String, back: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Áudio e efeitos") }
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-    }
+    ReturnStrip(title, back)
 }
 
 @Composable
@@ -260,7 +252,7 @@ internal fun SoundProfiles(model: MusicViewModel, audio: EchoSettings, library: 
             ).joinToString(" · ")
             Setting(Icons.Rounded.GraphicEq, profile.name, summary,
                 Modifier.clickable { model.save { manualAudio(sound) } }) {
-                IconButton({ deleting = profile }) { Icon(Icons.Rounded.Delete, "Excluir ${profile.name}") }
+                IconButton({ deleting = profile }) { IdentityIcon(Icons.Rounded.Delete, "Excluir ${profile.name}") }
             }
         }
         if (Build.VERSION.SDK_INT >= 33) {

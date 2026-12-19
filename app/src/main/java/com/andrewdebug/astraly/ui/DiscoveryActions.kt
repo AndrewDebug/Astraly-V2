@@ -1,11 +1,12 @@
 package com.andrewdebug.astraly.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
@@ -57,9 +58,13 @@ internal fun ArtistActions(model: MusicViewModel, route: CatalogRoute, dismiss: 
     var radio by remember(route) { mutableStateOf(false) }
     if (radio) RadioDialog(model, RadioSeed(route.name, route.id), dismiss)
     else GlassSheet(dismiss) {
-        Heading(route.name)
-        DropdownMenuItem({ Text("Abrir artista") }, { dismiss(); open(route) })
-        DropdownMenuItem({ Text("Iniciar rádio") }, { radio = true }, leadingIcon = { Icon(Icons.Rounded.Radio, null) })
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Heading(route.name)
+            ActionBoard(listOf(
+                Command(Icons.Rounded.Person, "Abrir artista") { dismiss(); open(route) },
+                Command(Icons.Rounded.Radio, "Iniciar rádio") { radio = true }
+            ))
+        }
     }
 }
 
@@ -79,40 +84,58 @@ internal fun MixShelf(model: MusicViewModel, mixes: List<Mix>) {
             }
         }
     }
-    selected?.let { mix ->
-        val player = model.playback
-        GlassSheet({ selected = null }) {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 640.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                item {
+    selected?.let { MixActions(model, it) { selected = null } }
+}
+
+@Composable
+internal fun MixActions(model: MusicViewModel, mix: Mix, dismiss: () -> Unit) {
+    val player = model.playback
+    val spacing = LocalSpacing.current
+    val ui = LocalIdentity.current
+    fun queue() {
+        val pending = player.state.value
+        val used = pending.upcoming.mapTo(hashSetOf()) { it.track.id }
+        pending.current?.let { used.add(it.id) }
+        val additions = mix.tracks.filter { used.add(it.id) }
+        additions.forEach { player.enqueue(it) }
+        model.messages.tryEmit(if (additions.isEmpty()) "O mix já está na fila" else "Mix adicionado à fila")
+        dismiss()
+    }
+    fun save() {
+        model.save {
+            val title = saveMix(mix.name, mix.tracks)
+            model.messages.tryEmit("Playlist salva • $title")
+        }
+        dismiss()
+    }
+    GlassSheet(dismiss) {
+        val lanes = trackColumns()
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 640.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                if (ui == Identity.NEBULA) {
                     Heading(mix.name)
                     Text(mix.description, Modifier.padding(horizontal = spacing.gutter))
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically) {
-                        Button({ player.playAll(mix.tracks); selected = null }) { Text("Tocar") }
-                        IconButton({ player.playAll(mix.tracks.shuffled()); selected = null }) {
-                            Icon(Icons.Rounded.Shuffle, "Reprodução aleatória")
+                        Button({ player.playAll(mix.tracks); dismiss() }) { Text("Tocar") }
+                        IconButton({ player.playAll(mix.tracks.shuffled()); dismiss() }) {
+                            IdentityIcon(Icons.Rounded.Shuffle, "Reprodução aleatória")
                         }
-                        IconButton({
-                            val queue = player.state.value
-                            val used = queue.upcoming.mapTo(hashSetOf()) { it.track.id }
-                            queue.current?.let { used.add(it.id) }
-                            val additions = mix.tracks.filter { used.add(it.id) }
-                            additions.forEach { player.enqueue(it) }
-                            model.messages.tryEmit(if (additions.isEmpty()) "O mix já está na fila" else "Mix adicionado à fila")
-                            selected = null
-                        }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar à fila") }
-                        IconButton({
-                            model.save {
-                                val title = saveMix(mix.name, mix.tracks)
-                                model.messages.tryEmit("Playlist salva • $title")
-                            }
-                            selected = null
-                        }) { Icon(Icons.Rounded.LibraryAdd, "Salvar como playlist") }
+                        IconButton(::queue) { IdentityIcon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Adicionar à fila") }
+                        IconButton(::save) { IdentityIcon(Icons.Rounded.LibraryAdd, "Salvar como playlist") }
                     }
+                } else Column(Modifier.padding(horizontal = spacing.gutter, vertical = 8.dp)) {
+                    CollectionArt(mix.name, mix.description, Modifier.fillMaxWidth(), extra = {
+                        IconButton(::save) { IdentityIcon(Icons.Rounded.LibraryAdd, "Salvar como playlist") }
+                    }) { area -> Box(area, Alignment.Center) { MixCover(mix) } }
+                    CollectionTransport(mix.tracks.isNotEmpty(),
+                        { player.playAll(mix.tracks); dismiss() },
+                        { player.playAll(mix.tracks.shuffled()); dismiss() }, more = ::queue)
                 }
-                itemsIndexed(mix.tracks, key = { _, track -> track.id }) { index, track ->
-                    TrackRow(model, track) { player.playAll(mix.tracks, index); selected = null }
-                }
+            }
+            programme(ui, model, mix.tracks, lanes, "mix") { index ->
+                player.playAll(mix.tracks, index)
+                dismiss()
             }
         }
     }
