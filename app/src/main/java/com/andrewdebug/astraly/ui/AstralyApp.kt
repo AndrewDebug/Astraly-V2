@@ -219,7 +219,9 @@ private fun AppNavigation(model: MusicViewModel) {
     val viewport = remember { GlassViewport() }
     val observer = if (source == null) Modifier else Modifier.nestedScroll(viewport)
         .onGloballyPositioned { viewport.topLeft = it.positionInRoot() }
+    val discs = if (identity == Identity.DISC) remember(model) { DiscDesk(model) } else null
     CompositionLocalProvider(
+        LocalDiscDesk provides discs,
         LocalGlassOrigin provides remember(viewport) { viewport::origin },
         LocalPlayingTrack provides state.current?.id?.takeIf { state.advancing },
         LocalGlassSource provides source, LocalCatalog provides { nav.openDetail(it) },
@@ -429,6 +431,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 }
             }
         }
+        discs?.let { DiscHost(it) }
     }
 }
 

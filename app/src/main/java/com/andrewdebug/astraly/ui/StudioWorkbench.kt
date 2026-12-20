@@ -29,7 +29,7 @@ internal fun StudioWorkbench(
     update: (StudioShelf) -> Unit, restore: () -> Unit, active: Boolean, hasTrack: Boolean, preview: (Sample) -> Unit
 ) {
     val c = MaterialTheme.colorScheme
-    val tools = remember(ui) { StudioTool.entries.filter { it != StudioTool.GLASS || ui == NEBULA } }
+    val tools = remember(ui) { StudioTool.entries.filter { (it != StudioTool.GLASS || ui == NEBULA) && (it != StudioTool.DISC || ui == DISC) } }
     val design = shelf.design
     val change: (StudioDesign) -> Unit = { update(shelf.copy(design = it)) }
     Column(Modifier.fillMaxSize()) {
@@ -64,6 +64,7 @@ internal fun StudioWorkbench(
                     StudioTool.PRINTS -> RecipeCollection(ui, shelf, update)
                     StudioTool.ART -> ArtDesk(ui, design, change)
                     StudioTool.GLASS -> OpticsDesk(design, change)
+                    StudioTool.DISC -> DiscArtDesk(design, change)
                     StudioTool.LAYOUT -> LayoutDesk(ui, design, change, preview)
                     StudioTool.SOUND -> {
                         if (!hasTrack) Note("O player e o miniplayer aparecem na prévia quando há uma faixa carregada.")
@@ -279,4 +280,50 @@ private fun LayoutDesk(ui: Identity, design: StudioDesign, change: (StudioDesign
             HorizontalDivider(color = c.outlineVariant)
         }
     }
+}
+
+@Composable
+private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
+    val d = design.disc
+    fun set(value: DiscArt) = change(design.copy(disc = value))
+    var tray by rememberSaveable { mutableStateOf(false) }
+    var transport by rememberSaveable { mutableStateOf(false) }
+    InterfaceTheme(Identity.DISC, design) {
+        Box(Modifier.fillMaxWidth().height(204.dp).clip(RoundedCornerShape(8.dp)), Alignment.Center) {
+            ListeningSet(d.room, d.light, Modifier.fillMaxSize())
+            if (transport) {
+                val tick = mechanicalClick()
+                TrayScene(null, null, tray, false, Modifier.width(196.dp)) { tray = !tray; tick() }
+            } else {
+                if (d.exhibit != 1) Jewel(Modifier.width(128.dp).offset(x = if (d.exhibit == 0) (-26).dp else 0.dp),
+                    geometry = caseForm(d.box)) { bounds ->
+                    Box(bounds.background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center) {
+                        StudioMark(Modifier.size(58.dp), MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (d.exhibit != 2) Optical(null, null, Modifier.width(122.dp).offset(x = if (d.exhibit == 0) 44.dp else 0.dp))
+            }
+        }
+    }
+    TextButton({ transport = !transport }) { Text(if (transport) "Ver exposição" else "Experimentar bandeja") }
+    ScalePicker("Caixa", listOf("Jewel", "DVD", "Slim"), d.box) { set(d.copy(box = it)) }
+    ScalePicker("Disc Care", listOf("Lacrado", "Manuseado", "Vintage"), d.wear) { set(d.copy(wear = it)) }
+    ScalePicker("Acabamento", listOf("Cristal", "Fumê", "Cobalto"), design.finish) { change(design.copy(finish = it)) }
+    ScalePicker("Disco", listOf("Prata", "Ouro", "Dicroico"), design.detail) { change(design.copy(detail = it)) }
+    ScalePicker("Reflexos", listOf("Foscos", "Naturais", "Intensos"), d.glare) { set(d.copy(glare = it)) }
+    ScalePicker("Sala", roomTitles, d.room) { set(d.copy(room = it)) }
+    ScalePicker("Luz", listOf("Baixa", "Média", "Aberta"), d.light) { set(d.copy(light = it)) }
+    ScalePicker("Exposição", listOf("Conjunto", "Disco", "Capa"), d.exhibit) { set(d.copy(exhibit = it)) }
+    ScalePicker("Director’s Menu", directorTitles, d.director) { set(d.copy(director = it)) }
+    ScalePicker("Bandeja", listOf("Grafite", "Cobre", "Anil"), d.transport) { transport = true; set(d.copy(transport = it)) }
+    ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
+    ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
+    ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }
+    ScalePicker("Resposta tátil", listOf("Do player", "Desligada"), if (design.silentTouch) 1 else 0) {
+        change(design.copy(silentTouch = it == 1))
+    }
+    ScalePicker("Sound Room", listOf("Silêncio", "Clique do sistema"), if (d.sounds) 1 else 0) {
+        set(d.copy(sounds = it == 1))
+    }
+    Note("O clique depende dos sons de toque do Android. Para criar sua própria edição, use Presets.")
 }

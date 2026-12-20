@@ -163,6 +163,11 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                     }
                 }
                 if (route.album && complete && (page.expectedTracks == null || page.expectedTracks <= tracks.size)) {
+                    if (ui == Identity.DISC) Box(Modifier.padding(horizontal = spacing.gutter)) {
+                        DiscLinks(com.andrewdebug.astraly.data.DiscRecord("album:${route.id}", page.name,
+                            page.artists.firstOrNull()?.name ?: tracks.first().artist, page.cover ?: tracks.first().cover,
+                            tracks, page.year.orEmpty(), ordered = true))
+                    }
                     AlbumDownload(model, OfflineAlbum(route.id, page.name, tracks))
                 }
             }
@@ -317,9 +322,6 @@ private fun CatalogHeader(
                     textAlign = if (identity == Identity.NEBULA) TextAlign.Center else TextAlign.Start)
                 if (route.album) {
                     val artists = detail?.artists.orEmpty()
-                    if (identity == Identity.DISC) tracks.firstOrNull()?.let { first ->
-                        EditionButton(first.copy(album = name, cover = url ?: first.cover))
-                    }
                     artists.forEach { artist ->
                         Text(artist.name, Modifier.clickable { open(CatalogRoute(artist.id, artist.name)) },
                             style = MaterialTheme.typography.titleMedium, color = colors.primary)

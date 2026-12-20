@@ -13,10 +13,12 @@ import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
+import kotlinx.serialization.Serializable
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
+@Serializable
 internal data class Pressing(
     val id: String, val name: String, val year: String, val country: String,
     val format: String, val packageName: String, val note: String, val barcode: String
@@ -25,8 +27,25 @@ internal data class Pressing(
         .filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-internal data class PrintScan(val faces: List<String>, val url: String)
-internal data class SleeveArchive(val matches: Boolean, val scans: List<PrintScan>)
+@Serializable
+internal data class PrintScan(val faces: List<String>, val url: String, val large: String = url, val caption: String = "")
+
+@Serializable
+internal data class PressTrack(
+    val number: String, val title: String, val recording: String, val playableId: String?,
+    val credits: List<String>, val links: List<String>
+)
+
+@Serializable
+internal data class Medium(val number: Int, val format: String, val title: String, val tracks: List<PressTrack>)
+
+@Serializable
+internal data class SleeveArchive(
+    val matches: Boolean, val scans: List<PrintScan>, val media: List<Medium> = emptyList(),
+    val labels: List<String> = emptyList(), val credits: List<String> = emptyList(),
+    val genres: List<String> = emptyList(), val date: String = "", val group: String = "",
+    val unavailable: Boolean = false
+)
 
 // Metadata only. The transport, credentials and caches for playable media are never used.
 internal object PhysicalEditions {
@@ -55,61 +74,105 @@ internal object PhysicalEditions {
         val f = it.field("format").uppercase(Locale.ROOT)
         f == "CD" || f.startsWith("CD-") || f.contains("DVD") || f == "SACD" || f == "ENHANCED CD"
     }
+    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:remaster(?:ed)?|deluxe|expanded|special edition|anniversary|collector s edition|edition deluxe)\b.*""")
+    private fun String.baseTitle() = key().replace(editionSuffix, "").trim().ifBlank { key() }
+    private fun JSONObject.credits() = objects("relations").mapNotNull {
+        val party = (it.optJSONObject("artist") ?: it.optJSONObject("place"))?.field("name")
+            ?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val attrs = it.optJSONArray("attributes")
+        val roles = if (attrs == null) "" else (0 until attrs.length()).joinToString { i -> attrs.optString(i) }
+        listOf(it.field("type"), roles, party).filter(String::isNotBlank).joinToString(" · ")
+    }.distinct()
+
     private fun JSONObject.sameTrack(song: Track): Boolean {
         val recording = optJSONObject("recording") ?: this
         val title = field("title").ifBlank { recording.field("title") }
         val ms = optLong("length").takeIf { it > 0 } ?: recording.optLong("length")
-        return title.key() == song.title.key() && (credit(song.artist.key()) || recording.credit(song.artist.key())) &&
+        return title.key() == song.title.key() && (credit(song.artist.removeSuffix(" - Topic").key()) || recording.credit(song.artist.removeSuffix(" - Topic").key())) &&
             (song.durationMs <= 0 || ms <= 0 || abs(ms - song.durationMs) <= 4000L) &&
-            song.title.tags().containsAll((recording.field("title") + " " + recording.field("disambiguation")).tags())
+            song.title.tags() == (recording.field("title") + " " + recording.field("disambiguation")).tags()
     }
 
-    suspend fun search(context: Context, song: Track): List<Pressing> = withContext(Dispatchers.IO) {
-        val album = song.album?.key().orEmpty()
-        val artist = song.artist.key()
-        if (artist.isBlank() || (album.isBlank() && song.title.key().isBlank())) return@withContext emptyList()
+    suspend fun search(context: Context, song: Track, offset: Int = 0): Pair<List<Pressing>, Boolean> = withContext(Dispatchers.IO) {
+        val album = song.album?.baseTitle().orEmpty()
+        val artist = song.artist.removeSuffix(" - Topic").key()
+        if (artist.isBlank() || (album.isBlank() && song.title.key().isBlank())) return@withContext emptyList<Pressing>() to false
         val byRecording = album.isBlank()
         val path = if (byRecording) "https://musicbrainz.org/ws/2/recording/" else "$releases/"
         val term = if (byRecording) "recording:\"${song.title.key()}\"" else "release:\"$album\""
         val formats = if (byRecording) "" else " AND (format:CD OR format:DVD OR format:\"DVD-Video\" OR format:\"DVD-Audio\" OR format:\"Enhanced CD\" OR format:SACD)"
         val target = path.toHttpUrl().newBuilder().addQueryParameter("fmt","json")
-            .addQueryParameter("limit", "60").addQueryParameter("query", "$term AND artist:\"$artist\"$formats").build()
+            .addQueryParameter("limit", "60").addQueryParameter("offset", offset.toString()).addQueryParameter("query", "$term AND artist:\"$artist\"$formats").build()
         val json = read(context, target)
         val results = if (byRecording) json.objects("recordings").filter { it.sameTrack(song) }
             .flatMap { it.objects("releases") } else json.objects("releases")
-        val expected = (song.album.orEmpty() + " " + song.title).tags()
+        val expected = song.album.orEmpty().key()
         results.mapNotNull { entry ->
             val id = entry.field("id")
             val name = entry.field("title")
-            val group = entry.optJSONObject("release-group")
-            val notes = listOf(entry.field("disambiguation"), group?.field("disambiguation").orEmpty(),
-                group?.optJSONArray("secondary-types")?.toString().orEmpty()).joinToString(" ")
             val discs = entry.discs()
             if (discs.isEmpty() || !id.matches(validId) || name.isBlank() ||
-                (!byRecording && (!entry.credit(artist) || name.key() != album)) ||
-                !expected.containsAll((name + " " + notes).tags())) return@mapNotNull null
+                (!byRecording && (!entry.credit(artist) || name.baseTitle() != album))) return@mapNotNull null
             Pressing(id, name, entry.field("date").take(4), entry.field("country"),
                 discs.map { it.field("format") }.distinct().joinToString(" / "),
                 entry.field("packaging"), entry.field("disambiguation"), entry.field("barcode"))
-        }.distinctBy { it.id }.sortedBy { it.year.ifEmpty { "9999" } }
+        }.distinctBy { it.id }.sortedWith(compareBy<Pressing> { it.name.key() != expected }
+            .thenBy { it.year.ifEmpty { "9999" } }) to (offset + 60 < json.optInt("count"))
     }
 
-    suspend fun open(context: Context, edition: Pressing, song: Track): SleeveArchive = withContext(Dispatchers.IO) {
-        val url = "$releases/${edition.id}?inc=recordings+artist-credits&fmt=json".toHttpUrl()
-        val release = read(context, url)
-        val checked = release.field("id") == edition.id && release.field("title").key() == edition.name.key() &&
-            release.discs().any { medium -> medium.objects("tracks").any { it.sameTrack(song) } }
-        if (!checked) return@withContext SleeveArchive(false, emptyList())
+    suspend fun open(context: Context, edition: Pressing, songs: List<Track>): SleeveArchive = withContext(Dispatchers.IO) {
+        require(edition.id.matches(validId))
+        val include = "recordings+artist-credits+release-groups+labels+genres+artist-rels+place-rels+url-rels+recording-level-rels"
+        val release = read(context, "$releases/${edition.id}?inc=$include&fmt=json".toHttpUrl())
+        if (release.field("id") != edition.id || release.field("title").key() != edition.name.key())
+            return@withContext SleeveArchive(false, emptyList())
+        val group = release.optJSONObject("release-group")
+        val note = release.field("disambiguation")
+        val actual = (edition.name + " " + note + " " + group?.optJSONArray("secondary-types").toString().orEmpty()).tags()
+        val song = songs.first()
+        val expected = (song.album.orEmpty() + " " + song.title).tags()
+        val compatible = song.album.isNullOrBlank() || (song.album.baseTitle() == edition.name.baseTitle() &&
+            actual.all { it in expected } && expected.all { it in actual || it in song.title.tags() })
+        val videos = Regex("""https://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)[a-zA-Z0-9_-]{11}""")
+        val media = release.discs().mapIndexed { index, disc ->
+            Medium(disc.optInt("position", index + 1), disc.field("format"), disc.field("title"),
+                disc.objects("tracks").map { row ->
+                    val recording = row.optJSONObject("recording") ?: row
+                    val match = songs.singleOrNull { row.sameTrack(it) }
+                    val links = recording.objects("relations").mapNotNull {
+                        it.optJSONObject("url")?.field("resource")?.takeIf(videos::matches)
+                    }
+                    PressTrack(row.field("number"), row.field("title").ifBlank { recording.field("title") },
+                        recording.field("id"), match?.id, recording.credits(), links)
+                })
+        }
+        // A labelled alternate may be inspected, but only a recording-compatible
+        // release can supply the artwork for playback or the virtual shelf.
+        val tracks = media.flatMap { it.tracks }
+        val matched = tracks.mapNotNull { it.playableId }.distinct()
+        val verified = compatible && song.id in matched &&
+            (songs.size == 1 || matched.size * 2 >= songs.size)
+        val labels = release.objects("label-info").mapNotNull { row ->
+            val name = row.optJSONObject("label")?.field("name").orEmpty()
+            listOf(name, row.field("catalog-number")).filter(String::isNotBlank)
+                .joinToString(" · ").ifBlank { null }
+        }
+        val genres = (release.objects("genres") + group?.objects("genres").orEmpty())
+            .filter { it.optInt("count") > 0 }.map { it.field("name") }.distinct()
         val archive = "https://coverartarchive.org/release/${edition.id}"
-        val art = read(context, archive.toHttpUrl(), archive = true)
-        val scans = art.objects("images").mapNotNull { photo ->
+        val art = try { read(context, archive.toHttpUrl(), archive = true) }
+            catch (_: IOException) { null }
+        val scans = art?.objects("images").orEmpty().mapNotNull { photo ->
             val id = photo.field("id").toLongOrNull() ?: return@mapNotNull null
             if (!photo.optBoolean("approved")) return@mapNotNull null
             val tags = photo.optJSONArray("types")
             val faces = (0 until (tags?.length() ?: 0)).map { tags!!.optString(it) }
-            PrintScan(faces, "$archive/$id-500.jpg")
+            val high = photo.optJSONObject("thumbnails")?.has("1200") == true
+            PrintScan(faces, "$archive/$id-500.jpg", if (high) "$archive/$id-1200.jpg" else "$archive/$id-500.jpg",
+                photo.field("comment"))
         }
-        SleeveArchive(true, scans)
+        SleeveArchive(verified, scans, media, labels, release.credits(), genres,
+            release.field("date"), group?.field("title").orEmpty(), art == null)
     }
 
     // One in-flight lookup. Metadata remains usable offline; Coil handles image caching.

@@ -375,7 +375,7 @@ private fun WelcomeCollection(model: MusicViewModel, art: Identity, pick: (Ident
         }
         Button(studio, Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
             Icon(Icons.Rounded.Palette, null)
-            Text("Personalizar no Custom Studio", Modifier.padding(start = 9.dp))
+            Text(if (art == Identity.DISC) "Personalizar no Disc Studio" else "Personalizar no Custom Studio", Modifier.padding(start = 9.dp))
         }
         Text("Experimente os presets, edite os detalhes e compare antes de aplicar. Ao salvar no Studio, a interface será selecionada.",
             color = c.onSurfaceVariant, style = type.bodySmall)

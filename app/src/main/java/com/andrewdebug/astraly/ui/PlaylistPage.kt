@@ -132,6 +132,16 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     RecordLayout(art = { PlaylistArt(row, it) }, info = metadata)
+                    if (LocalIdentity.current == Identity.DISC) {
+                        val desk = LocalDiscDesk.current
+                        val print = row.info?.disc
+                        val record = DiscRecord(print?.let { "cd:${it.id}" } ?: "playlist:$name", name,
+                            print?.inscription ?: "Coletânea", row.info?.image ?: tracks.firstOrNull()?.cover,
+                            tracks, print = print, note = row.info?.description.orEmpty())
+                        TextButton({ if (print == null) desk?.burn(record) else desk?.go(DiscPage.BOX, record) }) {
+                            Text(if (print == null) "Burn Your CD  ·  Criar coletânea" else "Manusear CD virtual")
+                        }
+                    }
                     if (tracks.isNotEmpty()) CollectionTransport(true, play = { model.playback.playAll(tracks) },
                         mix = { model.playback.playAll(tracks.shuffled()) }) { enqueue(tracks) }
                     CollectionFilter(search, { search = it }, "Buscar na playlist") {

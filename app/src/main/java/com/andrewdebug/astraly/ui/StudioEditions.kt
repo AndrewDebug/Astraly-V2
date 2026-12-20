@@ -45,6 +45,12 @@ private val directions by lazy {
             FinishSet("Expositor", "Prateleiras", "Vitrine", "Arquivo"),
             listOf(0x98DFE8, 0xFFCA81, 0xC7ABFF, 0xE7EEF3),
             listOf(
+                StudioPreset("Locadora • 1997", StudioDesign(finish = 2, accent = 0xE7EEF3, transport = 2,
+                    disc = DiscArt(box = 1, director = 3, room = 4, transport = 2, glare = 2, exhibit = 2))),
+                StudioPreset("Depois da aula", StudioDesign(finish = 1, detail = 1, accent = 0xFFCA81, typography = 1,
+                    disc = DiscArt(wear = 2, rack = 1, light = 2, room = 1, transport = 1, director = 1, tempo = 2))),
+                StudioPreset("Arquivo orbital", StudioDesign(detail = 2, accent = 0xC7ABFF, arrangement = 2,
+                    disc = DiscArt(box = 2, room = 5, rack = 2, group = 1, exhibit = 1, director = 2, tempo = 1))),
                 StudioPreset("Primeira tiragem", StudioDesign(firstLibrary = 4, chapters = listOf("albums", "recent"))),
                 StudioPreset("Série ouro", StudioDesign(finish = 1, detail = 1, arrangement = 1, accent = 0xFFCA81, typography = 1)),
                 StudioPreset("Clube do disco", StudioDesign(finish = 2, detail = 2, arrangement = 2, accent = 0xC7ABFF, navigation = 2, scale = 3)))),

@@ -28,6 +28,8 @@ import com.andrewdebug.astraly.ui.DeckAction.*
 
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import kotlinx.coroutines.isActive
+import com.andrewdebug.astraly.data.discFrom
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 // Dimensions in millimetres. Object space stays independent of the projected
 // screen rectangle and of edition photographs. The sleeve pivots at its spine.
@@ -40,8 +42,10 @@ internal val JewelBox = CaseGeometry(142f, 125f, 10.4f, 11f)
 internal val KeepCase = CaseGeometry(135f, 190f, 14f, 9f)
 
 @Composable
-internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = JewelBox, art: @Composable (Modifier) -> Unit) {
-    val finish = LocalDesign.current.finish
+internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDesign.current.disc.box), art: @Composable (Modifier) -> Unit) {
+    val design = LocalDesign.current
+    val care = design.disc
+    val finish = design.finish
     val crystal = when (finish) {
         1 -> Color(0xFF736B67)
         2 -> Color(0xFF34568C)
@@ -62,7 +66,15 @@ internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = JewelBox, art: @
                 val x = pitch * i / 7f
                 drawLine(crystal.copy(.28f), Offset(x, 0f), Offset(x, size.height), .65f)
             }
-            drawRect(varnish)
+            drawRect(varnish, alpha = .45f + .27f * care.glare)
+            if (care.wear > 0) {
+                for (i in 1..(care.wear * 3)) {
+                    val x = size.width * ((i * 37) % 86 + 5) / 100f
+                    val y = size.height * ((i * 23) % 83 + 6) / 100f
+                    drawLine(Color.White.copy(.20f), Offset(x, y), Offset(x + pitch * .65f, y - pitch), .75f)
+                }
+                drawRect(Color(0xFFFFCC88).copy(.035f * care.wear))
+            }
             for (y in listOf(.13f, .83f)) drawRoundRect(crystal.copy(.65f),
                 Offset(size.width - depth * .34f, size.height * y), Size(depth * .34f, depth * .66f), CornerRadius(2f))
             drawRect(crystal.copy(.62f), style = Stroke(1.dp.toPx()))
@@ -106,53 +118,25 @@ internal fun Foil(modifier: Modifier, playing: Boolean = false) {
 
 @Composable
 private fun ListeningRoom.Tray() {
-    var opened by rememberSaveable { mutableStateOf(false) }
-    val moving = motion && LocalMotion.current == Motion.NORMAL
-    val amount = animateFloatAsState(if (opened) 1f else 0f,
-        tween(if (moving) 680 else 0, easing = FastOutSlowInEasing), label = "Dobradiça")
-    val wideCase = if (short && !wide) .7f else .95f
-    val entry = remember(track.id) { Animatable(if (moving) 0f else 1f) }
-    LaunchedEffect(entry) { entry.animateTo(1f, tween(if (moving) 510 else 0)) }
-    Box(Modifier.widthIn(max = 390.dp).fillMaxWidth(wideCase).aspectRatio(JewelBox.ratio)
-        .graphicsLayer {
-            val s = 1f - amount.value * .49f
-            scaleX = s; scaleY = s
-            translationX = size.width * .237f * amount.value
-            translationY = size.height * .12f * (1 - entry.value)
-            rotationZ = -3f * (1 - entry.value)
-        }.background(Color(0xFF272F39), RoundedCornerShape(4.dp)).border(1.dp, Color.Gray), Alignment.Center) {
-        Foil(Modifier.fillMaxHeight(.92f).graphicsLayer {
-            translationX = size.width * .16f * amount.value
-            rotationZ = (1 - entry.value) * 85f
-        }, state.advancing && opened)
-        Jewel(Modifier.fillMaxWidth().graphicsLayer {
-            transformOrigin = TransformOrigin(JewelBox.pivot, .5f)
-            rotationY = -157f * amount.value
-            cameraDistance = 16f * density
-        }) { bounds ->
-            // An opaque inner leaf avoids mirroring the front cover as a back scan.
-            Box(bounds) {
-                art(Modifier.fillMaxSize())
-                if (amount.value > .57f) Box(Modifier.matchParentSize().background(Color(0xFFEDE6D9))
-                    .graphicsLayer { scaleX = -1f }.padding(16.dp), Alignment.Center) {
-                    Column {
-                        Text(track.album ?: track.title, color = Carbon, style = MaterialTheme.typography.titleLarge,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Carbon)
-                        Text(track.artist, color = Carbon, maxLines = 2)
-                    }
-                }
-            }
-        }
+    val desk = LocalDiscDesk.current
+    val shelf by model.discShelf.collectAsStateWithLifecycle()
+    val vault by model.vault.collectAsStateWithLifecycle()
+    val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
+    val tick = mechanicalClick()
+    val ejected = desk?.ejected == true && !state.playing
+    LaunchedEffect(state.playing) { if (state.playing) desk?.ejected = false }
+    TrayScene(record, vault.selections[record.key], ejected, state.advancing,
+        Modifier.widthIn(max = if (short) 204.dp else 298.dp).fillMaxWidth()) {
+        tick()
+        if (!ejected && state.playing) model.playback.toggle()
+        desk?.ejected = !ejected
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-        TextButton({ opened = !opened }) {
-            Text(if (opened) "Fechar estojo" else "Abrir estojo")
-        }
-        EditionButton(track)
+    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp)) { art(Modifier.fillMaxSize()) }
+        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Estojo") }
+        TextButton({ desk?.go(DiscPage.DECK, record) }) { Text("CD Player") }
+        TextButton({ desk?.go(DiscPage.ROOM, record) }) { Text("Sala") }
     }
-    Text("Estojo ilustrativo • capa do catálogo", style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -196,6 +180,7 @@ internal fun DiscShop(desk: DiscoveryDesk) {
                 desk.Shortcuts()
             }
         }
+        item("store") { StoreCounter(desk, gutter) }
         desk.chapters.forEachIndexed { index, chapter ->
             item(chapter.id) {
                 Column {
@@ -247,6 +232,7 @@ internal fun DiscIndex(title: String, entries: List<Destination>, state: LazyLis
                 Foil(Modifier.size(44.dp))
             }
         }
+        if (title == "Biblioteca") item { DiscLinks() }
         itemsIndexed(entries) { i, dest ->
             val photo = dest.picture
             Row(Modifier.fillMaxWidth().clickable(onClick = dest.enter).housing().padding(9.dp),

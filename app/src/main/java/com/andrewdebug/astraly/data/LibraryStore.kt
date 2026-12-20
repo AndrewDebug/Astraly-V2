@@ -271,12 +271,36 @@ class LibraryStore(context: Context) {
         copy(playlistInfo = playlistInfo + (name to info.copy(pinned = !info.pinned)))
     }
 
+    // Burn, edit or duplicate as an ordinary playlist plus print metadata.
+    internal suspend fun burnDisc(old: String?, expected: DiscPrint?, title: String, note: String,
+        image: String?, label: DiscPrint, songs: List<Track>): Boolean {
+        var written = false
+        update {
+            if (title.isBlank() || songs.isEmpty() || (old != title && title in playlists) ||
+                (old != null && (expected == null || !playlists.containsKey(old) ||
+                    playlistInfo[old]?.disc?.id != expected.id))) return@update this
+            val base = if (old == null || old == title) this else copy(
+                playlists = playlists.mapKeys { if (it.key == old) title else it.key }, playlistInfo = playlistInfo - old)
+            val info = (playlistInfo[old] ?: PlaylistInfo()).copy(description = note, image = image, disc = label)
+            written = true
+            base.withSongs(title, songs, info)
+        }
+        return written
+    }
+
+    internal suspend fun detachDisc(title: String, id: String) = update {
+        val info = playlistInfo[title] ?: return@update this
+        if (info.disc?.id != id) return@update this
+        copy(playlistInfo = playlistInfo + (title to info.copy(disc = null)))
+    }
+
     internal suspend fun duplicatePlaylist(name: String) = update {
         val tracks = playlists[name] ?: return@update this
         var title = "$name (cópia)"
         var n = 2
         while (title in playlists) title = "$name (cópia ${n++})"
-        withSongs(title, tracks, (playlistInfo[name] ?: PlaylistInfo()).copy(pinned = false, added = emptyMap()))
+        withSongs(title, tracks, (playlistInfo[name] ?: PlaylistInfo()).copy(pinned = false, added = emptyMap(),
+            disc = playlistInfo[name]?.disc?.copy(id = java.util.UUID.randomUUID().toString(), created = System.currentTimeMillis())))
     }
 
     suspend fun deletePlaylist(name: String) = update {

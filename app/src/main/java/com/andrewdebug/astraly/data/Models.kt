@@ -20,6 +20,7 @@ data class PlaylistInfo(
     val image: String? = null,
     val pinned: Boolean = false,
     val added: Map<String, Long> = emptyMap(),
+    val disc: DiscPrint? = null,
 )
 
 @Serializable

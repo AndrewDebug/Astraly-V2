@@ -77,7 +77,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             Identity.MONOLITH -> listOf(0,2,1,3,4,5,6,7,8)
             else -> sections.indices.toList()
         }
-        val studioEntry = Destination("Custom Studio", Icons.Rounded.AutoAwesome,
+        val studioEntry = Destination(if (ui == Identity.DISC) "Disc Studio" else "Custom Studio", Icons.Rounded.AutoAwesome,
             "Criar, comparar e salvar estilos") { studio = true }
         DestinationIndex("Ajustes", listOf(studioEntry) + order.map { sections[it] }, directory) { YouTubeAccountSetting() }
     } else Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {

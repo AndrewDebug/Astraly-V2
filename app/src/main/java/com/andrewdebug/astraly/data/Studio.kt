@@ -35,6 +35,7 @@ internal data class StudioDesign(
     val movement: Int = 0,
     val silentTouch: Boolean = false,
     val optics: Optics = Optics(),
+    val disc: DiscArt = DiscArt(),
     val glass: Glass? = null
 ) {
     fun bounded() = copy(
@@ -43,7 +44,7 @@ internal data class StudioDesign(
         density = density.coerceIn(0, 2), navigation = navigation.coerceIn(0, 2), firstLibrary = firstLibrary.coerceIn(-1, 5),
         chapters = chapters.distinct().take(9), mini = mini.coerceIn(0, 2), transport = transport.coerceIn(0, 2),
         scale = scale.coerceIn(0, 3), verse = verse.coerceIn(0, 2), movement = movement.coerceIn(0, 2),
-        optics = optics.bounded(), glass = glass?.bounded()
+        disc = disc.safe(), optics = optics.bounded(), glass = glass?.bounded()
     )
 
     fun applyTo(base: Appearance, nebula: Boolean): Appearance = base.copy(

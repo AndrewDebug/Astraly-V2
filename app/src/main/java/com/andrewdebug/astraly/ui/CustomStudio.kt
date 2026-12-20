@@ -88,7 +88,7 @@ internal fun StudioEntry(open: () -> Unit) {
 }
 
 internal enum class StudioTool(val label: String) {
-    PRINTS("Presets"), ART("Direção de arte"), GLASS("Liquid Glass"), LAYOUT("Organização"),
+    PRINTS("Presets"), ART("Direção de arte"), GLASS("Liquid Glass"), DISC("Disc Studio"), LAYOUT("Organização"),
     SOUND("Player e letras"), TYPE("Tipo e movimento")
 }
 
@@ -117,7 +117,7 @@ internal fun CustomStudio(model: MusicViewModel, initial: String? = null,
         var reset by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
         var failure by remember { mutableStateOf(false) }
-        var tab by rememberSaveable { mutableStateOf(StudioTool.PRINTS) }
+        var tab by rememberSaveable { mutableStateOf(if (ui == Identity.DISC) StudioTool.DISC else StudioTool.PRINTS) }
         var sample by rememberSaveable { mutableStateOf(Sample.HOME) }
         var menu by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()

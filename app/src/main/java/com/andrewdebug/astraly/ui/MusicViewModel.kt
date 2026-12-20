@@ -33,6 +33,12 @@ import com.andrewdebug.astraly.data.OfflineAlbum
 import com.andrewdebug.astraly.data.Results
 import com.andrewdebug.astraly.data.RadioSeed
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.passport
+import com.andrewdebug.astraly.data.DiscStore
+import com.andrewdebug.astraly.data.DiscVault
+import com.andrewdebug.astraly.data.DiscRecord
+import com.andrewdebug.astraly.data.virtualShelf
+import kotlinx.coroutines.flow.catch
 import com.andrewdebug.astraly.playback.PlaybackService
 import com.andrewdebug.astraly.playback.QueueItem
 import java.io.IOException
@@ -154,6 +160,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, Library())
     val albums = app.offline.albums.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transfers = app.offline.transfers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val cabinet = DiscStore(application)
+    internal val vault = cabinet.flow.catch { e ->
+        if (e !is IOException) throw e
+        messages.tryEmit("Não foi possível abrir a estante virtual.")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DiscVault())
+    internal val discShelf = combine(vault, library, albums) { items, library, albums ->
+        virtualShelf(items, library, albums)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<DiscRecord>())
+    internal fun collectDisc(block: DiscVault.() -> DiscVault) = save { cabinet.change(block) }
+    internal suspend fun passport(ids: List<String>) = app.store.events.passport(app.store, ids)
+    internal suspend fun pressDisc(old: String?, label: com.andrewdebug.astraly.data.DiscPrint?,
+        record: DiscRecord) = app.store.burnDisc(old, label, record.title, record.note, record.cover,
+            requireNotNull(record.print), record.songs)
 
     val home = HomeFeed(app, viewModelScope, app.store, app.catalog)
     var search by mutableStateOf(SearchState())

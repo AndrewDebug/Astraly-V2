@@ -190,7 +190,7 @@ internal fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel, d
         CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale),
             LocalConfiguration provides phone, LocalTabVisible provides false, LocalGlassSource provides null, LocalBottomSpace provides 0.dp,
             LocalSharedCovers provides null, LocalReselect provides null,
-            LocalCatalog provides {}, LocalVersions provides {},
+            LocalCatalog provides {}, LocalVersions provides {}, LocalDiscDesk provides null,
             LocalStudioMotion provides (draft != null), LocalStudioScroll provides (if (draft == null) null else scroll)) {
             NebulaTheme(LocalFoundation.current) {
                 InterfaceTheme(ui, draft) {
