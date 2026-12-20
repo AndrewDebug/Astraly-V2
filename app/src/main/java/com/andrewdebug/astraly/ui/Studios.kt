@@ -67,6 +67,21 @@ internal fun StudioBook(labels: List<String>, body: @Composable (Int) -> Unit) {
             }
             if (open) Column(Modifier.fillMaxWidth().padding(vertical = 9.dp)) { panel(i) }
         }
+        LUMEN, DISC -> {
+            Row(margin.horizontalScroll(rememberScrollState()).selectableGroup(), gap) {
+                labels.forEachIndexed { i, title ->
+                    Row(Modifier.clip(MaterialTheme.shapes.large)
+                        .background(if (i == page) c.primaryContainer else c.surfaceContainer)
+                        .selectable(i == page, role = Role.Tab) { select(i) }
+                        .heightIn(min = 48.dp).padding(horizontal = 11.dp), gap, Alignment.CenterVertically) {
+                        if (ui == DISC) Text((i+1).toString().padStart(2, '0'), color = c.primary)
+                        else if (page == i) Bloom(Modifier.size(18.dp))
+                        Text(title, color = if (i == page) c.onPrimaryContainer else c.onSurface)
+                    }
+                }
+            }
+            panel(page)
+        }
         AURORA -> {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

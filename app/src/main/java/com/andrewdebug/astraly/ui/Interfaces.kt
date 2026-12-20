@@ -38,7 +38,11 @@ internal enum class Identity(
     HIFI("hifi", "Hi-Fi", InterfaceGroup.RETRO, "Sintonize uma seleção, regule o som no rack e acompanhe o nível do sinal quando disponível.",
         Color(0xFFFFD589), 6, 3, 48, FontFamily.Monospace),
     VAPOR("vapor", "Vapor", InterfaceGroup.RETRO, "Passeie por galerias suspensas, escadarias e arcos. As capas abrem passagens entre as salas.",
-        Color(0xFFFFAECA), 9, 1, 64);
+        Color(0xFFFFAECA), 9, 1, 64),
+    LUMEN("lumen", "Lumen", InterfaceGroup.MODERN, "Um jardim de pequenas descobertas. Capas em pétalas, papel tingido e um caderno para ouvir devagar.",
+        Color(0xFFA44839), 24, 2, 56, FontFamily.Serif),
+    DISC("disc", "Disc", InterfaceGroup.RETRO, "Escolha uma caixa na estante, abra o estojo e explore fotografias de edições físicas.",
+        Color(0xFF98DFE8), 4, 2, 58);
 
     companion object {
         fun from(id: String?) = entries.firstOrNull { it.id == id } ?: NEBULA
@@ -59,14 +63,23 @@ internal fun InterfaceTheme(identity: Identity, draft: StudioDesign? = null, con
     val alternate = identity != NEBULA
     val colors = if (!alternate) appearanceScheme(look) else remember(identity, design.finish, design.accent) {
         val seed = design.accent?.let { Color(it or 0xff000000.toInt()) } ?: identity.accent
-        identity.studioPalette(tonalScheme(seed, false, false).primary, design.finish)
+        if (identity == LUMEN) {
+            val sheet = listOf(Color(0xFFFFF6EB), Color(0xFFEFF6EC), Color(0xFFFCF0F3))[design.finish]
+            val pen = Color(0xFF352B29)
+            fun wash(p: Float) = androidx.compose.ui.graphics.lerp(sheet, seed, p)
+            tonalScheme(seed, light = true, black = false).copy(background = sheet, surface = sheet,
+                onSurface = pen, onBackground = pen, onSurfaceVariant = Color(0xFF675751),
+                surfaceContainerLowest = Color.White, surfaceContainerLow = wash(.035f),
+                surfaceContainer = wash(.065f), surfaceContainerHigh = wash(.105f),
+                surfaceContainerHighest = wash(.15f), outlineVariant = wash(.26f))
+        } else identity.studioPalette(tonalScheme(seed, false, false).primary, design.finish)
     }
     val type = if (!alternate) base else remember(identity, base) {
         val family = if (identity == VAPOR) FontFamily.Serif else identity.family
         val body = if (identity == PIXEL || identity == MONOLITH) family else FontFamily.Default
         val tight = identity == MONOLITH
         val weight = when (identity) {
-            AURORA -> FontWeight.Normal
+            LUMEN, AURORA -> FontWeight.Normal
             MONOLITH -> FontWeight.Medium
             VAPOR -> FontWeight.SemiBold
             HIFI -> FontWeight.Medium
@@ -86,7 +99,7 @@ internal fun InterfaceTheme(identity: Identity, draft: StudioDesign? = null, con
             bodyMedium = base.bodyMedium.copy(fontFamily = body, fontSize = if (tight) 13.sp else 14.sp)
         )
     }
-    val shapes = if (!alternate) MaterialTheme.shapes else remember(identity) {
+    val shapes = if (!alternate) MaterialTheme.shapes else remember(identity, design.finish) {
         fun shape(n: Int) = if (identity == VAPOR) CutCornerShape(topStart = n.dp, bottomEnd = n.dp)
             else RoundedCornerShape(n.dp)
         val r = if (identity == MOSAIC) listOf(20, 5, 32)[design.finish] else identity.radius
@@ -133,7 +146,8 @@ private fun Identity.studioPalette(ink: Color, finish: Int): ColorScheme {
         PIXEL -> Color(0xFF091C13)
         HIFI -> Color(0xFF100F0E)
         VAPOR -> Color(0xFF15102B)
-        NEBULA -> return base
+        DISC -> listOf(Color(0xFF101820), Color(0xFF1B191B), Color(0xFF0B1023))[finish]
+        NEBULA, LUMEN -> return base
     }
     val paper = when (this) {
         AURORA -> Color(0xFFF7F2E6)

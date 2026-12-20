@@ -52,6 +52,8 @@ fun LibraryScreen(model: MusicViewModel) {
         Identity.CASSETTE -> listOf(2, 0, 4, 1, 3, 5)
         Identity.PIXEL -> listOf(3, 1, 0, 2, 4, 5)
         Identity.HIFI -> listOf(4, 0, 5, 2, 1, 3)
+        Identity.LUMEN -> listOf(1, 3, 2, 0, 4, 5)
+        Identity.DISC -> listOf(4, 0, 2, 1, 5, 3)
         Identity.VAPOR -> listOf(1, 2, 4, 3, 0, 5)
         Identity.NEBULA -> tabs.indices.toList()
     }

@@ -55,6 +55,25 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
     BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 3.dp)) {
         val tight = maxWidth < 335.dp || LocalDensity.current.fontScale > 1.5f
         when (LocalIdentity.current) {
+            LUMEN -> Column(Modifier.padding(horizontal = 11.dp).clip(RoundedCornerShape(30.dp))
+                .background(c.surfaceContainerHigh).then(open)) {
+                Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    portrait(Modifier.size(47.dp).clip(petal()))
+                    miniature(Modifier.weight(1f).padding(horizontal = 8.dp), c.onSurface)
+                    play()
+                    nextKey()
+                }
+                line()
+            }
+            DISC -> Column(Modifier.padding(horizontal = 7.dp).housing().then(open)) {
+                line()
+                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Jewel(Modifier.width(if (tight) 46.dp else 59.dp), art = portrait)
+                    miniature(Modifier.weight(1f).padding(horizontal = 8.dp), c.onSurface)
+                    play()
+                    nextKey()
+                }
+            }
             AURORA -> {
                 // Let the photograph run underneath the caption, without framing the artwork twice.
                 Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(6.dp))

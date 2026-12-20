@@ -389,7 +389,7 @@ internal fun queueSurface(ui: Identity, position: Int): Modifier {
             .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh, colors.background)))
         Identity.CASSETTE -> Modifier.padding(vertical = 2.dp).clip(shape).fascia(false)
         Identity.HIFI -> Modifier.padding(vertical = 2.dp).rack().padding(horizontal = 6.dp)
-        Identity.MOSAIC -> Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        Identity.LUMEN, Identity.DISC, Identity.MOSAIC -> Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             .background(if (position % 3 == 0) colors.primaryContainer else colors.surfaceContainerHigh, shape)
         Identity.PIXEL -> Modifier.background(if (position % 2 == 0) Color(0xFF102419) else colors.background)
         Identity.VAPOR -> Modifier.padding(vertical = 3.dp, horizontal = 5.dp).windowFrame()
@@ -418,7 +418,7 @@ private fun LazyListScope.recentQueries(
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 10.dp))
                 HorizontalDivider(color = colors.primary.copy(.25f))
             }
-            Identity.MONOLITH -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
+            Identity.LUMEN, Identity.DISC, Identity.MONOLITH -> Row(row.then(action), verticalAlignment = Alignment.CenterVertically) {
                 Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = type.titleMedium)
                 IdentityIcon(Icons.Default.Search, null)
             }

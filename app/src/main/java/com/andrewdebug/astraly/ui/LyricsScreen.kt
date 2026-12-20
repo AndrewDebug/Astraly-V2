@@ -59,6 +59,7 @@ internal fun LyricsScreen(
     var full by rememberSaveable { mutableStateOf(false) }
     BackHandler { if (full) full = false else close() }
     val scheme = if (LocalIdentity.current == Identity.NEBULA) appearanceScheme(appearance, forceBlack = style.black)
+        else if (style.black && LocalIdentity.current == Identity.LUMEN) tonalScheme(MaterialTheme.colorScheme.primary, false, true)
         else if (style.black) MaterialTheme.colorScheme.copy(background = Color.Black) else MaterialTheme.colorScheme
     val motion = when {
         !playerMotionEnabled() || style.motion == Motion.OFF -> Motion.OFF

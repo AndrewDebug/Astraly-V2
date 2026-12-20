@@ -180,11 +180,9 @@ internal fun HiFiReceiver(desk: DiscoveryDesk) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).inspectionGlass().padding(11.dp), Arrangement.spacedBy(8.dp)) {
-                        Text("SELEÇÃO", style = MaterialTheme.typography.labelSmall, color = Phosphor.copy(.8f))
-                        Text(chapter.short, style = MaterialTheme.typography.titleMedium, color = Phosphor)
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-                            desk.chapters.forEachIndexed { index, _ -> Pilot(index == channel) }
-                        }
+                        val light = instrumentLight()
+                        Text("FONTE  ${channel + 1} / ${desk.chapters.size}", style = MaterialTheme.typography.labelSmall, color = light.copy(.8f))
+                        Text(chapter.short, style = MaterialTheme.typography.titleMedium, color = light)
                     }
                     Spacer(Modifier.width(10.dp))
                     RackDial("Selecionar fonte", channel.toFloat() / channels,
@@ -210,7 +208,7 @@ internal fun HiFiReceiver(desk: DiscoveryDesk) {
             if (chapter.entries.isEmpty()) chapter.NoEntries()
         }
         itemsIndexed(chapter.entries, key = { i, _ -> "${chapter.id}/$i" }) { i, piece ->
-            Row(Modifier.padding(bottom = 3.dp).fillMaxWidth().inspectionGlass().choose(piece)
+            Row(Modifier.padding(bottom = 3.dp).fillMaxWidth().choose(piece)
                 .padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 piece.Art(Modifier.size(if (i == 0) 80.dp else 50.dp))
                 piece.Caption(Modifier.weight(1f).padding(horizontal = 10.dp))

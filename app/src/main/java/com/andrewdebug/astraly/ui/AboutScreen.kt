@@ -47,7 +47,7 @@ internal fun AboutScreen(back: () -> Unit) {
                 when (part) {
                     0 -> {
                         SettingsSection("Eclipse")
-                        Text("Oito interfaces para a mesma biblioteca e o mesmo player. Escolha a sua em Ajustes → Interfaces.",
+                        Text("Dez interfaces para a mesma biblioteca e o mesmo player. Escolha a sua em Ajustes → Interfaces.",
                             Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
                         SettingsSection("Echo")
                         Text("Feel every frequency. Equalizador nativo, normalização de volume e transições entre faixas.",
@@ -102,7 +102,7 @@ private fun EditionSeal() {
         Text(slogan, style = type.bodyMedium, color = c.onSurfaceVariant)
     }
     when (ui) {
-        Identity.NEBULA -> Column(area, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+        Identity.LUMEN, Identity.DISC, Identity.NEBULA -> Column(area, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
             AstralyStar(Modifier.size(72.dp))
             brand()
         }

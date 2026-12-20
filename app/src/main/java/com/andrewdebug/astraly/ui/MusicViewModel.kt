@@ -99,8 +99,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal var interfaceId by mutableStateOf("nebula")
         private set
 
+    private var interfaceRevision = 0L
+    private var requestedInterface: String? = null
     internal fun selectInterface(id: String) {
-        if (id != interfaceId) save { interfaceId = beginInterface(id) }
+        if (id == requestedInterface || (requestedInterface == null && id == interfaceId)) return
+        requestedInterface = id
+        val revision = ++interfaceRevision
+        save {
+            try {
+                val saved = beginInterface(id)
+                // Serialized DataStore edits may complete after a more recent tap.
+                if (interfaceRevision == revision) interfaceId = saved
+            } finally {
+                if (interfaceRevision == revision) requestedInterface = null
+            }
+        }
     }
 
     internal var reviewingWelcome by mutableStateOf(false)

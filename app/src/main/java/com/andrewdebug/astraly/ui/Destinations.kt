@@ -42,6 +42,8 @@ internal fun DestinationIndex(title: String, destinations: List<Destination>,
     val tick = playerTick()
     val padding = deskPadding(14.dp)
     when (ui) {
+        LUMEN -> GardenIndex(title, destinations, state, footer)
+        DISC -> DiscIndex(title, destinations, state, footer)
         AURORA -> LazyColumn(state = state, contentPadding = deskPadding(),
             verticalArrangement = Arrangement.spacedBy(15.dp)) {
             item {

@@ -168,6 +168,17 @@ internal fun VerseLeaf(verse: Verse, selected: Boolean, backing: Boolean, index:
     val w = Modifier.fillMaxWidth()
     val baseline = Modifier.heightIn(min = 48.dp)
     when (LocalIdentity.current) {
+        LUMEN -> Row(w.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(25.dp)) { if (selected && !backing) Bloom(Modifier.size(18.dp)) }
+            Box(Modifier.weight(1f)) { content() }
+        }
+        DISC -> Column(w.padding(vertical = 6.dp)) {
+            if (!backing && at != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(time(at), color = if (selected) c.primary else c.onSurfaceVariant, style = type.labelSmall)
+                HorizontalDivider(Modifier.padding(start = 10.dp), color = if (selected) c.primary else c.outlineVariant)
+            }
+            content()
+        }
         NEBULA -> content()
         AURORA -> {
             val inset = if (backing) 20.dp else 0.dp

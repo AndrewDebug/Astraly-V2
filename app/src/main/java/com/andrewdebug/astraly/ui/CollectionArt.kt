@@ -47,6 +47,14 @@ internal fun CollectionArt(
         }
     }
     when (ui) {
+        LUMEN, DISC -> Column(modifier.padding(vertical = 6.dp)) {
+            if (ui == DISC) Jewel(Modifier.widthIn(max = 245.dp).fillMaxWidth(), art = picture)
+            else picture(Modifier.widthIn(max = 224.dp).fillMaxWidth().aspectRatio(1.13f).clip(petal()))
+            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                caption(Modifier.weight(1f))
+                extra?.invoke()
+            }
+        }
         AURORA -> Column(modifier) {
             picture(Modifier.fillMaxWidth().aspectRatio(if (small) .86f else 1.84f))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -147,6 +155,18 @@ internal fun RowScope.OrderedTrack(position: Int, song: com.andrewdebug.astraly.
         if (song.durationMs > 0) Text(time(song.durationMs), color = c.onSurfaceVariant, style = t.labelMedium)
     }
     when (ui) {
+        LUMEN, DISC -> {
+            if (ui == DISC) Jewel(Modifier.width(49.dp).then(link)) { Cover(song, it) }
+            else Cover(song, Modifier.size(46.dp).clip(petal()).then(link))
+            Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(no, style = t.labelMedium, color = c.primary)
+                    length()
+                }
+                copy(Modifier.fillMaxWidth())
+            }
+            controls()
+        }
         MONOLITH -> {
             Text(no, color = c.onSurfaceVariant, style = t.labelMedium, fontFamily = FontFamily.Monospace)
             copy(Modifier.weight(1f).padding(horizontal = 9.dp))

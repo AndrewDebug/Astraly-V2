@@ -30,6 +30,24 @@ private val directions by lazy {
                     glass = Glass(GlassMode.BALANCED, 11, 30), optics = Optics(19, 43, 55, 0, 34))),
                 StudioPreset("Poeira de estrela", StudioDesign(finish = 2, accent = 0xFAA7D1, verse = 2, arrangement = 2,
                     glass = Glass(GlassMode.INTENSE, 17, 35), optics = Optics(74, 89, 81, 32, 83))))),
+        LUMEN to ArtDirection(
+            FinishSet("Papel", "Aveia", "Sálvia", "Peônia"),
+            FinishSet("Janela da capa", "Pétala", "Arco", "Medalhão"),
+            FinishSet("Jardim", "Ramos", "Duplas", "Herbário"),
+            listOf(0xA44839, 0x396859, 0x924B74, 0x654F9B),
+            listOf(
+                StudioPreset("Sol de domingo", StudioDesign(transport = 2, verse = 2, density = 2)),
+                StudioPreset("Folha de chá", StudioDesign(finish = 1, detail = 1, arrangement = 2, accent = 0x396859, firstLibrary = 1)),
+                StudioPreset("Pétalas de maio", StudioDesign(finish = 2, detail = 2, arrangement = 1, accent = 0x924B74, chapters = listOf("artists", "albums"))))),
+        DISC to ArtDirection(
+            FinishSet("Estojo", "Cristal", "Fumê", "Cobalto"),
+            FinishSet("Reflexo do disco", "Prata", "Ouro", "Dicroico"),
+            FinishSet("Expositor", "Prateleiras", "Vitrine", "Arquivo"),
+            listOf(0x98DFE8, 0xFFCA81, 0xC7ABFF, 0xE7EEF3),
+            listOf(
+                StudioPreset("Primeira tiragem", StudioDesign(firstLibrary = 4, chapters = listOf("albums", "recent"))),
+                StudioPreset("Série ouro", StudioDesign(finish = 1, detail = 1, arrangement = 1, accent = 0xFFCA81, typography = 1)),
+                StudioPreset("Clube do disco", StudioDesign(finish = 2, detail = 2, arrangement = 2, accent = 0xC7ABFF, navigation = 2, scale = 3)))),
         AURORA to ArtDirection(
             FinishSet("Luz da fotografia", "Natural", "Âmbar", "Hora azul"),
             FinishSet("Enquadramento", "Cinema", "Quadrado", "Scope"),

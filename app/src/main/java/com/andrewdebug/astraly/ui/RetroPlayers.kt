@@ -182,8 +182,7 @@ internal fun ListeningRoom.Amplifier() {
     Stage(Modifier.rack().padding(horizontal = 16.dp, vertical = 9.dp), first = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Key(HIDE)
-            Pilot(state.advancing)
-            Text(status.uppercase(), Modifier.weight(1f).padding(start = 6.dp), color = Phosphor,
+            Text(status.uppercase(), Modifier.weight(1f).padding(start = 6.dp), color = instrumentLight(),
                 style = MaterialTheme.typography.labelLarge)
             Key(QUEUE)
         }
@@ -200,7 +199,7 @@ internal fun ListeningRoom.Amplifier() {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Byline(MaterialTheme.typography.titleMedium.copy(letterSpacing = .5.sp), Phosphor, c.onSurface)
+            Byline(MaterialTheme.typography.titleMedium.copy(letterSpacing = .5.sp), instrumentLight(), c.onSurface)
         }
         Box(Modifier.padding(bottom = 12.dp)) { Cursor() }
     }, second = {
@@ -236,7 +235,7 @@ internal fun ListeningRoom.Amplifier() {
             FavoriteButton(model, track)
             DownloadButton(model, track)
         }
-        FlowRow(Modifier.fillMaxWidth().inspectionGlass().padding(3.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        FlowRow(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             Key(EFFECTS, legend = true)
             Key(LAB, legend = true)
             Key(LYRICS, legend = true)

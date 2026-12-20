@@ -176,7 +176,7 @@ private fun ArtDesk(ui: Identity, design: StudioDesign, change: (StudioDesign) -
         change(design.copy(accent = it)); picker = false
     }
     // Small physical components are the ones used by the actual art directions.
-    if (ui.group == InterfaceGroup.RETRO) NebulaTheme(LocalFoundation.current) {
+    if (ui.group == InterfaceGroup.RETRO || ui == LUMEN) NebulaTheme(LocalFoundation.current) {
         InterfaceTheme(ui, design) {
             Box(Modifier.fillMaxWidth().height(132.dp), Alignment.Center) {
                 when (ui) {
@@ -190,6 +190,10 @@ private fun ArtDesk(ui: Identity, design: StudioDesign, change: (StudioDesign) -
                         }
                         DotLabel("01 / ${art.layout.options[design.arrangement]} linhas", scale = 1.65.sp)
                     }
+                    LUMEN -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) {
+                        Bloom(Modifier.size(108.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, petal()).padding(20.dp))
+                    }
+                    DISC -> Jewel(Modifier.width(131.dp)) { area -> Box(area, Alignment.Center) { Foil(Modifier.size(94.dp)) } }
                     VAPOR -> Spacer(Modifier.fillMaxSize().loggia(Room.ATRIUM))
                     else -> Unit
                 }

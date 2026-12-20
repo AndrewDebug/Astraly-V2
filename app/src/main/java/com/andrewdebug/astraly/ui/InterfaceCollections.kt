@@ -31,6 +31,8 @@ internal val Identity.homeOrder: List<String> get() {
         CASSETTE -> listOf("recent", "mixes", "albums")
         PIXEL -> listOf("weekly", "personal", "brasil")
         HIFI -> listOf("albums", "recent", "because")
+        LUMEN -> listOf("personal", "recent", "artists")
+        DISC -> listOf("albums", "mixes", "recent")
         VAPOR -> listOf("artists", "weekly", "mixes")
     }
     return first + (standardOrder - first.toSet())
@@ -52,6 +54,21 @@ internal fun InterfaceTrack(model: MusicViewModel, track: Track, play: () -> Uni
     val row = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = listOf(4, 1, 9)[LocalDesign.current.density].dp)
         .clickable(onClickLabel = "Reproduzir", onClick = play)
     when (ui) {
+        LUMEN -> Row(row.heightIn(min = 66.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(track.cover, Modifier.size(54.dp).artistLink(track), track.id, petal())
+            label(Modifier.weight(1f).padding(horizontal = 12.dp))
+            if (running) Bloom(Modifier.size(19.dp))
+            more()
+        }
+        DISC -> Row(row.housing().padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(end = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (number != null) Text(number, style = type.labelLarge, color = c.primary)
+                if (track.durationMs > 0) Text(time(track.durationMs), style = type.labelSmall)
+            }
+            Jewel(Modifier.width(49.dp).artistLink(track)) { Cover(track, it) }
+            label(Modifier.weight(1f).padding(9.dp))
+            more()
+        }
         MONOLITH -> Column(row) {
             Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (running) Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Tocando", Modifier.padding(end = 8.dp).size(18.dp))

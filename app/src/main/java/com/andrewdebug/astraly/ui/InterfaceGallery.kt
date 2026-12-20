@@ -54,6 +54,11 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var changingTo by remember { mutableStateOf<String?>(null) }
+    // Keep the current preview until the persisted choice reaches the host.
+    LaunchedEffect(active) {
+        if (changingTo == active.id) { selected = null; changingTo = null }
+    }
     val detail = selected?.let { Identity.from(it) }
     val current = remember(model) { model.playback.state.map { it.current }.distinctUntilChanged() }
     val playing by current.collectAsStateWithLifecycle(model.playback.state.value.current)
@@ -118,8 +123,10 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
             }
             val visible = if (playing == null && sample == Sample.PLAYER) Sample.LIBRARY else sample
             val tabs = Sample.entries.filter { it != Sample.PLAYER || playing != null }
-            val previous = Identity.entries[(detail.ordinal - 1).mod(Identity.entries.size)]
-            val next = Identity.entries[(detail.ordinal + 1).mod(Identity.entries.size)]
+            val sequence = remember { Identity.entries.sortedBy { it.group.ordinal } }
+            val position = sequence.indexOf(detail)
+            val previous = sequence[(position - 1).mod(sequence.size)]
+            val next = sequence[(position + 1).mod(sequence.size)]
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
@@ -128,7 +135,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                             IdentityIcon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Comparar com ${previous.title}")
                         }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${detail.group.label}  ·  ${detail.ordinal + 1} / ${Identity.entries.size}",
+                            Text("${detail.group.label}  ·  ${position + 1} / ${sequence.size}",
                                 style = type.labelLarge, color = c.primary)
                             Text(detail.description, style = type.bodyMedium, textAlign = TextAlign.Center)
                         }
@@ -136,7 +143,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                             IdentityIcon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Comparar com ${next.title}")
                         }
                     }
-                    Button({ model.selectInterface(detail.id); selected = null },
+                    Button({ changingTo = detail.id; model.selectInterface(detail.id) },
                         Modifier.fillMaxWidth().padding(top = 13.dp), enabled = active != detail) {
                         Text(if (active == detail) "Interface em uso" else "Aplicar interface")
                     }
@@ -183,6 +190,7 @@ internal fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel, d
         CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale),
             LocalConfiguration provides phone, LocalTabVisible provides false, LocalGlassSource provides null, LocalBottomSpace provides 0.dp,
             LocalSharedCovers provides null, LocalReselect provides null,
+            LocalCatalog provides {}, LocalVersions provides {},
             LocalStudioMotion provides (draft != null), LocalStudioScroll provides (if (draft == null) null else scroll)) {
             NebulaTheme(LocalFoundation.current) {
                 InterfaceTheme(ui, draft) {

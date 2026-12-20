@@ -124,6 +124,8 @@ fun HomeScreen(
                     PIXEL -> PixelDirectory(desk)
                     HIFI -> HiFiReceiver(desk)
                     VAPOR -> VaporAtrium(desk)
+                    LUMEN -> ListeningGarden(desk)
+                    DISC -> DiscShop(desk)
                     else -> Unit
                 }
             }

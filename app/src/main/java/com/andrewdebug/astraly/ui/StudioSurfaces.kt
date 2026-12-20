@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 internal fun Modifier.housing(): Modifier {
     val c = MaterialTheme.colorScheme
     return when (LocalIdentity.current) {
+        LUMEN -> clip(RoundedCornerShape(24.dp)).background(c.surfaceContainer)
+        DISC -> clip(RoundedCornerShape(4.dp)).background(c.surfaceContainer)
+            .border(1.dp, c.outlineVariant, RoundedCornerShape(4.dp)).padding(start = 3.dp)
         NEBULA -> this
         AURORA -> background(Brush.verticalGradient(listOf(c.surfaceContainer, c.background)))
         MONOLITH -> drawWithCache {
@@ -161,6 +164,12 @@ internal fun EditionSetting(icon: ImageVector, title: String, value: String, mod
         }
     }
     when (ui) {
+        LUMEN, DISC -> Row(plate.housing().then(key).padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = c.primary)
+            copy(Modifier.weight(1f).padding(horizontal = 11.dp))
+            action?.invoke()
+        }
         MONOLITH -> Column(plate.then(key)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = type.titleMedium)
@@ -235,6 +244,12 @@ internal fun StudioSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)
             val pivot = Offset(x + r, r)
             scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
                 when (ui) {
+                    LUMEN, DISC -> {
+                        val arc = CornerRadius(if (ui == LUMEN) r else 2 * u)
+                        drawRoundRect(active.copy(.21f), cornerRadius = arc)
+                        drawRoundRect(active, Offset(x, 0f), Size(2*r, 2*r), arc)
+                        if (ui == DISC) drawCircle(c.background, r * .32f, pivot)
+                    }
                     AURORA -> {
                         drawRoundRect(active.copy(.18f), cornerRadius = CornerRadius(r))
                         drawRoundRect(active.copy(.7f), cornerRadius = CornerRadius(r), style = Stroke(u))
@@ -309,6 +324,8 @@ internal fun EmptySleeve(modifier: Modifier) {
         else -> Modifier.background(c.surfaceContainerHigh)
     }), Alignment.Center) {
         when (ui) {
+            LUMEN -> Bloom(Modifier.fillMaxSize(.56f))
+            DISC -> Foil(Modifier.fillMaxSize(.72f))
             MONOLITH -> Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.42f))
             PIXEL -> DotSymbol(Sprite.NOTE, modifier = Modifier.fillMaxSize(.65f), color = LcdInk)
             CASSETTE -> Box(Modifier.fillMaxWidth(.62f).fillMaxHeight(.30f).background(Carbon, CircleShape)) {
@@ -394,7 +411,7 @@ internal fun Vacant(message: String, retry: (() -> Unit)?) {
             Text(message, color = c.onSurfaceVariant)
             again()
         }
-        MOSAIC -> Row(padded.housing().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        LUMEN, DISC, MOSAIC -> Row(padded.housing().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             EmptySleeve(Modifier.size(60.dp))
             Column(Modifier.weight(1f).padding(start = 14.dp)) { text(); again() }
         }

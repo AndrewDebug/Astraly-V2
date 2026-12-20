@@ -91,11 +91,14 @@ private fun MiniTransport(player: Playback, state: PlaybackState, track: Track, 
                     Modifier.fillMaxWidth().padding(horizontal = spacing.small, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Crossfade(track, Modifier.weight(1f), tween(if (motion) 260 else 0), label = "Faixa") { song ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Cover(song.cover, Modifier.size(44.dp).artistLink(song), song.id) { bitmap, _ ->
-                                if (song.id == track.id) tint = cachedArtworkTint(artKey, bitmap, fallback)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Crossfade(track, Modifier.size(44.dp), tween(if (motion) 230 else 0), label = "Capa") { item ->
+                            Cover(item.cover, Modifier.size(44.dp).artistLink(item), item.id) { bitmap, _ ->
+                                if (item.id == track.id) tint = cachedArtworkTint(artKey, bitmap, fallback)
                             }
+                        }
+                        key(track.id) {
+                            val song = track
                             Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
                                 PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
                                 Text(
@@ -165,6 +168,13 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
         tween(if (motion && !reduced && ui != Identity.PIXEL) 180 else 0), label = "Transporte")
     val glyph = Modifier.size(size * .52f * iconScale)
     when (ui) {
+        Identity.LUMEN -> Box(key.clip(petal()).background(c.primary), Alignment.Center) {
+            Icon(icon, label, glyph, c.onPrimary)
+        }
+        Identity.DISC -> Box(key.clip(RoundedCornerShape(6.dp)).background(c.surfaceContainerHighest)
+            .border(1.dp, if (state.playing) c.primary else c.outline, RoundedCornerShape(6.dp)), Alignment.Center) {
+            Icon(icon, label, glyph, c.primary)
+        }
         Identity.PIXEL -> Box(key.border(2.dp, c.primary).padding(4.dp)
             .background(if (pressed) c.onPrimary else c.primary), Alignment.Center) {
             val mark = if (state.failed) Mark.RETRY else if (state.playing) Mark.PAUSE else Mark.PLAY

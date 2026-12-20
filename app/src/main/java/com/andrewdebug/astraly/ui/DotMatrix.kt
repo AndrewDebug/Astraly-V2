@@ -59,12 +59,14 @@ internal fun DotLabel(value: String, modifier: Modifier = Modifier, color: Color
     val matrix = LocalDesign.current.detail
     val rows = remember(value) { dotRows(value) }
     val cell = with(LocalDensity.current) { scale.toDp() }
-    BoxWithConstraints(modifier) {
-        if (rows == null || cell * (rows.size * 6 - 1) > maxWidth) {
-            Text(value.uppercase(), color = color, style = MaterialTheme.typography.labelLarge,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        } else {
-            Canvas(Modifier.size(cell * (rows.size * 6 - 1), cell * 12)
+    // Select the glyph run in the measurement pass. This also supports intrinsic
+    // measurement in menus, without composing a sub-layout for every label.
+    val span = rows?.let { cell * (it.size * 6 - 1) }
+    androidx.compose.ui.layout.Layout(modifier = modifier, content = {
+        Text(value.uppercase(), color = color, style = MaterialTheme.typography.labelLarge,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (rows != null && span != null) {
+            Canvas(Modifier.size(span, cell * 12)
                 .semantics { text = androidx.compose.ui.text.AnnotatedString(value) }) {
                 val pitch = cell.toPx()
                 val pixel = Size(pitch * .94f, pitch * .94f)
@@ -75,6 +77,12 @@ internal fun DotLabel(value: String, modifier: Modifier = Modifier, color: Color
                     }
                 }
             }
+        }
+    }) { children, bounds ->
+        val fits = span != null && span.roundToPx() <= bounds.maxWidth && (cell * 12).roundToPx() <= bounds.maxHeight
+        val label = children[if (fits) 1 else 0].measure(bounds.copy(minWidth = 0, minHeight = 0))
+        layout(bounds.constrainWidth(label.width), bounds.constrainHeight(label.height)) {
+            label.placeRelative(0, 0)
         }
     }
 }

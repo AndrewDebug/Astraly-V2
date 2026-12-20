@@ -317,6 +317,9 @@ private fun CatalogHeader(
                     textAlign = if (identity == Identity.NEBULA) TextAlign.Center else TextAlign.Start)
                 if (route.album) {
                     val artists = detail?.artists.orEmpty()
+                    if (identity == Identity.DISC) tracks.firstOrNull()?.let { first ->
+                        EditionButton(first.copy(album = name, cover = url ?: first.cover))
+                    }
                     artists.forEach { artist ->
                         Text(artist.name, Modifier.clickable { open(CatalogRoute(artist.id, artist.name)) },
                             style = MaterialTheme.typography.titleMedium, color = colors.primary)

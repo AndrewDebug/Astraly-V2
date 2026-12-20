@@ -361,7 +361,7 @@ internal fun HistoryEntry(model: MusicViewModel, event: com.andrewdebug.astraly.
             }
             HorizontalDivider()
         }
-        MOSAIC -> Row(line.then(tap), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        DISC, LUMEN, MOSAIC -> Row(line.then(tap), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             Cover(song, Modifier.size(60.dp).artistLink(song))
             Column(Modifier.weight(1f).housing().padding(11.dp)) {
                 if (clock != null) Text(clock, style = type.labelMedium, color = c.secondary)

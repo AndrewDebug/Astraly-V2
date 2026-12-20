@@ -212,7 +212,11 @@ private fun edgeShader() = android.graphics.RuntimeShader("""
             float travel = angle / sqrt(max(0.12, 1.0 - angle * angle));
             float2 shift = n * breadth * travel * power;
             float2 uv = clamp(xy - shift, float2(0.5), extent - 0.5);
-            half3 rgb = page.eval(uv).rgb;
+            // Integrate along the tangent of the lip so scrolling letters
+            // contribute local colour without becoming a second readable image.
+            float2 tangent = float2(-n.y, n.x) * breadth * (0.12 + slope * 0.16);
+            half3 rgb = page.eval(uv).rgb * half(0.4) +
+                (page.eval(uv + tangent).rgb + page.eval(uv - tangent).rgb) * half(0.3);
             // A narrow secondary reflection follows the curved normal. Sample
             // the page inwards to keep the light tied to the actual artwork.
             float2 reflected = clamp(uv - n * breadth * 0.65, float2(0.5), extent - 0.5);
@@ -220,7 +224,7 @@ private fun edgeShader() = android.graphics.RuntimeShader("""
             float key = max(dot(n, float2(-0.47, -0.88)), 0.0);
             float rim = smoothstep(0.79, 1.0, slope);
             float shine = key * key * rim * lustre;
-            half alpha = half(smoothstep(0.0, 1.0, slope) * (0.18 + power * 0.58));
+            half alpha = half(smoothstep(0.0, 1.0, slope) * (0.13 + power * 0.49));
             return half4(mix(rgb, half3(1.0), half(shine * 0.38)) * alpha, alpha);
         }
     """.trimIndent())
@@ -330,8 +334,8 @@ internal fun GlassPanel(
     GlassBody(modifier, shape, raised, navigation = false, content = content)
 }
 
-// A thin navigation lens should transmit much more detail than a raised control
-// panel. Keep the preference values from earlier builds, including manual values.
+// Blur the page under tight navigation labels more than the larger track metadata.
+// Existing Studio slider values still control both optical paths.
 @Composable
 internal fun NavigationGlass(modifier: Modifier, shape: Shape, content: @Composable BoxScope.() -> Unit) {
     GlassBody(modifier, shape, raised = false, navigation = true, content = content)
@@ -369,7 +373,7 @@ private fun GlassBody(modifier: Modifier, baseShape: Shape, raised: Boolean, nav
             val layerOrigin = LocalGlassOrigin.current
             var origin by remember { mutableStateOf(Offset.Zero) }
             var extent by remember { mutableStateOf(IntSize.Zero) }
-            val radius = glass.blur * if (navigation) .34f else .46f
+            val radius = glass.blur * (if (navigation) .63f else .56f) + relief * 1.4f
             val blur = with(LocalDensity.current) { radius.dp.toPx().coerceIn(.5f, radius * 2.8f) }
             val (effect, mapped) = frost(blur, light, optics.chroma)
             val magnification = 1f + relief * if (raised) .028f else .018f
@@ -385,23 +389,23 @@ private fun GlassBody(modifier: Modifier, baseShape: Shape, raised: Boolean, nav
                 val through = .59f + clarity * .36f
                 Spacer(Modifier.matchParentSize().background(surface.copy(1f - through)))
             } else {
-                val transmission = .50f + clarity * .40f
+                val transmission = .60f + clarity * .34f
                 val shade = remember(light, raised, mapped, transmission) {
-                    val floor = (1f - (if (light) .55f else .51f) / transmission).coerceAtLeast(.08f)
+                    val floor = (1f - (if (light) .67f else .65f) / transmission).coerceAtLeast(.08f)
                     val guard = neutral.copy(if (mapped) floor else maxOf(floor, 1f - .245f / transmission))
-                    Brush.verticalGradient(0f to Color.Transparent, .24f to guard, .76f to guard, 1f to Color.Transparent)
+                    Brush.verticalGradient(0f to Color.Transparent, .32f to guard, .68f to guard, 1f to Color.Transparent)
                 }
                 Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)).background(shade))
             }
             OpticalEdge(layer, extent, shape) { origin - layerOrigin() }
             if (navigation) {
-                val mask = if (mapped) .18f + clarity * .16f else .54f + clarity * .16f
+                val mask = if (mapped) .22f + clarity * .14f else .54f + clarity * .16f
                 NavigationContrast(neutral, mask)
             }
         } else if (glass.mode != GlassMode.OFF) {
             // Power saving, low RAM, software rendering and Android 8–11. Let
             // the unfiltered page show through without creating a second layer.
-            val transmission = if (navigation) .27f + clarity * .19f else .12f + clarity * .14f
+            val transmission = if (navigation) .20f + clarity * .16f else .14f + clarity * .14f
             Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)))
             if (navigation) NavigationContrast(neutral, .24f + clarity * .19f)
         } else Spacer(Modifier.matchParentSize().background(if (glass.mode == GlassMode.OFF && !black) colors.surfaceContainerHigh else surface))
@@ -489,7 +493,7 @@ private fun DialogTitle(ui: Identity, title: @Composable () -> Unit) {
     val type = MaterialTheme.typography
     val width = Modifier.fillMaxWidth()
     when (ui) {
-        Identity.NEBULA -> title()
+        Identity.LUMEN, Identity.DISC, Identity.NEBULA -> title()
         Identity.AURORA -> Column(width, Arrangement.spacedBy(9.dp)) {
             ProvideTextStyle(type.headlineSmall) { title() }
             Spacer(Modifier.size(44.dp, 1.dp).background(c.primary))

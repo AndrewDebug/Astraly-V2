@@ -3,6 +3,7 @@ package com.andrewdebug.astraly.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -149,6 +150,16 @@ internal fun TransferRow(model: MusicViewModel, transfer: Transfer) {
             style = type.labelLarge, modifier = Modifier.padding(top = 6.dp))
     }
     when (ui) {
+        DISC, LUMEN -> Column(line.housing().padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ui == DISC) Jewel(Modifier.width(52.dp)) { Cover(song, it) }
+                else Cover(song, Modifier.size(48.dp).clip(petal()))
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) { title(Modifier); status() }
+                commands()
+            }
+            progress()
+            report()
+        }
         NEBULA -> Column(line) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(song, Modifier.size(44.dp))

@@ -217,12 +217,15 @@ private fun LevelGrip(ui: Identity, ink: Color, dragging: Boolean) {
         CASSETTE, HIFI -> 21.dp
         MONOLITH -> 2.dp
         VAPOR -> 16.dp
+        LUMEN, DISC -> 18.dp
         MOSAIC -> 14.dp
         PIXEL -> 11.dp
         else -> 5.dp
     }
     val thumb = Modifier.size(width, if (dragging) 31.dp else 24.dp)
     when (ui) {
+        LUMEN -> Bloom(thumb, dragging)
+        DISC -> Foil(Modifier.size(width))
         HIFI, CASSETTE -> Spacer(thumb.drawWithCache {
             val steel = ui == HIFI
             val face = Brush.verticalGradient(if (steel)
@@ -264,6 +267,7 @@ private fun LevelGrip(ui: Identity, ink: Color, dragging: Boolean) {
 @Composable
 internal fun PositionScale(ui: Identity, fraction: Float) {
     val c = MaterialTheme.colorScheme
+    val light = instrumentLight()
     val neon = remember(c.primary) { Brush.horizontalGradient(listOf(Lagoon, c.primary)) }
     Canvas(Modifier.fillMaxWidth().height(18.dp)) {
         if (size.width <= 0f) return@Canvas
@@ -277,9 +281,8 @@ internal fun PositionScale(ui: Identity, fraction: Float) {
                     val pitch = size.width / steps
                     repeat(steps) { i ->
                         val x = i * pitch
-                        val ink = if (x < elapsed) Phosphor else Phosphor.copy(.24f)
+                        val ink = if (x < elapsed) light else light.copy(.24f)
                         drawRect(ink, Offset(x, center.y - 2 * unit), Size(.68f * pitch, 4 * unit))
-                        if (i % 5 == 0) drawLine(ink, Offset(x, 0f), Offset(x, 3 * unit), unit)
                     }
                 }
                 CASSETTE -> {
@@ -312,6 +315,19 @@ internal fun PositionScale(ui: Identity, fraction: Float) {
                         clipRect(right = elapsed) {
                             drawRoundRect(if (i % 3 == 0) c.secondary else c.primary, bounds, cell, CornerRadius(h / 3))
                         }
+                    }
+                }
+                LUMEN -> {
+                    drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), 2 * unit, StrokeCap.Round)
+                    drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), 4 * unit, StrokeCap.Round)
+                }
+                DISC -> {
+                    drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), unit)
+                    drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), 2 * unit)
+                    for (i in 1..9) {
+                        val x = i * size.width / 10
+                        drawLine(if (x <= elapsed) c.primary else c.outline, Offset(x, center.y - 3 * unit),
+                            Offset(x, center.y + 3 * unit), unit)
                     }
                 }
                 VAPOR -> {

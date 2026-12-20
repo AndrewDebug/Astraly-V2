@@ -134,7 +134,7 @@ internal fun PresetFace(name: String, detail: String, active: Boolean, apply: ()
         }
     }
     when (ui) {
-        MOSAIC, VAPOR -> Column(edge.housing().padding(6.dp)) {
+        DISC, LUMEN, MOSAIC, VAPOR -> Column(edge.housing().padding(6.dp)) {
             caption(Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 curve()
@@ -318,7 +318,7 @@ internal fun LabStage(
                     screen(Modifier.weight(1f).fillMaxWidth())
                     Column(Modifier.padding(start = 16.dp).windowFrame()) { modes(); keys() }
                 }
-                NEBULA -> {
+                LUMEN, DISC, NEBULA -> {
                     heading()
                     screen(Modifier.weight(1f).fillMaxWidth())
                     modes(); keys()

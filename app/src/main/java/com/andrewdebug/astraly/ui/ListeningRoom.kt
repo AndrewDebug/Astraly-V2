@@ -99,6 +99,8 @@ internal fun InterfacePlayer(
                 PIXEL -> PocketPlayer()
                 HIFI -> Amplifier()
                 VAPOR -> WaterTheatre()
+                LUMEN -> LumenPlayer()
+                DISC -> DiscPlayer()
                 NEBULA -> Unit // Original immersive player stays in PlayerScreen.
             }
         }

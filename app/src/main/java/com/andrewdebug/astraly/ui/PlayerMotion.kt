@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -51,10 +53,10 @@ internal fun playerTick(): () -> Unit {
 @Composable
 internal fun PlayerTitle(title: String, style: TextStyle, motion: Boolean) {
     // basicMarquee measures first and only scrolls overflowing content.
-    val scroll = if (motion) Modifier.basicMarquee(
-        iterations = Int.MAX_VALUE, initialDelayMillis = 1800, velocity = 26.dp
+    val scroll = if (motion) Modifier.clipToBounds().basicMarquee(
+        spacing = MarqueeSpacing.fractionOfContainer(1f), iterations = Int.MAX_VALUE, initialDelayMillis = 1800, velocity = 26.dp
     ) else Modifier
-    Text(title, scroll, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    androidx.compose.runtime.key(title) { Text(title, scroll, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 // Only the artwork accepts horizontal drags. Keep taps, the slider and the

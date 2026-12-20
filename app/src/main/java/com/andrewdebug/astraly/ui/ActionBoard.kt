@@ -56,7 +56,7 @@ internal fun ActionBoard(commands: List<Command>, modifier: Modifier = Modifier,
                         val press = Modifier.clickable(enabled = cmd.enabled, role = Role.Button, onClick = cmd.perform)
                         when (ui) {
                             NEBULA -> DropdownMenuItem({ Text(cmd.text) }, cmd.perform, cell, enabled = cmd.enabled)
-                            AURORA -> Row(cell.then(press).padding(horizontal = 6.dp), Arrangement.spacedBy(10.dp),
+                            LUMEN, DISC, AURORA -> Row(cell.then(press).padding(horizontal = 6.dp), Arrangement.spacedBy(10.dp),
                                 Alignment.CenterVertically) {
                                 if (!transport || main) Icon(cmd.icon, null, Modifier.size(21.dp))
                                 Text(cmd.text, style = if (main) type.titleLarge else type.bodyLarge,

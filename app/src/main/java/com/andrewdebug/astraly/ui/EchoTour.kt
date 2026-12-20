@@ -5,6 +5,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -39,7 +46,16 @@ import kotlin.math.sin
 @Composable
 internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit) {
     var page by rememberSaveable(update) { mutableIntStateOf(if (update) 3 else 0) }
+    var inspecting by rememberSaveable { mutableStateOf<String?>(null) }
+    var desk by rememberSaveable { mutableStateOf(false) }
+    val art = Identity.from(inspecting ?: model.interfaceId)
     val look = LocalAppearance.current
+    if (desk) CompositionLocalProvider(LocalIdentity provides Identity.from(model.interfaceId)) {
+        CustomStudio(model, art.id, { selected ->
+            inspecting = selected.id
+            model.selectInterface(selected.id)
+        }) { desk = false }
+    }
     val animated = look.motion == Motion.NORMAL && playerMotionEnabled()
     val colors = MaterialTheme.colorScheme
     val gutter = LocalSpacing.current.gutter
@@ -58,6 +74,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
     }
     BackHandler { back() }
     CompositionLocalProvider(LocalGlassSource provides source,
+        LocalCatalog provides {}, LocalVersions provides {},
         LocalGlassPreview provides remember { mutableStateOf<Glass?>(null) }) {
         Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
             Box(Modifier.fillMaxSize().glassSource(source, colors.background)
@@ -77,12 +94,16 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                         GlassPanel(Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                             MaterialTheme.shapes.extraLarge, raised = true) {
                             Button(
-                                { if (update || page == 5) finish() else page++ },
+                                {
+                                    if (page == 2) model.selectInterface(art.id)
+                                    if (update || page == 5) finish() else page++
+                                },
                                 Modifier.fillMaxWidth().padding(6.dp).heightIn(min = 52.dp)
                             ) {
                                 Text(when {
                                     update || page == 5 -> "Explorar Astraly"
                                     page == 0 -> "Começar"
+                                    page == 2 -> "Usar ${art.title} e continuar"
                                     else -> "Continuar"
                                 }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                             }
@@ -116,6 +137,9 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                             .padding(vertical = 20.dp), verticalArrangement = Arrangement.Center) {
                             if (step == 0) {
                                 WelcomeHero(animated)
+                                OutlinedButton({ page = 2 }, Modifier.align(Alignment.CenterHorizontally).padding(top = 18.dp)) {
+                                    Text("Ir direto às interfaces")
+                                }
                             } else {
                                 if (step == 3 || step == 5) EchoArt(animated, compact = true)
                                 val title = when (step) {
@@ -130,14 +154,26 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                                 Spacer(Modifier.height(12.dp))
                                 when (step) {
                                     1 -> Highlights(look)
-                                    2 -> Identity(model, look)
+                                    2 -> {
+                                        WelcomeCollection(model, art, { inspecting = it.id }, { desk = true }) {
+                                            model.selectInterface(art.id)
+                                            finish()
+                                        }
+                                        if (art == Identity.NEBULA) NebulaChoices(model, look)
+                                    }
                                     3 -> {
                                         val options by model.audio.collectAsStateWithLifecycle()
+                                        if (update) WelcomeCollection(model, art, { inspecting = it.id }, { desk = true }) {
+                                            model.selectInterface(art.id)
+                                            finish()
+                                        }
                                         Text("Feel every frequency.", Modifier.padding(horizontal = gutter),
                                             color = colors.primary, style = MaterialTheme.typography.titleMedium)
                                         AudioNote("Escolha os efeitos que quiser. O suporte depende da saída de áudio. " +
                                             "O crossfade usa dois decodificadores durante a transição e pode consumir mais bateria e dados.")
                                         EchoControls(model, options, expanded = false)
+                                        Feature(Icons.Rounded.GraphicEq, "Audio Lab",
+                                            "No player, abra um dos seis visualizadores. A captura da sessão só é ativada com sua permissão.")
                                     }
                                     4 -> Experience(model, look)
                                     5 -> Summary(model, look)
@@ -163,7 +199,7 @@ private fun WelcomeHero(animated: Boolean) {
             fontWeight = FontWeight.Bold, letterSpacing = 2.sp, textAlign = TextAlign.Center)
         Text("Your music, your universe.", Modifier.padding(top = 6.dp), color = colors.primary,
             style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Text("Bem-vindo ao Astraly. Descubra novas músicas, acompanhe cada verso e ajuste o som ao seu jeito.",
+        Text("Dez jeitos de viver a mesma música. Escolha um ponto de partida e crie sua edição no Custom Studio.",
             Modifier.widthIn(max = 360.dp).padding(top = 22.dp), color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         Text("0.0.5   ·   ECLIPSE", Modifier.padding(top = 28.dp), color = colors.primary,
@@ -256,7 +292,9 @@ private fun Summary(model: MusicViewModel, look: Appearance) {
         "Gapless".takeIf { options.gapless && !options.crossfade },
         "Normalização ${options.mode.label}".takeIf { options.normalize })
     AudioNote("Seu universo musical começa agora. Você pode mudar estas escolhas nos Ajustes.")
-    Feature(Icons.Rounded.Palette, "Aparência",
+    Feature(Icons.Rounded.Palette, Identity.from(model.interfaceId).title,
+        "Sua interface inicial. Redescubra as dez interfaces em Ajustes → Interfaces.")
+    if (model.interfaceId == Identity.NEBULA) Feature(Icons.Rounded.Palette, "Aparência",
         "${look.theme.label} · ${look.palette.label} · Vidro ${look.glass.mode.label} · Animações ${look.motion.label}")
     Feature(Icons.Rounded.Tune, settings.quality.label, features.joinToString(" · ").ifEmpty { "Sem efeitos" })
     fun flag(on: Boolean) = if (on) "sim" else "não"
@@ -266,7 +304,7 @@ private fun Summary(model: MusicViewModel, look: Appearance) {
 }
 
 @Composable
-private fun Identity(model: MusicViewModel, look: Appearance) {
+private fun NebulaChoices(model: MusicViewModel, look: Appearance) {
     var picker by rememberSaveable { mutableStateOf(false) }
     PlayerSample(look)
     SettingsSection("Tema")
@@ -285,4 +323,62 @@ private fun Identity(model: MusicViewModel, look: Appearance) {
     }
     SettingsSection("Animações")
     Choices(Motion.entries, look.motion, { it.label }) { model.customize { copy(motion = it) } }
+}
+
+@Composable
+private fun WelcomeCollection(model: MusicViewModel, art: Identity, pick: (Identity) -> Unit,
+    studio: () -> Unit, quick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val shelf = LocalShelves.current[art.id] ?: StudioShelf()
+    val all = remember { InterfaceGroup.entries.flatMap { group -> Identity.entries.filter { it.group == group } } }
+    val choices = rememberLazyListState(initialFirstVisibleItemIndex = all.indexOf(art))
+    val animated = LocalMotion.current == Motion.NORMAL
+    val playback by model.playback.state.collectAsStateWithLifecycle()
+    val player = playback.current != null
+    var sample by rememberSaveable { mutableStateOf(Sample.HOME) }
+    val show = if (sample == Sample.PLAYER && !player) Sample.HOME else sample
+    val samples = listOf(Sample.HOME, Sample.SEARCH, Sample.LIBRARY) + if (player) listOf(Sample.PLAYER) else emptyList()
+    LaunchedEffect(art) {
+        val index = all.indexOf(art)
+        if (choices.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+            if (animated) choices.animateScrollToItem(index) else choices.scrollToItem(index)
+        }
+    }
+    LazyRow(state = choices, horizontalArrangement = Arrangement.spacedBy(9.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)) {
+        items(all, key = { it.id }) { candidate ->
+            val on = candidate == art
+            Column(Modifier.background(if (on) c.primaryContainer else c.surfaceContainer, RoundedCornerShape(17.dp))
+                .selectable(on, role = Role.Tab) { pick(candidate) }.padding(13.dp), Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val ink = if (on) c.onPrimaryContainer else c.onSurface
+                    StudioMark(Modifier.size(32.dp), tonalScheme(candidate.accent, c.background.luminance() > .5f, false).primary, candidate.ordinal)
+                    Text(candidate.title, color = ink, style = type.titleMedium)
+                    if (on) Icon(Icons.Rounded.Check, "Em prévia", Modifier.size(19.dp), tint = ink)
+                }
+                Text(candidate.group.label, style = type.labelMedium, color = c.onSurfaceVariant)
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(art.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) {
+            samples.forEach { tab ->
+                FilterChip(show == tab, { sample = tab }, { Text(tab.title) })
+            }
+        }
+        // A single live composition keeps the tour light even with ten choices.
+        Box(Modifier.height(343.dp).width(166.dp), Alignment.TopCenter) {
+            key(art, show) { ScreenSample(art, show, model, shelf.design) }
+        }
+        Button(studio, Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+            Icon(Icons.Rounded.Palette, null)
+            Text("Personalizar no Custom Studio", Modifier.padding(start = 9.dp))
+        }
+        Text("Experimente os presets, edite os detalhes e compare antes de aplicar. Ao salvar no Studio, a interface será selecionada.",
+            color = c.onSurfaceVariant, style = type.bodySmall)
+        TextButton(quick) { Text("Usar ${art.title} e explorar agora") }
+    }
 }

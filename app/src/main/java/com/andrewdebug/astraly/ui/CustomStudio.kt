@@ -98,10 +98,11 @@ private val shelfSaver = Saver<StudioShelf, String>(
 )
 
 @Composable
-internal fun CustomStudio(model: MusicViewModel, close: () -> Unit) {
+internal fun CustomStudio(model: MusicViewModel, initial: String? = null,
+    applied: (Identity) -> Unit = {}, close: () -> Unit) {
     val library by model.studio.collectAsStateWithLifecycle()
     val active = LocalIdentity.current
-    var target by rememberSaveable { mutableStateOf(active.id) }
+    var target by rememberSaveable { mutableStateOf(initial ?: active.id) }
     val ui = Identity.from(target)
     val original = library?.get(target) ?: StudioShelf()
     if (library == null) {
@@ -126,7 +127,7 @@ internal fun CustomStudio(model: MusicViewModel, close: () -> Unit) {
         val design = if (compare) original.design else draft.design
         val changed = draft != original
         val ink by animateColorAsState(
-            design.accent?.let { tonalScheme(Color(it or 0xff000000.toInt()), false, false).primary } ?: ui.accent,
+            tonalScheme(design.accent?.let { Color(it or 0xff000000.toInt()) } ?: ui.accent, false, false).primary,
             tween(if (LocalMotion.current == Motion.NORMAL) 230 else 0), label = "Tinta")
         val colors = remember(ink) { tonalScheme(ink, false, false) }
         fun leave(next: String = "") {
@@ -145,6 +146,7 @@ internal fun CustomStudio(model: MusicViewModel, close: () -> Unit) {
                 scope.launch {
                     try {
                         model.applyStudio(ui.id, draft)
+                        applied(ui)
                         close()
                     } catch (_: IOException) {
                         failure = true

@@ -285,7 +285,7 @@ internal fun PlayAllButton(onClick: () -> Unit) {
         Identity.MOSAIC -> FilledIconButton(onClick) { Icon(Icons.Default.PlayArrow, label) }
         Identity.MONOLITH -> IconButton(onClick) { Icon(Icons.Default.PlayArrow, label) }
         Identity.AURORA -> TextButton(onClick) { Text("Tocar", style = MaterialTheme.typography.titleLarge) }
-        Identity.NEBULA -> FilledTonalButton(onClick) {
+        Identity.DISC, Identity.LUMEN, Identity.NEBULA -> FilledTonalButton(onClick) {
             IdentityIcon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
             Spacer(Modifier.width(LocalSpacing.current.tiny))
             Text(label)

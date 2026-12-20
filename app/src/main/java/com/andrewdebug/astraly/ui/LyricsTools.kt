@@ -157,7 +157,7 @@ private fun Calibration(ms: Int, change: (Int) -> Unit, save: (Int) -> Unit) {
                     }
                     MONOLITH -> TextButton(tap, key) { Text(label) }
                     MOSAIC -> FilledTonalButton(tap, key, contentPadding = PaddingValues(horizontal = 9.dp)) { Text(label) }
-                    AURORA, NEBULA -> OutlinedButton(tap, key, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    LUMEN, DISC, AURORA, NEBULA -> OutlinedButton(tap, key, contentPadding = PaddingValues(horizontal = 6.dp)) {
                         Text(label)
                     }
                 }

@@ -134,7 +134,7 @@ fun AstralyApp(model: MusicViewModel) {
     val shelves by model.studio.collectAsStateWithLifecycle()
     val appearance by model.appearance.collectAsStateWithLifecycle()
     NebulaTheme(appearance) {
-        CompositionLocalProvider(LocalCovers provides covers) {
+        CompositionLocalProvider(LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
             Box(Modifier.fillMaxSize()) {
                 val welcome = model.welcome
                 if (welcome == null) {
@@ -142,9 +142,7 @@ fun AstralyApp(model: MusicViewModel) {
                 } else {
                     if (welcome == Welcome.DONE) {
                         val identity = Identity.from(model.interfaceId)
-                        CompositionLocalProvider(LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
-                            InterfaceTheme(identity) { AppNavigation(model) }
-                        }
+                        InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
                         LaunchedEffect(model.interfaceId) {
                             if (identity.id != model.interfaceId) model.selectInterface(Identity.NEBULA.id)
                             else if (identity != Identity.NEBULA) {
@@ -281,7 +279,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 .consumeWindowInsets(PaddingValues(top = top))
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            val bottom = padding.calculateBottomPadding()
+            val bottom = padding.calculateBottomPadding() + 8.dp
             Box(Modifier.fillMaxSize().then(observer).glassSource(source, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {
                 BackHandler(active != Page.HOME && route == active.name) { navigate(Page.HOME) }
@@ -310,6 +308,8 @@ private fun AppNavigation(model: MusicViewModel) {
                                                 Identity.CASSETTE -> fadeIn(tween(155)) + slideInVertically(tween(220)) { -it / 9 }
                                                 Identity.PIXEL -> EnterTransition.None
                                                 Identity.HIFI -> fadeIn(tween(195))
+                                                Identity.DISC -> fadeIn(tween(160)) + slideInHorizontally(tween(310)) { it / 3 }
+                                                Identity.LUMEN -> fadeIn(tween(270)) + scaleIn(tween(330), initialScale = .96f)
                                                 Identity.VAPOR -> fadeIn(tween(190)) + slideInHorizontally(tween(265)) { it / 6 }
                                             }
                                         }
@@ -384,6 +384,8 @@ private fun AppNavigation(model: MusicViewModel) {
                                                     Identity.PIXEL -> EnterTransition.None
                                                     Identity.HIFI -> fadeIn(tween(245))
                                                     Identity.CASSETTE -> slideInVertically(tween(270)) { -it / 5 } + fadeIn(tween(150))
+                                                    Identity.DISC -> fadeIn(tween(155)) + slideInVertically(tween(300)) { it / 4 }
+                                                    Identity.LUMEN -> fadeIn(tween(210)) + scaleIn(tween(310), initialScale = .93f)
                                                     Identity.VAPOR -> slideInHorizontally(tween(270)) { it / 4 } +
                                                         scaleIn(tween(330), initialScale = 1.10f) + fadeIn(tween(180))
                                                     Identity.NEBULA -> slideInVertically(spring(dampingRatio = .92f, stiffness = 420f)) { it / 3 } +
@@ -459,7 +461,7 @@ internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
                 }.padding(horizontal = 4.dp, vertical = 5.dp)
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
                         colors.primary.copy(if (clear) .15f else .21f), colors.primary.copy(.055f))), CircleShape)
-                    .border(.75.dp, colors.primary.copy(if (clear) .49f else .18f), CircleShape))
+                    .border(.75.dp, colors.primary.copy(if (clear) .30f else .18f), CircleShape))
             }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 Page.entries.forEach { page ->
@@ -498,6 +500,7 @@ internal fun playerColors(): androidx.compose.material3.ColorScheme {
     val appearance = LocalAppearance.current
     return when {
         appearance.backdrop != PlayerBackdrop.BLACK -> MaterialTheme.colorScheme
+        LocalIdentity.current == Identity.LUMEN -> tonalScheme(MaterialTheme.colorScheme.primary, false, true)
         LocalIdentity.current == Identity.NEBULA -> appearanceScheme(appearance, forceBlack = true)
         else -> MaterialTheme.colorScheme.copy(background = Color.Black)
     }

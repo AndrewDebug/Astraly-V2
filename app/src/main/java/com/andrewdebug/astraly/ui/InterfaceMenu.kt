@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.ui.Identity.*
 
-internal val Identity.topMenu get() = this == AURORA || this == PIXEL || this == HIFI
+internal val Identity.topMenu get() = this == AURORA || this == PIXEL || this == HIFI || this == DISC
 
 internal fun Identity.menuAtTop(look: com.andrewdebug.astraly.data.StudioDesign) = when (look.navigation) {
     1 -> true
@@ -119,7 +119,7 @@ internal fun InterfaceRail(active: Page, navigate: (Page) -> Unit) {
                             .size(5.dp).background(c.onPrimary, RoundedCornerShape(50)))
                     }
                 }
-                MONOLITH, NEBULA -> Box(link.height(60.dp), Alignment.Center) {
+                LUMEN, DISC, MONOLITH, NEBULA -> Box(link.height(60.dp), Alignment.Center) {
                     Icon(page.icon, page.label, Modifier.size(if (on) 24.dp else 20.dp), tint = ink)
                     if (on) Spacer(Modifier.align(Alignment.CenterEnd).size(3.dp, 26.dp).background(c.primary))
                 }
@@ -137,8 +137,37 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
         NEBULA -> CompositionLocalProvider(LocalLightAnchor provides ((active.ordinal + .5f) / Page.entries.size)) {
             BottomNavigation(active.name, navigate)
         }
+        LUMEN -> Row(bar.background(c.background).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Page.entries.forEach { page ->
+                val on = page == active
+                Column(Modifier.weight(if (on) 1.6f else 1f).destination(page, active, navigate)
+                    .heightIn(min = 54.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                    if (on) {
+                        Bloom(Modifier.size(22.dp))
+                        Text(page.label, color = c.primary, style = MaterialTheme.typography.labelLarge)
+                    } else Icon(page.icon, page.label, tint = c.onSurfaceVariant)
+                }
+            }
+        }
+        DISC -> Column(bar.background(c.background)) {
+            Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(3.dp)) {
+                Page.entries.forEach { page ->
+                    val on = active == page
+                    Column(Modifier.weight(if (on) 2f else 1f).destination(page, active, navigate)
+                        .heightIn(min = 52.dp).background(if (on) c.surfaceContainerHighest else c.surfaceContainerLow),
+                        Arrangement.Center, Alignment.CenterHorizontally) {
+                        if (on) Text(page.label, color = c.primary, style = MaterialTheme.typography.labelLarge)
+                        else Icon(page.icon, page.label, tint = c.onSurfaceVariant)
+                        Spacer(Modifier.padding(top = 4.dp).size(if (on) 34.dp else 9.dp, 2.dp)
+                            .background(if (on) c.primary else c.outline))
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
         PIXEL -> {
-            var menu by remember { mutableStateOf(false) }
+            var menu by remember(active) { mutableStateOf(false) }
             Box {
                 Row(bar.background(LcdInk).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     IdentityIcon(active.icon, null, tint = Lcd)
@@ -150,14 +179,26 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
                         DotSymbol(Sprite.DOWN, "Navegar", color = Lcd)
                     }
                 }
-                DropdownMenu(menu, { menu = false }) {
-                    Page.entries.forEach { page ->
-                        Row(Modifier.width(220.dp).background(if (page == active) Lcd else LcdInk)
-                            .clickable { menu = false; navigate?.invoke(page) }.heightIn(min = 48.dp).padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            val ink = if (active == page) LcdInk else Lcd
-                            IdentityIcon(page.icon, null, tint = ink)
-                            DotLabel(page.label, Modifier.padding(start = 10.dp), color = ink)
+                // Keep the five entries in one scrollable LCD, including at large font scales.
+                if (menu) androidx.compose.ui.window.Dialog(onDismissRequest = { menu = false }) {
+                    Column(Modifier.widthIn(max = 320.dp).fillMaxWidth().lcdFrame()
+                        .background(LcdInk).verticalScroll(rememberScrollState()).selectableGroup()) {
+                        Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            DotLabel("MENU", Modifier.weight(1f), Lcd)
+                            IconButton({ menu = false }) { Icon(Icons.Rounded.Close, "Fechar menu", tint = Lcd) }
+                        }
+                        Page.entries.forEachIndexed { index, page ->
+                            val current = active == page
+                            val ink = if (current) LcdInk else Lcd
+                            Row(Modifier.fillMaxWidth().background(if (current) Lcd else LcdInk)
+                                .selectable(current, role = Role.Tab) { menu = false; navigate?.invoke(page) }
+                                .heightIn(min = 54.dp).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("0${index + 1}", color = ink, style = MaterialTheme.typography.labelMedium)
+                                IdentityIcon(page.icon, null, Modifier.padding(start = 10.dp), tint = ink)
+                                DotLabel(page.label, Modifier.weight(1f).padding(start = 12.dp), color = ink)
+                                if (current) DotSymbol(Sprite.RIGHT, "Atual", color = ink)
+                            }
                         }
                     }
                 }

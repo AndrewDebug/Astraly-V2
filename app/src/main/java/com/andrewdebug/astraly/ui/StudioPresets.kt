@@ -46,7 +46,8 @@ internal fun RecipeCollection(ui: Identity, shelf: StudioShelf, change: (StudioS
     art.presets.forEachIndexed { order, preset ->
         val look = preset.design
         val selected = look == shelf.design
-        val ink = look.accent?.let { Color(it or 0xff000000.toInt()) } ?: ui.accent
+        val seed = look.accent?.let { Color(it or 0xff000000.toInt()) } ?: ui.accent
+        val ink = remember(seed) { tonalScheme(seed, false, false).primary }
         val paper = lerp(c.background, ink, if (selected) .18f else .07f)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(paper).border(1.dp, if (selected) ink else ink.copy(.16f), RoundedCornerShape(18.dp))

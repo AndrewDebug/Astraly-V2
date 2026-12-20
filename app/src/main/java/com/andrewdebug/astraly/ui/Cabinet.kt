@@ -43,34 +43,25 @@ private fun Modifier.chassis(finish: Int, wood: Int) = drawWithCache {
         else -> Brush.horizontalGradient(0f to Color(0xFF393630), .06f to Color(0xFF292827),
         .34f to Color(0xFF3B3936), .72f to Color(0xFF211F1E), 1f to Color(0xFF343331))
     }
-    val shade = Brush.verticalGradient(0f to Color.White.copy(.12f), .11f to Color.Transparent,
-        .92f to Color.Black.copy(.13f), 1f to Color.Black.copy(.40f))
-    val rail = when (wood) { 1 -> 4.dp; 2 -> 8.dp; else -> 6.dp }.toPx()
+    val shade = Brush.verticalGradient(0f to Color.White.copy(.07f), .21f to Color.Transparent,
+        .92f to Color.Black.copy(.13f), 1f to Color.Black.copy(.24f))
+    val rail = when (wood) { 1 -> 3.dp; 2 -> 5.dp; else -> 4.dp }.toPx()
     val grainLight = when (wood) { 1 -> Color(0xFF514948); 2 -> Color(0xFFE7B985); else -> Color(0xFF8C5835) }
     val grainDark = when (wood) { 1 -> Color(0xFF251F20); 2 -> Color(0xFF996441); else -> Color(0xFF6C3C21) }
     val edge = Brush.horizontalGradient(0f to Color(0xFF362118), .28f to grainLight,
         .48f to grainDark, .9f to Color(0xFF3E2115), 1f to Color.Black, startX = 0f, endX = rail)
-    val grain = Path()
-    var y = 2f
-    while (y < size.height) {
-        val x = size.width * ((y.toInt() * 37) % 23) / 23f
-        grain.moveTo(x * .58f, y)
-        grain.lineTo(x * .32f + size.width * .68f, y)
-        y += 2f + (y.toInt() % 3)
-    }
     onDrawBehind {
         drawRect(anodised)
-        drawPath(grain, Color.White.copy(.038f), style = Stroke(1f))
         drawRect(shade)
         drawRect(edge, size = Size(rail, size.height))
         scale(-1f, 1f) { drawRect(edge, size = Size(rail, size.height)) }
         drawLine(Color(0xFF999284), Offset(rail, 0f), Offset(size.width - rail, 0f), 2f)
-        drawLine(Color.Black, Offset(0f, size.height), Offset(size.width, size.height), 3.dp.toPx())
+        drawLine(Color.Black, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
     }
 }
 
 internal fun Modifier.inspectionGlass() = drawWithCache {
-    val glass = Brush.linearGradient(0f to Color.White.copy(.12f), .34f to Color.White.copy(.026f),
+    val glass = Brush.linearGradient(0f to Color.White.copy(.065f), .34f to Color.White.copy(.014f),
         .35f to Color.Transparent, .81f to Color.Transparent, 1f to Color.White.copy(.075f))
     val shade = Brush.verticalGradient(0f to Color.Black.copy(.48f), .12f to Color.Transparent,
         .97f to Color.Transparent, 1f to Color.White.copy(.19f))
@@ -111,11 +102,13 @@ internal fun SelectorButton(selected: Boolean, action: (() -> Unit)?, modifier: 
         if (role == Role.Tab || role == Role.RadioButton) this.selected = selected
         if (action == null) disabled()
     }.then(switch).padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Pilot(selected)
-        Box(Modifier.fillMaxWidth().background(Color.Black, RoundedCornerShape(4.dp))
+        val lamp = instrumentLight()
+        Spacer(Modifier.padding(vertical = 4.dp).size(18.dp, 2.dp)
+            .background(if (selected) lamp else Color.Transparent, RoundedCornerShape(50)))
+        Box(Modifier.fillMaxWidth().background(Color(0xFF121311), RoundedCornerShape(4.dp))
             .padding(start = 2.dp, end = 2.dp, top = 5.dp - depth, bottom = depth)
-            .background(Brush.verticalGradient(listOf(Color(0xFFAAA79F), Color(0xFFE2DCCF),
-                Color(0xFFA5A198), Color(0xFF6B6966))), RoundedCornerShape(2.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFFDBD7CD), Color(0xFFC7C3BB),
+                Color(0xFFAAA79F))), RoundedCornerShape(2.dp))
             .heightIn(min = 34.dp).padding(4.dp), Alignment.Center) {
             CompositionLocalProvider(LocalContentColor provides Color(0xFF171718)) { content() }
         }

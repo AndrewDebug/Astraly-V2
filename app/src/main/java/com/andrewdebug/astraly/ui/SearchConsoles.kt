@@ -3,6 +3,7 @@ package com.andrewdebug.astraly.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -59,6 +60,24 @@ internal fun SearchConsole(value: String, update: (String) -> Unit, submit: () -
         IconButton(submit) { IdentityIcon(Icons.Rounded.Search, "Pesquisar", tint = c.primary) }
     }
     when (ui) {
+        LUMEN -> {
+            if (!compact && value.isEmpty()) Text("O que combina com hoje?", row, style = type.headlineSmall)
+            Row(row.background(c.surfaceContainerHigh, RoundedCornerShape(28.dp)).padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Bloom(Modifier.size(23.dp))
+                field(Modifier.weight(1f), "Música, álbum ou artista", c.onSurface, type.bodyLarge)
+                key()
+            }
+            picker()
+        }
+        DISC -> {
+            picker()
+            Row(row.housing().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Foil(Modifier.size(28.dp))
+                field(Modifier.weight(1f), "Consultar catálogo", c.onSurface, type.titleMedium)
+                key()
+            }
+        }
         AURORA -> {
             if (!compact && value.isEmpty()) Text("O que você quer ouvir?", row, style = type.headlineSmall,
                 fontFamily = FontFamily.Serif)

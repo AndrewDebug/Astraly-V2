@@ -74,13 +74,13 @@ internal fun ListeningLedger(data: MusicReport, recap: () -> Unit) {
                 } else showTime(c.primary)
                 table(c.onSurface)
             }
-            MONOLITH -> {
+            DISC, MONOLITH -> {
                 HorizontalDivider(thickness = 2.dp, color = c.onSurface)
                 showTime(c.onSurface)
                 table(c.onSurfaceVariant)
                 HorizontalDivider()
             }
-            MOSAIC -> {
+            LUMEN, MOSAIC -> {
                 Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
                     .background(c.primary).padding(15.dp)) { showTime(c.onPrimary) }
                 for (i in 0..2 step 2) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp)) {
@@ -230,7 +230,7 @@ internal fun RankedEntry(index: Int, row: Ranked, category: Int, open: (() -> Un
             }
             if (index % 2 != 0) portrait()
         }
-        NEBULA -> Row(item.heightIn(min = 56.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        LUMEN, DISC, NEBULA -> Row(item.heightIn(min = 56.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Text((index + 1).toString(), color = c.primary, style = type.titleLarge)
             Cover(row.track, Modifier.size(54.dp))
             info(Modifier.weight(1f))
@@ -248,7 +248,7 @@ internal fun Modifier.recapScene(page: Int, accent: Color, focus: Offset, radius
         CASSETTE -> fascia(false).padding(horizontal = 9.dp, vertical = 7.dp).background(c.background)
         HIFI -> rack().padding(horizontal = 14.dp, vertical = 10.dp).inspectionGlass()
         PIXEL -> padding(7.dp).border(2.dp, Lcd)
-        MOSAIC -> background(c.background)
+        LUMEN, DISC, MOSAIC -> background(c.background)
         AURORA, NEBULA -> background(Brush.radialGradient(
             listOf(accent.copy(if (c.background == Color.Black) .13f else .24f), Color.Transparent), focus, radius))
     }
@@ -261,7 +261,7 @@ internal fun RecapTitle(period: String, title: String, page: Int) {
     val c = MaterialTheme.colorScheme
     val width = Modifier.fillMaxWidth()
     when (ui) {
-        NEBULA -> {
+        LUMEN, DISC, NEBULA -> {
             Text(period, color = c.primary, style = type.labelLarge)
             Text(title, style = type.headlineLarge, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
         }
@@ -312,7 +312,7 @@ internal fun HighlightSleeves(rows: List<Ranked>) {
         MONOLITH -> Row(width, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             rows.take(3).forEach { Cover(it.track, Modifier.weight(1f).aspectRatio(1f)) }
         }
-        MOSAIC -> Row(width, Arrangement.spacedBy(7.dp)) {
+        LUMEN, DISC, MOSAIC -> Row(width, Arrangement.spacedBy(7.dp)) {
             primary(Modifier.weight(2f).aspectRatio(1f))
             if (rows.size > 1) Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                 rows.drop(1).take(2).forEach { Cover(it.track, width.aspectRatio(1.04f)) }
@@ -382,7 +382,7 @@ internal fun WeekEntry(summary: String, artist: String?, open: (Boolean) -> Unit
         }
     }
     when (ui) {
-        AURORA -> Column(area.then(stats), Arrangement.spacedBy(10.dp)) {
+        LUMEN, DISC, AURORA -> Column(area.then(stats), Arrangement.spacedBy(10.dp)) {
             HorizontalDivider(color = c.primary)
             Text(label.uppercase(), style = type.labelMedium, color = c.primary, letterSpacing = 1.4.sp)
             reading(Modifier.fillMaxWidth(.94f), c.onSurface)

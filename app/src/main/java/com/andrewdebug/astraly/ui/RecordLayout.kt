@@ -45,6 +45,18 @@ internal fun RecordLayout(
         val width = maxWidth
         val compact = width < 300.dp || LocalDensity.current.fontScale > 1.35f
         when (ui) {
+            LUMEN -> Column(Modifier.fillMaxWidth().sunPaper(c.primary).padding(14.dp), gap,
+                Alignment.CenterHorizontally) {
+                Box(Modifier.width(minOf(width * .68f, 257.dp)).aspectRatio(1f)) {
+                    art(Modifier.fillMaxSize().clip(petal()))
+                    Bloom(Modifier.align(Alignment.BottomEnd).size(38.dp))
+                }
+                info()
+            }
+            DISC -> Column(Modifier.fillMaxWidth(), gap) {
+                Jewel(Modifier.width(minOf(width * .87f, 304.dp)).align(Alignment.CenterHorizontally), art = art)
+                Column(Modifier.fillMaxWidth().housing().padding(13.dp), gap, content = info)
+            }
             NEBULA -> Column(Modifier.fillMaxWidth(), gap, Alignment.CenterHorizontally) {
                 art(Modifier.widthIn(max = 288.dp).fillMaxWidth(.7f).aspectRatio(1f))
                 info()
