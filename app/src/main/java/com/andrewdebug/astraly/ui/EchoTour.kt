@@ -294,7 +294,7 @@ private fun Summary(model: MusicViewModel, look: Appearance) {
     AudioNote("Seu universo musical começa agora. Você pode mudar estas escolhas nos Ajustes.")
     Feature(Icons.Rounded.Palette, Identity.from(model.interfaceId).title,
         "Sua interface inicial. Redescubra as dez interfaces em Ajustes → Interfaces.")
-    if (model.interfaceId == Identity.NEBULA) Feature(Icons.Rounded.Palette, "Aparência",
+    if (model.interfaceId == Identity.NEBULA.id) Feature(Icons.Rounded.Palette, "Aparência",
         "${look.theme.label} · ${look.palette.label} · Vidro ${look.glass.mode.label} · Animações ${look.motion.label}")
     Feature(Icons.Rounded.Tune, settings.quality.label, features.joinToString(" · ").ifEmpty { "Sem efeitos" })
     fun flag(on: Boolean) = if (on) "sim" else "não"
