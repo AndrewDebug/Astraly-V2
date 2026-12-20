@@ -17,6 +17,7 @@ internal enum class GlassMode(val label: String, val blur: Int, val transparency
     BALANCED("Equilibrado", 16, 36), INTENSE("Intenso", 20, 42)
 }
 
+@kotlinx.serialization.Serializable
 internal data class Glass(
     val mode: GlassMode = GlassMode.SOFT,
     val blur: Int = mode.blur,

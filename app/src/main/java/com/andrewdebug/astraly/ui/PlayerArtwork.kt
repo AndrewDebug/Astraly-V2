@@ -36,7 +36,9 @@ internal fun Modifier.playerBackground(
 ): Modifier {
     val colors = MaterialTheme.colorScheme
     val base = colors.background
-    val target = if (black) base else artwork.tint?.copy(alpha = if (base.luminance() > .5f) .20f else .36f)?.compositeOver(base)
+    val mood = if (LocalIdentity.current == Identity.NEBULA) LocalDesign.current.finish else 0
+    val power = if (base.luminance() > .5f) listOf(.20f, .09f, .28f) else listOf(.36f, .14f, .48f)
+    val target = if (black) base else artwork.tint?.copy(alpha = power[mood])?.compositeOver(base)
         ?: colors.surfaceContainerHigh
     val reduced = LocalMotion.current == Motion.REDUCED
     val atmosphere = animateColorAsState(target, tween(if (!motion) 0 else if (reduced) 220 else 650), label = "Atmosfera")
@@ -47,7 +49,7 @@ internal fun Modifier.playerBackground(
             val center = if (size.width > size.height) Offset(size.width * .25f, size.height * .46f)
                 else Offset(size.width * .5f, size.height * .31f)
             val brush = Brush.radialGradient(
-                listOf(atmosphere.value, base), center, size.maxDimension * .73f
+                listOf(atmosphere.value, base), center, size.maxDimension * when (mood) { 1 -> .49f; 2 -> .98f; else -> .73f }
             )
             onDrawBehind { drawRect(brush) }
         }

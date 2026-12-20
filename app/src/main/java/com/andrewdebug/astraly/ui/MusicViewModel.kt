@@ -120,6 +120,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         save { completeWelcome() }
     }
 
+    internal val studio = app.store.studio.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    internal suspend fun applyStudio(id: String, shelf: com.andrewdebug.astraly.data.StudioShelf) =
+        app.store.saveStudio(id, shelf)
     internal val appearance = app.store.appearance.stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
     internal fun customize(change: Appearance.() -> Appearance) = save { updateAppearance(change) }
     val messages = app.messages

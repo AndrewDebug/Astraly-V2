@@ -49,6 +49,27 @@ import java.util.Locale
 @Composable
 fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val track = state.current ?: return
+    val choice = LocalDesign.current.mini
+    if (choice == 0) {
+        MiniTransport(player, state, track, expand)
+        return
+    }
+    val c = MaterialTheme.colorScheme
+    val form = if (choice == 1) Modifier.padding(horizontal = 12.dp, vertical = 2.dp) else Modifier
+    Column(form.widthIn(max = 720.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        MiniTransport(player, state, track, expand)
+        if (choice == 2) {
+            val next = state.upcoming.firstOrNull()?.track
+            Text(if (next != null) "A seguir  ·  ${next.title}  /  ${next.artist}" else "Fim da fila",
+                Modifier.padding(horizontal = 24.dp).fillMaxWidth()
+                    .background(c.background, MaterialTheme.shapes.small).padding(horizontal = 10.dp, vertical = 3.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun MiniTransport(player: Playback, state: PlaybackState, track: Track, expand: () -> Unit) {
     if (LocalIdentity.current != Identity.NEBULA) {
         InterfaceMini(player, state, track, expand)
         return
@@ -99,6 +120,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
 
 @Composable
 fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = playerMotionEnabled()) {
+    val iconScale = when (LocalDesign.current.transport) { 1 -> .79f; 2 -> 1.21f; else -> 1f }
     val icon = when {
         state.failed -> Icons.Rounded.Refresh
         state.playing -> Icons.Rounded.Pause
@@ -108,14 +130,14 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
     val tick = playerTick()
     if (LocalIdentity.current == Identity.CASSETTE) {
         DeckSwitch(Modifier.size(size), state.playing, true, { tick(); player.toggle() }) {
-            Icon(icon, label, Modifier.size(size * .54f),
+            Icon(icon, label, Modifier.size(size * .54f * iconScale),
                 tint = if (state.playing) Color.Black else Color.White)
         }
         return
     }
     if (LocalIdentity.current == Identity.HIFI) {
         SelectorButton(state.playing, player::toggle, Modifier.width(size)) {
-            Icon(icon, label, Modifier.size((size * .48f).coerceAtMost(32.dp)))
+            Icon(icon, label, Modifier.size((size * .48f * iconScale).coerceAtMost(32.dp)))
         }
         return
     }
@@ -134,14 +156,14 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
             tween(if (!motion) 0 else if (reduced) 130 else 240), label = "Reprodução"
         )
         FilledIconButton(onClick = toggle, modifier = target, shape = RoundedCornerShape(radius),
-            interactionSource = source) { Icon(icon, label, Modifier.size(size * .56f)) }
+            interactionSource = source) { Icon(icon, label, Modifier.size(size * .56f * iconScale)) }
         return
     }
     val c = MaterialTheme.colorScheme
     val key = target.clickable(source, null, role = Role.Button, onClick = toggle)
     val amount = animateFloatAsState(if (state.playing) 1f else 0f,
         tween(if (motion && !reduced && ui != Identity.PIXEL) 180 else 0), label = "Transporte")
-    val glyph = Modifier.size(size * .52f)
+    val glyph = Modifier.size(size * .52f * iconScale)
     when (ui) {
         Identity.PIXEL -> Box(key.border(2.dp, c.primary).padding(4.dp)
             .background(if (pressed) c.onPrimary else c.primary), Alignment.Center) {

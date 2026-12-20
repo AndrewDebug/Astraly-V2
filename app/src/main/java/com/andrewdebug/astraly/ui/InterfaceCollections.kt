@@ -49,7 +49,7 @@ internal fun InterfaceTrack(model: MusicViewModel, track: Track, play: () -> Uni
     val running = track.id == LocalPlayingTrack.current
     val more: @Composable () -> Unit = { IconButton(menu) { IdentityIcon(Icons.Rounded.MoreVert, "Mais ações") } }
     val label: @Composable (Modifier) -> Unit = { SongLabel(track.title, track.artist, it, track) }
-    val row = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 4.dp)
+    val row = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = listOf(4, 1, 9)[LocalDesign.current.density].dp)
         .clickable(onClickLabel = "Reproduzir", onClick = play)
     when (ui) {
         MONOLITH -> Column(row) {

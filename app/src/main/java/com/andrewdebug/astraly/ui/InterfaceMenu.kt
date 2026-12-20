@@ -36,6 +36,12 @@ import com.andrewdebug.astraly.ui.Identity.*
 
 internal val Identity.topMenu get() = this == AURORA || this == PIXEL || this == HIFI
 
+internal fun Identity.menuAtTop(look: com.andrewdebug.astraly.data.StudioDesign) = when (look.navigation) {
+    1 -> true
+    2 -> false
+    else -> topMenu
+}
+
 private fun Modifier.destination(page: Page, active: Page, navigate: ((Page) -> Unit)?) =
     if (navigate == null) this else selectable(page == active, role = Role.Tab) { navigate(page) }
 

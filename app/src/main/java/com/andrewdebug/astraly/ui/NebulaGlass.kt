@@ -122,17 +122,19 @@ private fun Modifier.rim(shape: Shape): Modifier {
     if (glass.mode == GlassMode.OFF) return this
     val colors = MaterialTheme.colorScheme
     val light = colors.background.luminance() > .5f
-    val rim = remember(glass.mode, light, colors.primary) {
-        val edge = if (light) colors.primary else Color.White
+    val spec = LocalDesign.current.optics.reflection / 100f
+    val accent = LocalGlassTint.current.takeOrElse { colors.primary }
+    val rim = remember(spec, light, accent) {
+        val edge = if (light) Color.Black else lerp(Color.White, accent, .23f)
         Brush.linearGradient(
-            0f to edge.copy(.40f + glass.strength * .28f),
-            .18f to colors.primary.copy(.18f),
-            .43f to edge.copy(.04f),
-            .76f to colors.primary.copy(.10f),
-            1f to edge.copy(.24f + glass.strength * .18f)
+            0f to edge.copy(.08f + spec * .25f),
+            .19f to accent.copy(.04f + spec * .11f),
+            .48f to edge.copy(.018f),
+            .77f to accent.copy(.035f),
+            1f to edge.copy(.06f + spec * .11f)
         )
     }
-    return border(.75.dp, rim, shape)
+    return border(.6.dp, rim, shape)
 }
 
 // Compress highlights behind light ink (shadows behind dark ink) in the
@@ -166,11 +168,20 @@ private fun backdropCurve(light: Boolean): android.graphics.RenderEffect? = try 
 // radius so adjusting blur never recompiles the shader on every slider sample.
 @androidx.annotation.RequiresApi(31)
 @Composable
-private fun frost(blur: Float, light: Boolean): Pair<RenderEffect, Boolean> {
+private fun frost(blur: Float, light: Boolean, chroma: Int): Pair<RenderEffect, Boolean> {
     val curve = remember(light) { if (Build.VERSION.SDK_INT >= 33) backdropCurve(light) else null }
-    return remember(blur, curve) {
+    // Filter the underlying colour field alone. This works even on Android 12
+    // where the edge shader is unavailable. 50 keeps the original saturation.
+    val colour = remember(chroma) {
+        if (chroma == 50) null else {
+            val matrix = android.graphics.ColorMatrix().apply { setSaturation(.35f + chroma * .013f) }
+            android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(matrix))
+        }
+    }
+    return remember(blur, curve, colour) {
         val body = android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
-        val mapped = if (curve == null) body else android.graphics.RenderEffect.createChainEffect(curve, body)
+        val field = if (colour == null) body else android.graphics.RenderEffect.createChainEffect(colour, body)
+        val mapped = if (curve == null) field else android.graphics.RenderEffect.createChainEffect(curve, field)
         mapped.asComposeRenderEffect() to (curve != null)
     }
 }
@@ -179,13 +190,13 @@ private fun frost(blur: Float, light: Boolean): Pair<RenderEffect, Boolean> {
 // The perimeter reads the original display list. Blurring it before refraction
 // erased fine detail in build 11. All samples are from this app's content layer.
 @androidx.annotation.RequiresApi(33)
-private fun meniscus(size: IntSize, radius: Float, breadth: Float, amount: Float): RenderEffect {
-    val shader = android.graphics.RuntimeShader("""
+private fun edgeShader() = android.graphics.RuntimeShader("""
         uniform shader page;
         uniform float2 extent;
         uniform float radius;
         uniform float breadth;
         uniform float power;
+        uniform float lustre;
         half4 main(float2 xy) {
             float2 p = xy - extent * 0.5;
             float2 q = abs(p) - (extent * 0.5 - radius);
@@ -196,44 +207,56 @@ private fun meniscus(size: IntSize, radius: Float, breadth: Float, amount: Float
                 ? pos / max(length(pos), 0.001)
                 : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0)));
             float slope = clamp(1.0 - depth / breadth, 0.0, 1.0);
-            float2 shift = n * (slope * slope * breadth * (1.2 + 1.4 * power));
+            // The slope of a circular arc bends parallel rays more at the lip.
+            float angle = slope * 0.94;
+            float travel = angle / sqrt(max(0.12, 1.0 - angle * angle));
+            float2 shift = n * breadth * travel * power;
             float2 uv = clamp(xy - shift, float2(0.5), extent - 0.5);
             half3 rgb = page.eval(uv).rgb;
             // A narrow secondary reflection follows the curved normal. Sample
             // the page inwards to keep the light tied to the actual artwork.
             float2 reflected = clamp(uv - n * breadth * 0.65, float2(0.5), extent - 0.5);
-            rgb = mix(rgb, page.eval(reflected).rgb, half(0.17 * slope * slope));
+            rgb = mix(rgb, page.eval(reflected).rgb, half(0.23 * slope * slope * lustre));
             float key = max(dot(n, float2(-0.47, -0.88)), 0.0);
             float rim = smoothstep(0.79, 1.0, slope);
-            float shine = key * key * rim;
-            half alpha = half(smoothstep(0.0, 1.0, slope) * (0.38 + power * 0.30));
-            return half4(mix(rgb, half3(1.0), half(shine * 0.54)) * alpha, alpha);
+            float shine = key * key * rim * lustre;
+            half alpha = half(smoothstep(0.0, 1.0, slope) * (0.18 + power * 0.58));
+            return half4(mix(rgb, half3(1.0), half(shine * 0.38)) * alpha, alpha);
         }
     """.trimIndent())
-    shader.setFloatUniform("extent", size.width.toFloat(), size.height.toFloat())
-    shader.setFloatUniform("radius", radius)
-    shader.setFloatUniform("breadth", breadth)
-    shader.setFloatUniform("power", amount)
-    return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "page").asComposeRenderEffect()
-}
 
-// Read the same RenderNode twice on capable GPUs, never snapshot a bitmap.
-// The second pass is restricted to the thin edge by the shader.
+// Compile once for this rim. A slider edits the uniforms, never the AGSL source.
+@androidx.annotation.RequiresApi(33)
 @Composable
-private fun BoxScope.OpticalEdge(layer: GraphicsLayer, extent: IntSize, shape: Shape,
-    strength: Float, relative: () -> Offset) {
-    if (Build.VERSION.SDK_INT < 33 || extent.width < 2 || extent.height < 2) return
+private fun refractedPage(extent: IntSize, shape: Shape, bend: Float, depth: Float, shine: Float): RenderEffect? {
     val density = LocalDensity.current
     val layout = LocalLayoutDirection.current
-    val warp = remember(extent, shape, density, layout, strength) {
+    val shader = remember {
+        try { edgeShader() } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
+    } ?: return null
+    return remember(extent, shape, density, layout, bend, depth, shine, shader) {
         val bounds = Size(extent.width.toFloat(), extent.height.toFloat())
         val outline = shape.createOutline(bounds, layout, density)
         val radius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
-        val width = minOf(bounds.minDimension * .19f, with(density) { (5f + strength * 5f).dp.toPx() })
-        try { meniscus(extent, radius, width, strength) }
-        catch (_: RuntimeException) { null }
-        catch (_: LinkageError) { null }
-    } ?: return
+        val width = minOf(bounds.minDimension * .19f, with(density) { (3.5f + depth * 6.5f).dp.toPx() })
+        try {
+            shader.setFloatUniform("extent", bounds.width, bounds.height)
+            shader.setFloatUniform("radius", radius)
+            shader.setFloatUniform("breadth", width)
+            shader.setFloatUniform("power", bend)
+            shader.setFloatUniform("lustre", shine)
+            android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "page").asComposeRenderEffect()
+        } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
+    }
+}
+
+@Composable
+private fun BoxScope.OpticalEdge(layer: GraphicsLayer, extent: IntSize, shape: Shape,
+    relative: () -> Offset) {
+    val optics = LocalDesign.current.optics
+    if (Build.VERSION.SDK_INT < 33 || extent.width < 2 || extent.height < 2 || optics.refraction == 0) return
+    val warp = refractedPage(extent, shape, optics.refraction / 100f, optics.depth / 100f,
+        optics.reflection / 100f) ?: return
     Spacer(Modifier.matchParentSize().graphicsLayer { renderEffect = warp; clip = true }.drawBehind {
         val pos = relative()
         translate(-pos.x, -pos.y) { drawLayer(layer) }
@@ -246,7 +269,8 @@ internal val LocalLightAnchor = compositionLocalOf { .28f }
 
 @Composable
 private fun Modifier.reflection(accent: Color, light: Boolean, active: Boolean): Modifier {
-    if (!active) return this
+    val spec = LocalDesign.current.optics.reflection / 100f
+    if (!active || spec == 0f) return this
     val motion = LocalMotion.current == Motion.NORMAL && playerMotionEnabled()
     val home = animateFloatAsState(LocalLightAnchor.current, tween(if (motion) 330 else 0), label = "Luz de bordo")
     var pressed by remember { mutableStateOf(false) }
@@ -271,10 +295,10 @@ private fun Modifier.reflection(accent: Color, light: Boolean, active: Boolean):
             drawContent()
             val pressure = if (motion) touch.value else 0f
             val x = home.value * size.width
-            translate(x, 0f) { drawCircle(gleam, radius, Offset.Zero, alpha = .43f) }
+            translate(x, 0f) { drawCircle(gleam, radius, Offset.Zero, alpha = .56f * spec) }
             if (pressure > .005f) {
                 val p = point.value
-                translate(p.x, p.y) { drawCircle(gleam, radius, Offset.Zero, alpha = pressure * .68f) }
+                translate(p.x, p.y) { drawCircle(gleam, radius, Offset.Zero, alpha = pressure * spec) }
             }
         }
     }
@@ -282,7 +306,7 @@ private fun Modifier.reflection(accent: Color, light: Boolean, active: Boolean):
 
 private fun Modifier.polish(accent: Color, strength: Float, raised: Boolean, light: Boolean) =
     drawWithCache {
-        val peak = (.085f + strength * .09f) * (if (light) .65f else 1f)
+        val peak = (strength * .092f) * (if (light) .65f else 1f)
         val glint = Brush.linearGradient(
             0f to Color.White.copy(peak),
             .21f to Color.White.copy(peak * .16f),
@@ -294,7 +318,7 @@ private fun Modifier.polish(accent: Color, strength: Float, raised: Boolean, lig
         val bevel = Brush.verticalGradient(
             0f to Color.White.copy(peak * 1.45f), .09f to Color.Transparent,
             .78f to Color.Transparent, .97f to Color.Black.copy(if (raised) .14f else .09f),
-            1f to accent.copy(.18f)
+            1f to accent.copy(peak)
         )
         onDrawBehind { drawRect(glint); drawRect(bevel) }
     }
@@ -314,7 +338,7 @@ internal fun NavigationGlass(modifier: Modifier, shape: Shape, content: @Composa
 }
 
 @Composable
-private fun GlassBody(modifier: Modifier, shape: Shape, raised: Boolean, navigation: Boolean,
+private fun GlassBody(modifier: Modifier, baseShape: Shape, raised: Boolean, navigation: Boolean,
     content: @Composable BoxScope.() -> Unit) {
     if (LocalIdentity.current != Identity.NEBULA) {
         Box(modifier.background(MaterialTheme.colorScheme.background).housing(), content = content)
@@ -326,13 +350,17 @@ private fun GlassBody(modifier: Modifier, shape: Shape, raised: Boolean, navigat
     val light = colors.background.luminance() > .5f
     val black = colors.background == Color.Black
     val accent = LocalGlassTint.current.takeOrElse { colors.primary }
-    val surface = when {
-        black -> Color.Black
-        navigation -> colors.background
-        else -> lerp(colors.surfaceContainerHigh, accent, if (raised) .085f else .035f)
+    val design = LocalDesign.current
+    val optics = design.optics
+    val shape = when (design.detail) {
+        1 -> RoundedCornerShape(10.dp)
+        2 -> RoundedCornerShape(50)
+        else -> baseShape
     }
-    val strength = glass.strength
-    val depth = if (layer == null) Modifier else Modifier.shadow(if (raised) 9.dp else 4.dp, shape)
+    val surface = if (black) Color.Black else lerp(colors.background, accent, optics.tint * .0028f)
+    val relief = optics.depth / 100f
+    val depth = if (layer == null || relief == 0f) Modifier
+        else Modifier.shadow(((if (raised) 8f else 5f) * relief).dp, shape)
     val neutral = if (light) Color.White else Color.Black
     val clarity = (glass.transparency.coerceIn(16, 44) - 16) / 28f
     Box(modifier.then(depth).clip(shape).rim(shape)
@@ -341,10 +369,10 @@ private fun GlassBody(modifier: Modifier, shape: Shape, raised: Boolean, navigat
             val layerOrigin = LocalGlassOrigin.current
             var origin by remember { mutableStateOf(Offset.Zero) }
             var extent by remember { mutableStateOf(IntSize.Zero) }
-            val radius = glass.blur * if (navigation) .40f else 1f
+            val radius = glass.blur * if (navigation) .34f else .46f
             val blur = with(LocalDensity.current) { radius.dp.toPx().coerceIn(.5f, radius * 2.8f) }
-            val (effect, mapped) = frost(blur, light)
-            val magnification = 1f + strength * .024f + if (raised) .009f else 0f
+            val (effect, mapped) = frost(blur, light, optics.chroma)
+            val magnification = 1f + relief * if (raised) .028f else .018f
             Spacer(Modifier.matchParentSize().onGloballyPositioned {
                 origin = it.positionInRoot()
                 extent = it.size
@@ -353,31 +381,31 @@ private fun GlassBody(modifier: Modifier, shape: Shape, raised: Boolean, navigat
                 scale(magnification) { translate(-relative.x, -relative.y) { drawLayer(layer) } }
             })
             if (navigation) {
-                // One tint, no second full-width purple veil. At Soft defaults the
-                // page contributes 76% before local contrast, highlights and rim.
-                val through = .62f + clarity * .28f
+                // One tint, no second full-width purple veil. Preserve the actual scroll colours.
+                val through = .59f + clarity * .36f
                 Spacer(Modifier.matchParentSize().background(surface.copy(1f - through)))
             } else {
-                val transmission = (glass.transparency * .014f).coerceIn(.20f, .60f)
+                val transmission = .50f + clarity * .40f
                 val shade = remember(light, raised, mapped, transmission) {
-                    val floor = if (light) .19f else if (raised) .18f else .15f
+                    val floor = (1f - (if (light) .55f else .51f) / transmission).coerceAtLeast(.08f)
                     val guard = neutral.copy(if (mapped) floor else maxOf(floor, 1f - .245f / transmission))
                     Brush.verticalGradient(0f to Color.Transparent, .24f to guard, .76f to guard, 1f to Color.Transparent)
                 }
                 Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)).background(shade))
             }
-            OpticalEdge(layer, extent, shape, strength) { origin - layerOrigin() }
+            OpticalEdge(layer, extent, shape) { origin - layerOrigin() }
             if (navigation) {
-                val mask = if (mapped) .20f + clarity * .10f else .54f + clarity * .15f
+                val mask = if (mapped) .18f + clarity * .16f else .54f + clarity * .16f
                 NavigationContrast(neutral, mask)
             }
-        } else if (navigation && glass.mode != GlassMode.OFF) {
+        } else if (glass.mode != GlassMode.OFF) {
             // Power saving, low RAM, software rendering and Android 8–11. Let
             // the unfiltered page show through without creating a second layer.
-            Spacer(Modifier.matchParentSize().background(surface.copy(.73f - clarity * .19f)))
-            NavigationContrast(neutral, .24f + clarity * .19f)
+            val transmission = if (navigation) .27f + clarity * .19f else .12f + clarity * .14f
+            Spacer(Modifier.matchParentSize().background(surface.copy(1f - transmission)))
+            if (navigation) NavigationContrast(neutral, .24f + clarity * .19f)
         } else Spacer(Modifier.matchParentSize().background(if (glass.mode == GlassMode.OFF && !black) colors.surfaceContainerHigh else surface))
-        if (glass.mode != GlassMode.OFF) Spacer(Modifier.matchParentSize().polish(accent, strength, raised, light))
+        if (glass.mode != GlassMode.OFF) Spacer(Modifier.matchParentSize().polish(accent, optics.reflection / 100f, raised, light))
         content()
     }
 }
@@ -445,10 +473,12 @@ private fun WindowBlur(enabled: Boolean) {
 @Composable
 private fun modalColor(supported: Boolean): Color {
     val colors = MaterialTheme.colorScheme
-    val surface = if (colors.background == Color.Black) Color.Black else colors.surfaceContainerHigh
+    val tint = LocalDesign.current.optics.tint / 100f
+    val surface = if (colors.background == Color.Black) Color.Black else if (!supported) colors.surfaceContainerHigh
+        else lerp(colors.background, colors.primary, tint * .18f)
     val glass = LocalGlass.current
     return if (supported) {
-        val transmission = (glass.transparency * (.0055f + .003f * glass.strength)).coerceIn(.08f, .32f)
+        val transmission = (glass.transparency * (.008f + .002f * glass.strength)).coerceIn(.10f, .39f)
         surface.copy(alpha = 1f - transmission)
     } else surface
 }

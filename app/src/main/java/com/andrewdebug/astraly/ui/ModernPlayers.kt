@@ -42,11 +42,13 @@ import com.andrewdebug.astraly.ui.DeckAction.*
 @Composable
 internal fun ListeningRoom.Screening() {
     val c = MaterialTheme.colorScheme
-    val high = if (wide) height else (height * .55f).coerceIn(284.dp, 510.dp)
+    val framing = LocalDesign.current.detail
+    val high = if (wide) height else (height * listOf(.55f, .65f, .41f)[framing]).coerceIn(284.dp, 510.dp)
     Stage(first = {
         Box(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height(high)) {
                 art(Modifier.matchParentSize())
+                AuroraLight(Modifier.matchParentSize())
                 Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.68f), .22f to Color.Transparent,
                     .5f to Color.Transparent, 1f to Color.Black.copy(.88f))))
@@ -124,7 +126,8 @@ internal fun ListeningRoom.Screening() {
 @Composable
 internal fun ListeningRoom.Score() {
     val c = MaterialTheme.colorScheme
-    var image by rememberSaveable { mutableStateOf(false) }
+    val start = LocalDesign.current.arrangement
+    var image by rememberSaveable(start) { mutableStateOf(start == 1) }
     val rule = c.onSurface.copy(.26f)
     val title = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold,
         letterSpacing = (-1.3).sp, fontSize = if (short) 34.sp else 44.sp, lineHeight = if (short) 37.sp else 47.sp)
@@ -142,7 +145,7 @@ internal fun ListeningRoom.Score() {
             if (image) art(Modifier.fillMaxWidth().aspectRatio(1f))
             else {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
-                    art(Modifier.size(if (short) 64.dp else 86.dp))
+                    if (start != 2) art(Modifier.size(if (short) 64.dp else 86.dp))
                     Column(Modifier.weight(1f)) {
                         track.album?.takeIf { it.isNotBlank() }?.let {
                             Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -217,7 +220,7 @@ internal fun ListeningRoom.SoundBoard() {
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), gutter, Alignment.CenterVertically) {
-            val side = (height * .38f).coerceIn(205.dp, 360.dp)
+            val side = (height * listOf(.38f, .31f, .46f)[LocalDesign.current.detail]).coerceIn(205.dp, 360.dp)
             Box(Modifier.weight(1f).height(side).clip(tile).background(c.surfaceContainerHigh)) {
                 if (cards) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp)) {

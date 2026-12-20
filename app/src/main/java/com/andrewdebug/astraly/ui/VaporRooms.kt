@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -30,21 +31,34 @@ internal val Portal = GenericShape { size, _ ->
 
 // A small stage set for each destination. Draw the architectural silhouettes
 // once at the surface's own resolution, without a background bitmap.
-internal fun Modifier.loggia(room: Room, dim: Boolean = false) = clipToBounds().drawWithCache {
+internal fun Modifier.loggia(room: Room, dim: Boolean = false) = composed {
+    val look = LocalDesign.current
+    landscape(room, dim, look.finish, look.detail, look.arrangement)
+}
+
+private fun Modifier.landscape(room: Room, dim: Boolean, skyTone: Int, light: Int, view: Int) =
+    clipToBounds().drawWithCache {
+    val Lagoon = when (light) { 1 -> Color(0xFFE69DFF); 2 -> Color(0xFFFFDA7B); else -> Lagoon }
+    val Coral = when (skyTone) { 1 -> Color(0xFFFF906C); 2 -> Color(0xFF91C7FF); else -> Coral }
     val w = size.width
     val h = size.height
-    val unit = minOf(w, h * 1.5f)
+    val unit = minOf(w, h * 1.5f) * when (view) { 1 -> .73f; 2 -> 1.23f; else -> 1f }
     val floorY = when (room) {
         Room.POOL -> h * .59f
         Room.THEATRE -> h * .82f
         else -> h * .71f
     }
-    val stone = when (room) {
+    val originalStone = when (room) {
         Room.ATRIUM -> Color(0xFF9483F5)
         Room.ARCHIVE -> Color(0xFF9D8ACE)
         Room.POOL -> Color(0xFF6EBADE)
         Room.ORACLE -> Color(0xFFB976AE)
         Room.THEATRE -> Color(0xFF936FE5)
+    }
+    val stone = when (skyTone) {
+        1 -> lerp(originalStone, Color(0xFFE85C7B), .61f)
+        2 -> lerp(originalStone, Color(0xFF315BF4), .67f)
+        else -> originalStone
     }
     val sky = Brush.verticalGradient(0f to Color(0xFF201544), .42f to stone.copy(alpha = .78f),
         .68f to Coral, 1f to Midnight)

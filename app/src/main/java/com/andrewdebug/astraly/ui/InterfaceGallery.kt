@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import com.andrewdebug.astraly.data.StudioDesign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -42,7 +45,7 @@ import com.andrewdebug.astraly.data.Track
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-private enum class Sample(val title: String, val destination: Page? = null) {
+internal enum class Sample(val title: String, val destination: Page? = null) {
     HOME("Início", Page.HOME), SEARCH("Busca", Page.SEARCH), LIBRARY("Biblioteca", Page.LIBRARY),
     SLEEVE("Coleção"), PLAYER("Player")
 }
@@ -159,13 +162,15 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
 // registry, keyboard focus, audio capture, tab re-selection and hit testing.
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel) {
+internal fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel, draft: StudioDesign? = null) {
+    val scroll = remember(ui, sample) { mutableStateOf<LazyListState?>(null) }
     val state by model.playback.state.collectAsStateWithLifecycle()
     BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 8.dp)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
         .clip(MaterialTheme.shapes.medium).clearAndSetSemantics { contentDescription = "Prévia de ${sample.title}, ${ui.title}" }) {
         val density = LocalDensity.current
-        val scale = (maxWidth / 358.dp).coerceIn(.44f, 1f)
+        val scale = if (draft == null) (maxWidth / 358.dp).coerceIn(.44f, 1f)
+            else minOf(maxWidth / 358.dp, maxHeight / 756.dp).coerceIn(.08f, 1.25f)
         val config = LocalConfiguration.current
         val width = (maxWidth.value / scale).toInt()
         val phone = remember(config, width) {
@@ -177,20 +182,23 @@ private fun ScreenSample(ui: Identity, sample: Sample, model: MusicViewModel) {
         }
         CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale),
             LocalConfiguration provides phone, LocalTabVisible provides false, LocalGlassSource provides null, LocalBottomSpace provides 0.dp,
-            LocalSharedCovers provides null, LocalReselect provides null) {
-            NebulaTheme(LocalAppearance.current) {
-                InterfaceTheme(ui) {
+            LocalSharedCovers provides null, LocalReselect provides null,
+            LocalStudioMotion provides (draft != null), LocalStudioScroll provides (if (draft == null) null else scroll)) {
+            NebulaTheme(LocalFoundation.current) {
+                InterfaceTheme(ui, draft) {
                     Surface(Modifier.fillMaxWidth().height(phone.screenHeightDp.dp)
                         .consumeWindowInsets(WindowInsets.safeDrawing).focusProperties { canFocus = false }
                         .onPreviewKeyEvent { true }, color = MaterialTheme.colorScheme.background) {
-                        if (sample == Sample.PLAYER && state.current != null) PlayerScreen(model, state, {}, {})
-                        else SamplePage(ui, sample.destination ?: Page.LIBRARY, model)
+                        if (sample == Sample.PLAYER && state.current != null) {
+                            MaterialTheme(colorScheme = playerColors()) { PlayerScreen(model, state, {}, {}) }
+                        } else SamplePage(ui, sample.destination ?: Page.LIBRARY, model)
                     }
                 }
             }
         }
         // Intercept hit testing above all controls but do not consume the gallery scroll.
-        Box(Modifier.matchParentSize().pointerInput(Unit) {
+        val gesture = scroll.value?.let { Modifier.scrollable(it, Orientation.Vertical, reverseDirection = true) } ?: Modifier
+        Box(Modifier.matchParentSize().then(gesture).pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent() }
         })
     }
@@ -208,7 +216,8 @@ private fun SamplePage(ui: Identity, page: Page, model: MusicViewModel) {
     CompositionLocalProvider(LocalGlassSource provides source, LocalGlassOrigin provides { origin },
         LocalBottomSpace provides bottom) {
         Column {
-            if (ui.topMenu) InterfaceMenu(page, null)
+            val top = ui.menuAtTop(LocalDesign.current)
+            if (top) InterfaceMenu(page, null)
             Box(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
                     .glassSource(source, MaterialTheme.colorScheme.background)) {
@@ -221,7 +230,7 @@ private fun SamplePage(ui: Identity, page: Page, model: MusicViewModel) {
                 Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { footer = it.height }
                     .padding(bottom = 6.dp)) {
                     if (state.current != null) MiniPlayer(model.playback, state) {}
-                    if (!ui.topMenu) InterfaceMenu(page, null)
+                    if (!top) InterfaceMenu(page, null)
                 }
             }
         }
@@ -233,7 +242,7 @@ private fun SamplePage(ui: Identity, page: Page, model: MusicViewModel) {
 private fun InterfaceSample(ui: Identity, track: Track?, detail: Boolean) {
     // Don't sample the gallery's own glass layer inside the Nebula thumbnail.
     CompositionLocalProvider(LocalGlassSource provides null, LocalTabVisible provides false) {
-        NebulaTheme(LocalAppearance.current) {
+        NebulaTheme(LocalFoundation.current) {
             InterfaceTheme(ui) { SampleContent(ui, track, detail) }
         }
     }
@@ -244,7 +253,7 @@ private fun SampleContent(ui: Identity, track: Track?, detail: Boolean) {
     Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (detail && ui.topMenu) InterfaceMenu(Page.HOME, null)
+            if (detail && ui.menuAtTop(LocalDesign.current)) InterfaceMenu(Page.HOME, null)
             Box(Modifier.widthIn(max = if (detail) 480.dp else 260.dp)) {
                 RecordLayout(art = { size ->
                     if (track != null) Cover(track, size) else Box(size.background(
@@ -259,7 +268,7 @@ private fun SampleContent(ui: Identity, track: Track?, detail: Boolean) {
                 }
             }
             if (detail && ui == NEBULA) GlassSample(track)
-            else if (detail && !ui.topMenu) InterfaceMenu(Page.HOME, null)
+            else if (detail && !ui.menuAtTop(LocalDesign.current)) InterfaceMenu(Page.HOME, null)
         }
     }
 }
@@ -279,5 +288,18 @@ private fun GlassSample(track: Track?) {
         CompositionLocalProvider(LocalGlassSource provides source, LocalGlassOrigin provides { origin }) {
             Box(Modifier.padding(vertical = 12.dp)) { InterfaceMenu(Page.HOME, null) }
         }
+    }
+}
+
+// Forward scrolling only. The preview must never dispatch play, seek, history,
+// download or queue actions to the live MediaController.
+private val LocalStudioScroll = compositionLocalOf<MutableState<LazyListState?>?> { null }
+
+@Composable
+internal fun RegisterStudioScroll(list: LazyListState) {
+    val receiver = LocalStudioScroll.current ?: return
+    DisposableEffect(list, receiver) {
+        receiver.value = list
+        onDispose { if (receiver.value === list) receiver.value = null }
     }
 }

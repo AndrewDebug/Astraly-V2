@@ -159,8 +159,13 @@ internal val LocalWind = compositionLocalOf<() -> Float> { { .5f } }
 
 @Composable
 internal fun TapeShell(art: @Composable (Modifier) -> Unit, rotation: () -> Float) {
-    val plastic = Brush.verticalGradient(listOf(Color(0xFF55504B), Color(0xFF221F1D),
+    val shell = LocalDesign.current.finish
+    val plastic = when (shell) {
+        1 -> Brush.verticalGradient(listOf(Color(0xFF4F7A79), Color(0xFF123638), Color(0xFF102222), Color(0xFF265153)))
+        2 -> Brush.verticalGradient(listOf(Color(0xFF92515C), Color(0xFF491D2A), Color(0xFF27121A), Color(0xFF592733)))
+        else -> Brush.verticalGradient(listOf(Color(0xFF55504B), Color(0xFF221F1D),
         Color(0xFF131312), Color(0xFF302C28)))
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(plastic)
         .border(1.dp, Color(0xFF81776D), RoundedCornerShape(9.dp))) {
         val w = maxWidth
@@ -214,6 +219,7 @@ internal fun TapeShell(art: @Composable (Modifier) -> Unit, rotation: () -> Floa
 @Composable
 internal fun TapeWindow(rotation: () -> Float, modifier: Modifier = Modifier.fillMaxWidth().height(80.dp)) {
     val wind = LocalWind.current
+    val spokes = listOf(6, 3, 8)[LocalDesign.current.arrangement]
     Canvas(modifier.clip(CircleShape).inspectionGlass()) {
         val radius = minOf(size.height * .45f, size.width * .215f)
         val angle = rotation()
@@ -230,9 +236,9 @@ internal fun TapeWindow(rotation: () -> Float, modifier: Modifier = Modifier.fil
             drawCircle(Color(0xFFF3DDB2), radius * .48f, hub)
             drawCircle(Color(0xFF1C1917), radius * .37f, hub)
             rotate(turn % 360f, hub) {
-                repeat(6) {
-                    rotate(it * 60f, hub) {
-                        drawLine(Manila, hub - Offset(0f, radius * .36f), hub - Offset(0f, radius * .22f), radius * .105f)
+                repeat(spokes) {
+                    rotate(it * (360f / spokes), hub) {
+                        drawLine(Manila, hub - Offset(0f, radius * .36f), hub - Offset(0f, radius * .22f), radius * if (spokes == 3) .17f else .105f)
                     }
                 }
             }

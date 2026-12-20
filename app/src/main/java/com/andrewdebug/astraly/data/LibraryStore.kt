@@ -56,6 +56,22 @@ class LibraryStore(context: Context) {
         store.edit { if (it[interfaceKey] == id) it.remove(startingKey) }
     }
 
+    private val studioKey = stringPreferencesKey("eclipse_studio_v1")
+    private fun studioShelves(raw: String?): Map<String, StudioShelf> = raw?.let {
+        runCatching { json.decodeFromString<Map<String, StudioShelf>>(it).mapValues { entry -> entry.value.bounded() } }
+            .getOrNull()
+    }.orEmpty()
+
+    internal val studio = data.map { it[studioKey] }.distinctUntilChanged()
+        .map(::studioShelves).flowOn(Dispatchers.Default)
+
+    internal suspend fun saveStudio(id: String, shelf: StudioShelf) {
+        store.edit { prefs ->
+            val shelves = studioShelves(prefs[studioKey])
+            prefs[studioKey] = json.encodeToString(shelves + (id to shelf.bounded()))
+        }
+    }
+
     private val previousEffects = stringPreferencesKey("echo_audio")
     private val effectsKey = stringPreferencesKey("echo_native_audio")
     private val introKey = intPreferencesKey("welcome_version")
@@ -324,7 +340,23 @@ class LibraryStore(context: Context) {
     internal val appearance = data.map(AppearanceKeys::read).distinctUntilChanged()
 
     internal suspend fun updateAppearance(change: Appearance.() -> Appearance) {
-        store.edit { AppearanceKeys.write(it, AppearanceKeys.read(it).change()) }
+        store.edit { prefs ->
+            val before = AppearanceKeys.read(prefs)
+            val after = before.change()
+            AppearanceKeys.write(prefs, after)
+            // The existing Appearance editor remains authoritative for global
+            // palette/glass changes. Never overwrite saved recipes.
+            val raw = prefs[studioKey] ?: return@edit
+            val shelves = studioShelves(raw)
+            val nebula = shelves["nebula"] ?: return@edit
+            val look = nebula.design
+            val updated = look.copy(
+                glass = if (before.glass != after.glass) null else look.glass,
+                accent = if (before.palette != after.palette || before.custom != after.custom) null else look.accent
+            )
+            if (updated != look) prefs[studioKey] = json.encodeToString(
+                shelves + ("nebula" to nebula.copy(design = updated)))
+        }
     }
 
     suspend fun sleepUntil(deadline: Long) { store.edit { it[sleepKey] = deadline } }

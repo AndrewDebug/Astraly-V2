@@ -1,0 +1,78 @@
+package com.andrewdebug.astraly.data
+
+import kotlinx.serialization.Serializable
+
+// Index zero inherits the original art direction. Append options rather than
+// reordering them. A missing design leaves all build 12 preferences intact.
+@Serializable
+internal data class Optics(
+    val reflection: Int = 42,
+    val refraction: Int = 54,
+    val depth: Int = 42,
+    val tint: Int = 9,
+    val chroma: Int = 55
+) {
+    fun bounded() = Optics(reflection.percent(), refraction.percent(), depth.percent(), tint.percent(), chroma.percent())
+}
+
+private fun Int.percent() = coerceIn(0, 100)
+
+@Serializable
+internal data class StudioDesign(
+    val finish: Int = 0,
+    val detail: Int = 0,
+    val arrangement: Int = 0,
+    val accent: Int? = null,
+    val typography: Int = 0,
+    val density: Int = 0,
+    val navigation: Int = 0,
+    val firstLibrary: Int = -1,
+    val chapters: List<String> = emptyList(),
+    val mini: Int = 0,
+    val transport: Int = 0,
+    val scale: Int = 0,
+    val verse: Int = 0,
+    val movement: Int = 0,
+    val silentTouch: Boolean = false,
+    val optics: Optics = Optics(),
+    val glass: Glass? = null
+) {
+    fun bounded() = copy(
+        finish = finish.coerceIn(0, 2), detail = detail.coerceIn(0, 2), arrangement = arrangement.coerceIn(0, 2),
+        accent = accent?.takeIf { it in 0..0xffffff }, typography = typography.coerceIn(0, 3),
+        density = density.coerceIn(0, 2), navigation = navigation.coerceIn(0, 2), firstLibrary = firstLibrary.coerceIn(-1, 5),
+        chapters = chapters.distinct().take(9), mini = mini.coerceIn(0, 2), transport = transport.coerceIn(0, 2),
+        scale = scale.coerceIn(0, 3), verse = verse.coerceIn(0, 2), movement = movement.coerceIn(0, 2),
+        optics = optics.bounded(), glass = glass?.bounded()
+    )
+
+    fun applyTo(base: Appearance, nebula: Boolean): Appearance = base.copy(
+        glass = if (nebula) glass ?: base.glass else base.glass,
+        palette = if (nebula && accent != null) Palette.CUSTOM else base.palette,
+        custom = if (nebula) accent ?: base.custom else base.custom,
+        motion = when {
+            movement == 2 || base.motion == Motion.OFF -> Motion.OFF
+            movement == 1 -> Motion.REDUCED
+            else -> base.motion
+        },
+        haptics = base.haptics && !silentTouch,
+        lyrics = when (verse) {
+            1 -> base.lyrics.copy(centered = false, size = (base.lyrics.size - 3).coerceAtLeast(18))
+            2 -> base.lyrics.copy(centered = true, size = (base.lyrics.size + 4).coerceAtMost(42))
+            else -> base.lyrics
+        }
+    )
+}
+
+@Serializable
+internal data class StudioPreset(val name: String, val design: StudioDesign)
+
+@Serializable
+internal data class StudioShelf(
+    val design: StudioDesign = StudioDesign(),
+    val presets: List<StudioPreset> = emptyList()
+) {
+    fun bounded() = copy(design = design.bounded(), presets = presets.map {
+        StudioPreset(it.name.trim().take(48), it.design.bounded())
+    }.filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() })
+}

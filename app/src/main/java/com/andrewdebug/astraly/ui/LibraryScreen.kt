@@ -45,7 +45,7 @@ fun LibraryScreen(model: MusicViewModel) {
     val count by remember { derivedStateOf { transfers.size } }
     val tabs = listOf("Baixadas", "Favoritas", "Playlists", "Histórico", "Álbuns", "Downloads")
     val ui = LocalIdentity.current
-    val orderOfTabs = when (ui) {
+    val naturalOrder = when (ui) {
         Identity.AURORA -> listOf(4, 1, 2, 3, 0, 5)
         Identity.MONOLITH -> listOf(1, 0, 3, 2, 4, 5)
         Identity.MOSAIC -> listOf(2, 4, 1, 0, 3, 5)
@@ -55,7 +55,9 @@ fun LibraryScreen(model: MusicViewModel) {
         Identity.VAPOR -> listOf(1, 2, 4, 3, 0, 5)
         Identity.NEBULA -> tabs.indices.toList()
     }
-    var tab by rememberSaveable { mutableIntStateOf(orderOfTabs.first()) }
+    val priority = LocalDesign.current.firstLibrary
+    val orderOfTabs = if (priority in tabs.indices) listOf(priority) + (naturalOrder - priority) else naturalOrder
+    var tab by rememberSaveable(priority) { mutableIntStateOf(orderOfTabs.first()) }
     var playlist by rememberSaveable { mutableStateOf<String?>(null) }
     var albumId by rememberSaveable { mutableStateOf<String?>(null) }
     val album = albums.find { it.id == albumId }
@@ -77,6 +79,7 @@ fun LibraryScreen(model: MusicViewModel) {
     }
     BackHandler(ui != Identity.NEBULA && LocalTabVisible.current && !index) { toIndex() }
     if (index) {
+        RegisterStudioScroll(directory)
         val icons = listOf(Icons.Rounded.OfflinePin, Icons.Rounded.Favorite, Icons.Rounded.LibraryMusic,
             Icons.Rounded.History, Icons.Rounded.Album, Icons.Rounded.Download)
         val offline = library.downloads

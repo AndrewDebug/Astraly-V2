@@ -156,7 +156,7 @@ internal fun ListeningRoom.Key(action: DeckAction, modifier: Modifier = Modifier
         }
     } else IconButton({ activate(action) }, key) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IdentityIcon(icon, name, tint = mark)
+            IdentityIcon(icon, name, Modifier.size(listOf(24, 20, 30)[LocalDesign.current.transport].dp), tint = mark)
             if (active) Spacer(Modifier.size(11.dp, 2.dp).background(mark))
         }
     }

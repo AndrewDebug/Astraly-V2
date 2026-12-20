@@ -35,6 +35,7 @@ internal fun AuroraEdition(desk: DiscoveryDesk) {
     val type = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
     val gutter = LocalSpacing.current.gutter
+    val edition = LocalDesign.current.arrangement
     val issue = desk.chapters.sortedBy { if (it.entries.isEmpty()) 1 else 0 }
     LazyColumn(state = rootListState(), contentPadding = deskPadding(),
         verticalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -56,7 +57,9 @@ internal fun AuroraEdition(desk: DiscoveryDesk) {
                     }
                     when {
                         chapter.entries.isEmpty() -> chapter.NoEntries()
-                        i == 0 || chapter.entries.size == 1 -> AuroraStory(chapter)
+                        chapter.entries.size == 1 || edition == 2 -> AuroraStory(chapter)
+                        edition == 1 -> ContactPrints(chapter)
+                        i == 0 -> AuroraStory(chapter)
                         chapter.id == "artists" || chapter.id == "albums" || chapter.id == "mixes" ->
                             ContactPrints(chapter)
                         chapter.id == "weekly" || chapter.id == "because" -> AuroraStory(chapter)
@@ -137,7 +140,8 @@ private fun AuroraStory(chapter: Chapter) {
         if (lead.image == null || lead.mix != null) tint.tint = null
     }
     BoxWithConstraints(Modifier.fillMaxWidth().playerBackground(tint, false, animate)) {
-        val frameHeight = (maxWidth * .69f).coerceIn(138.dp, 298.dp)
+        val design = LocalDesign.current
+        val frameHeight = (maxWidth * listOf(.69f, 1f, .47f)[design.detail]).coerceIn(138.dp, 412.dp)
         val wide = maxWidth >= 580.dp && LocalDensity.current.fontScale < 1.5f
         val photo: @Composable (Modifier) -> Unit = { bounds ->
             Box(bounds.choose(lead)) {
@@ -148,6 +152,7 @@ private fun AuroraStory(chapter: Chapter) {
                         if (id == activeImage) tint.tint = cachedArtworkTint(page.image ?: id, bitmap, colors.primary)
                     }
                 }
+                AuroraLight(Modifier.matchParentSize())
                 if (!wide) Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Transparent, .62f to Color.Transparent, 1f to Color.Black.copy(.84f))))
             }
@@ -281,11 +286,16 @@ internal fun MonolithIndex(desk: DiscoveryDesk) {
 
 private fun LazyListScope.scoreEntries(chapter: Chapter) {
     if (chapter.entries.isEmpty()) item { chapter.NoEntries() }
-    itemsIndexed(chapter.entries, key = { i, _ -> "${chapter.id}/$i" }) { _, piece ->
+    itemsIndexed(chapter.entries, key = { i, _ -> "${chapter.id}/$i" }) { position, piece ->
         val active = piece.trackId != null && LocalPlayingTrack.current == piece.trackId
-        Row(Modifier.fillMaxWidth().choose(piece).heightIn(min = 57.dp),
+        val design = LocalDesign.current
+        Row(Modifier.fillMaxWidth().choose(piece).heightIn(min = listOf(57, 48, 74)[design.density].dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (piece.trackId == null || piece.duration <= 0 || LocalDensity.current.fontScale > 1.35f) {
+            if (design.detail == 2) {
+                Text((position + 1).toString().padStart(2, '0'), Modifier.widthIn(min = 42.dp),
+                    style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (design.detail == 1 || piece.trackId == null || piece.duration <= 0 || LocalDensity.current.fontScale > 1.35f) {
                 piece.Art(Modifier.size(42.dp))
             } else if (active) {
                 Box(Modifier.width(48.dp)) { Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Tocando") }
@@ -304,6 +314,7 @@ internal fun MosaicWall(desk: DiscoveryDesk) {
     var focus by rememberSaveable { mutableStateOf<String?>(null) }
     val opened = desk.chapters.find { it.id == focus }
     val library = rootListState { focus = null }
+    val design = LocalDesign.current
     BackHandler(opened != null && LocalTabVisible.current) { focus = null }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val narrow = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.38f
@@ -345,7 +356,7 @@ internal fun MosaicWall(desk: DiscoveryDesk) {
                     desk.Shortcuts()
                 }
             }
-            val sheets = desk.chapters.chunked(if (narrow) 1 else if (large) 5 else 3)
+            val sheets = desk.chapters.chunked(if (narrow) 1 else if (design.arrangement == 2) 2 else if (large) 5 else 3)
             sheets.forEachIndexed { row, chapters ->
                 item("cells:$row") {
                     MosaicSection(chapters, row, narrow) { focus = it.id }
@@ -362,7 +373,10 @@ internal fun MosaicWall(desk: DiscoveryDesk) {
 private fun MosaicSection(entries: List<Chapter>, row: Int, narrow: Boolean, enter: (Chapter) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val right = row % 2 != 0
+    val design = LocalDesign.current
+    val right = design.arrangement != 1 && row % 2 != 0
+    val proportion = listOf(1.42f, 1f, 1.82f)[design.detail]
+    val outside = listOf(25, 5, 36)[design.finish].dp
     val tile = if (right) colors.secondary else colors.primary
     val ink = colors.background
     val master = entries.first()
@@ -371,8 +385,8 @@ private fun MosaicSection(entries: List<Chapter>, row: Int, narrow: Boolean, ent
     val cell = (height * LocalDensity.current.fontScale.coerceIn(1f, 1.38f))
     val hero: @Composable (Modifier) -> Unit = { space ->
         val choice = master.entries.firstOrNull()
-        val inside = if (sidecars.isEmpty()) 25.dp else 7.dp
-        val shape = if (right) RoundedCornerShape(inside, 25.dp, 25.dp, inside)
+        val inside = if (sidecars.isEmpty()) outside else minOf(outside, 7.dp)
+        val shape = if (right) RoundedCornerShape(inside, outside, outside, inside)
             else RoundedCornerShape(25.dp, inside, inside, 25.dp)
         Column(space.clip(shape).background(tile)
             .clickable(onClickLabel = "Ver ${master.title}") { enter(master) }.padding(10.dp),
@@ -401,12 +415,12 @@ private fun MosaicSection(entries: List<Chapter>, row: Int, narrow: Boolean, ent
         }
     }
     Row(Modifier.fillMaxWidth().height(cell), Arrangement.spacedBy(6.dp)) {
-        if (!right) hero(Modifier.weight(1.42f).fillMaxHeight())
+        if (!right) hero(Modifier.weight(proportion).fillMaxHeight())
         sidecars.forEach { sections ->
             Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(6.dp)) {
                 sections.forEachIndexed { index, entry ->
                     val bg = if (index == 0) colors.surfaceContainerHigh else colors.primaryContainer
-                    val shape = RoundedCornerShape(7.dp, if (index == 0) 26.dp else 7.dp, if (index == 0) 7.dp else 26.dp, 7.dp)
+                    val shape = RoundedCornerShape(7.dp, if (index == 0) outside else 7.dp, if (index == 0) 7.dp else 26.dp, 7.dp)
                     Column(Modifier.fillMaxWidth().weight(1f).clip(shape).background(bg)
                         .clickable(onClickLabel = "Ver ${entry.title}") { enter(entry) }
                         .padding(10.dp), Arrangement.spacedBy(6.dp)) {
@@ -428,6 +442,17 @@ private fun MosaicSection(entries: List<Chapter>, row: Int, narrow: Boolean, ent
                 }
             }
         }
-        if (right) hero(Modifier.weight(1.42f).fillMaxHeight())
+        if (right) hero(Modifier.weight(proportion).fillMaxHeight())
     }
+}
+
+
+@Composable
+internal fun AuroraLight(modifier: Modifier) {
+    val light = when (LocalDesign.current.finish) {
+        1 -> listOf(Color(0x14FFC978), Color(0x42B04413))
+        2 -> listOf(Color(0x463C529B), Color(0x1D68E7F1))
+        else -> return
+    }
+    Spacer(modifier.background(Brush.verticalGradient(light)))
 }

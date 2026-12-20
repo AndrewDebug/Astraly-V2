@@ -11,10 +11,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.andrewdebug.astraly.ui.Identity.*
+import com.andrewdebug.astraly.data.Appearance
+import com.andrewdebug.astraly.data.StudioDesign
+import com.andrewdebug.astraly.data.StudioShelf
 
 internal enum class InterfaceGroup(val label: String) { MODERN("Modernas"), RETRO("Retrô") }
 
-// Stable IDs are the only presentation data that crosses into persistence.
+// Art directions are keyed by the stable identity ID, never by its position in the gallery.
 internal enum class Identity(
     val id: String, val title: String, val group: InterfaceGroup, val description: String,
     val accent: Color, val radius: Int, val lanes: Int, val artSize: Int,
@@ -42,14 +45,21 @@ internal enum class Identity(
     }
 }
 
+internal val LocalDesign = compositionLocalOf { StudioDesign() }
+internal val LocalShelves = compositionLocalOf { emptyMap<String, StudioShelf>() }
+internal val LocalFoundation = compositionLocalOf { Appearance() }
 internal val LocalIdentity = compositionLocalOf { NEBULA }
 
 @Composable
-internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit) {
+internal fun InterfaceTheme(identity: Identity, draft: StudioDesign? = null, content: @Composable () -> Unit) {
+    val design = draft ?: LocalShelves.current[identity.id]?.design ?: StudioDesign()
+    val baseLook = LocalFoundation.current
+    val look = remember(baseLook, design, identity) { design.applyTo(baseLook, identity == NEBULA) }
     val base = MaterialTheme.typography
     val alternate = identity != NEBULA
-    val colors = if (!alternate) MaterialTheme.colorScheme else remember(identity) {
-        identity.studioPalette()
+    val colors = if (!alternate) appearanceScheme(look) else remember(identity, design.finish, design.accent) {
+        val seed = design.accent?.let { Color(it or 0xff000000.toInt()) } ?: identity.accent
+        identity.studioPalette(tonalScheme(seed, false, false).primary, design.finish)
     }
     val type = if (!alternate) base else remember(identity, base) {
         val family = if (identity == VAPOR) FontFamily.Serif else identity.family
@@ -79,7 +89,7 @@ internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit)
     val shapes = if (!alternate) MaterialTheme.shapes else remember(identity) {
         fun shape(n: Int) = if (identity == VAPOR) CutCornerShape(topStart = n.dp, bottomEnd = n.dp)
             else RoundedCornerShape(n.dp)
-        val r = identity.radius
+        val r = if (identity == MOSAIC) listOf(20, 5, 32)[design.finish] else identity.radius
         Shapes(shape(r/4), shape(r/2), shape(r), shape(r), shape(r))
     }
     val spacing = when (identity) {
@@ -87,18 +97,37 @@ internal fun InterfaceTheme(identity: Identity, content: @Composable () -> Unit)
         MOSAIC, HIFI, CASSETTE -> Spacing(12.dp, section = 16.dp)
         else -> LocalSpacing.current
     }
-    CompositionLocalProvider(LocalIdentity provides identity, LocalSpacing provides spacing) {
-        MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
+    val rhythm = remember(spacing, design.density) {
+        val step = when (design.density) { 1 -> .75f; 2 -> 1.35f; else -> 1f }
+        spacing.copy(gutter = spacing.gutter * step, medium = spacing.medium * step, section = spacing.section * step,
+            large = spacing.large * step, small = spacing.small * step)
+    }
+    val style = remember(type, design.typography) {
+        val font = when (design.typography) {
+            1 -> FontFamily.Serif
+            2 -> FontFamily.SansSerif
+            3 -> FontFamily.Monospace
+            else -> null
+        }
+        if (font == null) type else type.copy(
+            headlineMedium = type.headlineMedium.copy(fontFamily = font), headlineSmall = type.headlineSmall.copy(fontFamily = font),
+            headlineLarge = type.headlineLarge.copy(fontFamily = font), titleLarge = type.titleLarge.copy(fontFamily = font),
+            titleMedium = type.titleMedium.copy(fontFamily = font), bodyMedium = type.bodyMedium.copy(fontFamily = font),
+            bodyLarge = type.bodyLarge.copy(fontFamily = font), labelLarge = type.labelLarge.copy(fontFamily = font))
+    }
+    CompositionLocalProvider(LocalIdentity provides identity, LocalSpacing provides rhythm, LocalDesign provides design,
+        LocalMotion provides look.motion, LocalGlass provides look.glass, LocalAppearance provides look) {
+        MaterialTheme(colorScheme = colors, typography = style, shapes = shapes, content = content)
     }
 }
 
 
 // Each material has its own neutral scale. Never override the user's Nebula tones.
-private fun Identity.studioPalette(): ColorScheme {
-    val base = tonalScheme(accent, light = false, black = this == MONOLITH)
+private fun Identity.studioPalette(ink: Color, finish: Int): ColorScheme {
+    val base = tonalScheme(ink, light = false, black = this == MONOLITH)
     val ground = when (this) {
         AURORA -> Color(0xFF101315)
-        MONOLITH -> Color.Black
+        MONOLITH -> listOf(Color.Black, Color(0xFF151515), Color(0xFF161411))[finish]
         MOSAIC -> Color(0xFF141524)
         CASSETTE -> Color(0xFF1A1917)
         PIXEL -> Color(0xFF091C13)
@@ -126,6 +155,6 @@ private fun Identity.studioPalette(): ColorScheme {
         secondary = signal, surfaceContainerLowest = ground, surfaceContainerLow = shade(.042f),
         surfaceContainer = shade(.075f), surfaceContainerHigh = shade(.12f),
         surfaceContainerHighest = shade(.16f), surfaceVariant = shade(.14f),
-        primaryContainer = androidx.compose.ui.graphics.lerp(ground, accent, .20f),
+        primaryContainer = androidx.compose.ui.graphics.lerp(ground, ink, .20f),
         onPrimaryContainer = paper, onSurfaceVariant = shade(.75f), outlineVariant = shade(.22f))
 }

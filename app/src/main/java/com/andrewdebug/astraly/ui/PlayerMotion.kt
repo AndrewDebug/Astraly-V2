@@ -24,13 +24,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.andrewdebug.astraly.data.Motion
 import kotlin.math.abs
 
+// The Studio may animate the visible player preview while keeping the tab
+// inactive for capture, data loading and navigation side effects.
+internal val LocalStudioMotion = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 internal fun playerMotionEnabled(): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateFlow.collectAsState()
     val focused = LocalWindowInfo.current.isWindowFocused
     val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    return LocalTabVisible.current && LocalMotion.current != Motion.OFF && focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
+    return (LocalTabVisible.current || LocalStudioMotion.current) && LocalMotion.current != Motion.OFF && focused && state.isAtLeast(Lifecycle.State.RESUMED) &&
         (durationScale?.scaleFactor ?: 1f) > 0f && ValueAnimator.areAnimatorsEnabled()
 }
 

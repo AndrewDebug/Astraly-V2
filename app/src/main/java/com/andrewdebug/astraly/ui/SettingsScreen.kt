@@ -32,6 +32,8 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
+    var studio by rememberSaveable { mutableStateOf(false) }
+    if (studio) CustomStudio(model) { studio = false }
     var effects by remember { mutableStateOf(false) }
     if (effects) AudioCenter(model) { effects = false }
     var providers by remember { mutableStateOf(false) }
@@ -73,11 +75,14 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             Identity.MONOLITH -> listOf(0,2,1,3,4,5,6,7,8)
             else -> sections.indices.toList()
         }
-        DestinationIndex("Ajustes", order.map { sections[it] }, directory) { YouTubeAccountSetting() }
+        val studioEntry = Destination("Custom Studio", Icons.Rounded.AutoAwesome,
+            "Criar, comparar e salvar estilos") { studio = true }
+        DestinationIndex("Ajustes", listOf(studioEntry) + order.map { sections[it] }, directory) { YouTubeAccountSetting() }
     } else Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         if (!original) ReturnStrip(page.orEmpty(), { page = null })
         if (original) {
             Heading("Ajustes", page = true)
+            StudioEntry { studio = true }
             Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title, Modifier.clickable(onClick = gallery)) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
@@ -104,7 +109,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
                 Icons.Rounded.AllInclusive, "Reprodução contínua", "Ao fim da fila, tocar faixas relacionadas ao que você ouve",
                 Modifier.toggleable(settings.autoplay, role = Role.Switch) { enabled -> model.save { autoplay(enabled) } }
             ) { StudioSwitch(settings.autoplay, onCheckedChange = null) }
-            SleepTimerSetting(settings.sleepUntil, LocalTabVisible.current && !effects && !model.reviewingWelcome) {
+            SleepTimerSetting(settings.sleepUntil, LocalTabVisible.current && !studio && !effects && !model.reviewingWelcome) {
                 timer = true
             }
         }

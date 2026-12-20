@@ -107,12 +107,17 @@ internal fun DigitalMark(mark: Mark, color: Color, modifier: Modifier) {
 internal fun AnalogMeter(energy: () -> Float?) {
     // The Android Visualizer provides one relative signal, not calibrated dB
     // or independent L/R channels. The needle is absent without a real sample.
+    val lampType = LocalDesign.current.arrangement
     val ink = Color(0xFF392C22)
     Box(Modifier.fillMaxSize().background(Color(0xFF1B1917)).padding(4.dp)
         .background(Color.Black, RoundedCornerShape(8.dp)).padding(3.dp)
         .clip(RoundedCornerShape(6.dp)).semantics { contentDescription = "Nível relativo do sinal de áudio" }
         .drawWithCache {
-            val lamp = Brush.radialGradient(listOf(Color(0xFFFFE9BB), Color(0xFFEAC48B), Color(0xFFA57345)),
+            val lamp = Brush.radialGradient(when (lampType) {
+                1 -> listOf(Color.White, Color(0xFFB4D4E5), Color(0xFF7194A8))
+                2 -> listOf(Color(0xFFE5FFEB), Color(0xFF89DEB3), Color(0xFF528576))
+                else -> listOf(Color(0xFFFFE9BB), Color(0xFFEAC48B), Color(0xFFA57345))
+            },
                 Offset(size.width * .5f, size.height * .75f), (size.maxDimension * .72f).coerceAtLeast(1f))
             val glaze = Brush.verticalGradient(0f to Color.Black.copy(.54f),
                 .09f to Color.Black.copy(.03f), .41f to Color.White.copy(.085f),

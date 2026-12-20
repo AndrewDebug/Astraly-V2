@@ -111,9 +111,11 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
             track = {
                 val ui = LocalIdentity.current
                 val fraction = if (duration > 0) current / duration else 0f
-                if (ui == Identity.NEBULA || ui == Identity.AURORA) WaveTrack(
+                val style = LocalDesign.current.scale
+                if (style == 3) DashTrack(fraction)
+                else if (style != 0 || ui == Identity.NEBULA || ui == Identity.AURORA) WaveTrack(
                     fraction = fraction,
-                    moving = LocalAppearance.current.waves && motion && state.advancing && drag == null && current > 0
+                    moving = (style == 2 || style == 0 && LocalAppearance.current.waves) && motion && state.advancing && drag == null && current > 0
                 ) else PositionScale(ui, fraction)
             }
         )
@@ -331,6 +333,22 @@ internal fun PositionScale(ui: Identity, fraction: Float) {
                         drawCircle(c.primary, 2 * unit, Offset(x, center.y))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashTrack(fraction: Float) {
+    val colors = MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+        val n = (size.width / 6.dp.toPx()).toInt().coerceIn(16, 96)
+        val pitch = size.width / n
+        scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
+            repeat(n) { i ->
+                val h = size.height * if (i % 4 == 0) .84f else .48f
+                drawRoundRect(if ((i + .5f) / n <= fraction) colors.primary else colors.outlineVariant,
+                    Offset((i + .19f) * pitch, center.y - h / 2), Size(.62f * pitch, h), CornerRadius(pitch * .3f))
             }
         }
     }

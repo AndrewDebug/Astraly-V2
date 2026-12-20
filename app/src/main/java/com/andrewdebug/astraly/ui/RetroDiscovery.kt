@@ -100,7 +100,8 @@ internal fun PixelDirectory(desk: DiscoveryDesk) {
     val selected = desk.chapters.find { it.id == folder }
     val files = selected?.entries.orEmpty()
     var offset by rememberSaveable(folder) { mutableIntStateOf(0) }
-    val count = (files.size + 5) / 6
+    val pageSize = listOf(6, 4, 8)[LocalDesign.current.arrangement]
+    val count = (files.size + pageSize - 1) / pageSize
     val page = offset.coerceIn(0, (count - 1).coerceAtLeast(0))
     val menu = rootListState { folder = null }
     BackHandler(selected != null && LocalTabVisible.current) { folder = null }
@@ -134,7 +135,7 @@ internal fun PixelDirectory(desk: DiscoveryDesk) {
             }
             item { desk.summary() }
         } else {
-            items(files.drop(page * 6).take(6)) { piece ->
+            items(files.drop(page * pageSize).take(pageSize)) { piece ->
                 Row(Modifier.fillMaxWidth().choose(piece).heightIn(min = 56.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     DotSymbol(if (piece.trackId == null) Sprite.ALBUM else Sprite.NOTE, color = Lcd)

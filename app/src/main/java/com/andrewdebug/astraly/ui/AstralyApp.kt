@@ -110,6 +110,7 @@ internal fun OnReselect(action: suspend () -> Unit) {
 @Composable
 internal fun rootListState(onTop: () -> Unit = {}): LazyListState {
     val list = rememberLazyListState()
+    RegisterStudioScroll(list)
     OnReselect { onTop(); list.scrollToItem(0) }
     return list
 }
@@ -130,6 +131,7 @@ private fun NavHostController.openDetail(target: CatalogRoute) {
 @Composable
 fun AstralyApp(model: MusicViewModel) {
     val covers by model.covers.collectAsStateWithLifecycle()
+    val shelves by model.studio.collectAsStateWithLifecycle()
     val appearance by model.appearance.collectAsStateWithLifecycle()
     NebulaTheme(appearance) {
         CompositionLocalProvider(LocalCovers provides covers) {
@@ -140,7 +142,9 @@ fun AstralyApp(model: MusicViewModel) {
                 } else {
                     if (welcome == Welcome.DONE) {
                         val identity = Identity.from(model.interfaceId)
-                        InterfaceTheme(identity) { AppNavigation(model) }
+                        CompositionLocalProvider(LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
+                            InterfaceTheme(identity) { AppNavigation(model) }
+                        }
                         LaunchedEffect(model.interfaceId) {
                             if (identity.id != model.interfaceId) model.selectInterface(Identity.NEBULA.id)
                             else if (identity != Identity.NEBULA) {
@@ -207,11 +211,11 @@ private fun AppNavigation(model: MusicViewModel) {
     }
 
     val window = LocalConfiguration.current
-    val railLayout = identity != Identity.NEBULA && (
+    val railLayout = LocalDesign.current.navigation == 0 && identity != Identity.NEBULA && (
         window.screenWidthDp >= 540 && window.screenHeightDp < 500 ||
         identity == Identity.MONOLITH && window.screenWidthDp >= 388)
     val rail = railLayout && route != "player"
-    val topMenu = identity.topMenu && !rail && route != "player"
+    val topMenu = identity.menuAtTop(LocalDesign.current) && !rail && route != "player"
     val start = if (rail) identity.railWidth else 0.dp
     val source = if (route == "player" || identity != Identity.NEBULA) null else rememberGlassSource()
     val viewport = remember { GlassViewport() }
@@ -266,7 +270,7 @@ private fun AppNavigation(model: MusicViewModel) {
                                 if (route != "player") nav.navigate("player") { launchSingleTop = true }
                             }
                         }
-                        if (!identity.topMenu && !railLayout) InterfaceMenu(active) { navigate(it) }
+                        if (!identity.menuAtTop(LocalDesign.current) && !railLayout) InterfaceMenu(active) { navigate(it) }
                     }
                 }
             }
@@ -402,12 +406,7 @@ private fun AppNavigation(model: MusicViewModel) {
                                             }
                                         }
                                     ) { playerEntry ->
-                                        val appearance = LocalAppearance.current
-                                        val colors = when {
-                                            appearance.backdrop != PlayerBackdrop.BLACK -> MaterialTheme.colorScheme
-                                            LocalIdentity.current == Identity.NEBULA -> appearanceScheme(appearance, forceBlack = true)
-                                            else -> MaterialTheme.colorScheme.copy(background = Color.Black)
-                                        }
+                                        val colors = playerColors()
                                         MaterialTheme(colorScheme = colors) {
                                             Surface(color = colors.background) {
                                                 PlayerScreen(
@@ -491,5 +490,15 @@ internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun playerColors(): androidx.compose.material3.ColorScheme {
+    val appearance = LocalAppearance.current
+    return when {
+        appearance.backdrop != PlayerBackdrop.BLACK -> MaterialTheme.colorScheme
+        LocalIdentity.current == Identity.NEBULA -> appearanceScheme(appearance, forceBlack = true)
+        else -> MaterialTheme.colorScheme.copy(background = Color.Black)
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.*
@@ -30,14 +31,25 @@ internal val LcdInk = Color(0xFF102A1D)
 
 // The grain and machined side rails are stable in object space. No noise texture
 // allocation, screen capture or per-frame path generation.
-internal fun Modifier.rack() = drawWithCache {
-    val anodised = Brush.horizontalGradient(0f to Color(0xFF393630), .06f to Color(0xFF292827),
+internal fun Modifier.rack() = composed {
+    val look = LocalDesign.current
+    chassis(look.finish, look.detail)
+}
+
+private fun Modifier.chassis(finish: Int, wood: Int) = drawWithCache {
+    val anodised = when (finish) {
+        1 -> Brush.horizontalGradient(listOf(Color(0xFF19232D), Color(0xFF475464), Color(0xFF222D3A), Color(0xFF354354)))
+        2 -> Brush.horizontalGradient(listOf(Color(0xFF372C22), Color(0xFF55402C), Color(0xFF281B16), Color(0xFF45362A)))
+        else -> Brush.horizontalGradient(0f to Color(0xFF393630), .06f to Color(0xFF292827),
         .34f to Color(0xFF3B3936), .72f to Color(0xFF211F1E), 1f to Color(0xFF343331))
+    }
     val shade = Brush.verticalGradient(0f to Color.White.copy(.12f), .11f to Color.Transparent,
         .92f to Color.Black.copy(.13f), 1f to Color.Black.copy(.40f))
-    val rail = 6.dp.toPx()
-    val edge = Brush.horizontalGradient(0f to Color(0xFF362118), .28f to Color(0xFF8C5835),
-        .48f to Color(0xFF6C3C21), .9f to Color(0xFF3E2115), 1f to Color.Black, startX = 0f, endX = rail)
+    val rail = when (wood) { 1 -> 4.dp; 2 -> 8.dp; else -> 6.dp }.toPx()
+    val grainLight = when (wood) { 1 -> Color(0xFF514948); 2 -> Color(0xFFE7B985); else -> Color(0xFF8C5835) }
+    val grainDark = when (wood) { 1 -> Color(0xFF251F20); 2 -> Color(0xFF996441); else -> Color(0xFF6C3C21) }
+    val edge = Brush.horizontalGradient(0f to Color(0xFF362118), .28f to grainLight,
+        .48f to grainDark, .9f to Color(0xFF3E2115), 1f to Color.Black, startX = 0f, endX = rail)
     val grain = Path()
     var y = 2f
     while (y < size.height) {
@@ -72,12 +84,13 @@ internal fun Modifier.inspectionGlass() = drawWithCache {
 
 @Composable
 internal fun Pilot(on: Boolean, modifier: Modifier = Modifier) {
+    val lamp = instrumentLight()
     Canvas(modifier.size(14.dp)) {
         val r = size.minDimension * .24f
         if (on && r > 0f) drawCircle(Brush.radialGradient(listOf(
-            Phosphor.copy(.67f), Color.Transparent), center, 2f * r), 2f * r)
+            lamp.copy(.67f), Color.Transparent), center, 2f * r), 2f * r)
         drawCircle(Color.Black, r * 1.22f)
-        drawCircle(if (on) Phosphor else Color(0xFF554E3D), r)
+        drawCircle(if (on) lamp else Color(0xFF554E3D), r)
         drawCircle(Color.White.copy(if (on) .95f else .24f), r * .36f, center - Offset(r * .24f, r * .32f))
     }
 }
@@ -109,25 +122,42 @@ internal fun SelectorButton(selected: Boolean, action: (() -> Unit)?, modifier: 
     }
 }
 
-internal fun Modifier.lcdFrame() = clip(RoundedCornerShape(5.dp))
+@Composable
+internal fun instrumentLight() = when (LocalDesign.current.arrangement) {
+    1 -> Color(0xFFB6E3FF)
+    2 -> Color(0xFF9AFAC5)
+    else -> Phosphor
+}
+
+@Composable
+internal fun displayStock() = when (LocalDesign.current.finish) {
+    1 -> Color(0xFFB2E4F1)
+    2 -> Color(0xFFEDC374)
+    else -> Lcd
+}
+
+internal fun Modifier.lcdFrame() = composed { displayFrame(displayStock(), LocalDesign.current.detail) }
+
+private fun Modifier.displayFrame(screen: Color, matrix: Int) = clip(RoundedCornerShape(5.dp))
     .background(Brush.verticalGradient(listOf(Color(0xFF777D69), Color(0xFF343C37), Color(0xFF919687))))
-    .padding(3.dp).background(Color.Black).padding(4.dp).background(Lcd)
+    .padding(3.dp).background(Color.Black).padding(4.dp).background(screen)
     .drawWithCache {
         val grid = Path()
         val step = 3.dp.toPx().coerceAtLeast(3f)
         var x = step
-        while (x < size.width) { grid.moveTo(x, 0f); grid.lineTo(x, size.height); x += step }
+        while (matrix != 2 && x < size.width) { grid.moveTo(x, 0f); grid.lineTo(x, size.height); x += step }
         var y = step
         while (y < size.height) { grid.moveTo(0f, y); grid.lineTo(size.width, y); y += step }
         val shadow = Brush.verticalGradient(listOf(Color.Black.copy(.22f), Color.Transparent), endY = 6.dp.toPx())
         onDrawBehind {
-            drawPath(grid, LcdInk.copy(.052f), style = Stroke(1f))
+            drawPath(grid, LcdInk.copy(if (matrix == 2) .16f else .052f), style = Stroke(1f))
             drawRect(shadow)
         }
     }
 
 @Composable
 internal fun LcdPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val Lcd = displayStock()
     val colors = MaterialTheme.colorScheme.copy(primary = LcdInk, onPrimary = Lcd, onSurface = LcdInk,
         onSurfaceVariant = Color(0xFF244134), secondary = LcdInk, surface = Lcd, background = Lcd,
         onBackground = LcdInk, primaryContainer = LcdInk, onPrimaryContainer = Lcd)
@@ -138,9 +168,15 @@ internal fun LcdPanel(modifier: Modifier = Modifier, content: @Composable Column
     }
 }
 
-internal fun Modifier.paperStrip(index: Int = 0) = drawWithCache {
-    val stock = Brush.horizontalGradient(listOf(Color(0xFFBDB093), Manila, Color(0xFFF3EAD3),
+internal fun Modifier.paperStrip(index: Int = 0) = composed { stockLabel(index, LocalDesign.current.detail) }
+
+private fun Modifier.stockLabel(index: Int, paper: Int) = drawWithCache {
+    val stock = when (paper) {
+        1 -> Brush.horizontalGradient(listOf(Color(0xFFDAD6BF), Color(0xFFFFFBED), Color(0xFFD1CBB8)))
+        2 -> Brush.horizontalGradient(listOf(Color(0xFFA4BDD1), Color(0xFFD3E3EC), Color(0xFFA6C4D9)))
+        else -> Brush.horizontalGradient(listOf(Color(0xFFBDB093), Manila, Color(0xFFF3EAD3),
         Color(0xFFD8C8A9), Color(0xFFAE9F84)))
+    }
     val ink = when (index.mod(4)) {
         0 -> Color(0xFFB53C19)
         1 -> Color(0xFF236359)
@@ -155,6 +191,12 @@ internal fun Modifier.paperStrip(index: Int = 0) = drawWithCache {
     }
     onDrawBehind {
         drawRect(stock)
+        if (paper == 2) {
+            val pitch = 9.dp.toPx()
+            for (i in 1..(size.height / pitch).toInt()) {
+                drawLine(Color(0x33173662), Offset(0f, i * pitch), Offset(size.width, i * pitch), 1f)
+            }
+        }
         drawRect(ink, Offset(stripe, 0f), Size(stripe * 1.7f, size.height))
         drawRect(ink, Offset(stripe * 3.2f, 0f), Size(stripe * .46f, size.height))
         drawPath(ribs, Color.Black.copy(.16f), style = Stroke(1.dp.toPx()))

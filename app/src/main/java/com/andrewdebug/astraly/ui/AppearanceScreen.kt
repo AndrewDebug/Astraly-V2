@@ -37,7 +37,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AppearanceScreen(model: MusicViewModel, back: () -> Unit) {
-    val value = LocalAppearance.current
+    val value = LocalFoundation.current
     val spacing = LocalSpacing.current
     var reset by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf(false) }
@@ -48,6 +48,9 @@ internal fun AppearanceScreen(model: MusicViewModel, back: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(bottom = LocalBottomSpace.current + spacing.section)) {
         ReturnStrip("Aparência", back)
+        if (LocalDesign.current != StudioDesign()) {
+            AudioNote("Estas são as preferências de base. O Custom Studio personaliza a apresentação de cada interface.")
+        }
         StudioBook(listOf("Tema", "Player", "Letras", "Movimento")) { panel ->
             when (panel) {
                 0 -> {

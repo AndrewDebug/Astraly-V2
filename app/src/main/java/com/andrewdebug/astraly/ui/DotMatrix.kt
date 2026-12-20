@@ -56,6 +56,7 @@ private fun dotRows(value: String): List<IntArray>? {
 @Composable
 internal fun DotLabel(value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary,
     scale: TextUnit = 2.sp) {
+    val matrix = LocalDesign.current.detail
     val rows = remember(value) { dotRows(value) }
     val cell = with(LocalDensity.current) { scale.toDp() }
     BoxWithConstraints(modifier) {
@@ -70,7 +71,7 @@ internal fun DotLabel(value: String, modifier: Modifier = Modifier, color: Color
                 rows.forEachIndexed { i, column ->
                     column.forEachIndexed { y, mask ->
                         for (x in 0..4) if (mask and (16 shr x) != 0)
-                            drawRect(color, Offset((6 * i + x) * pitch, y * pitch), pixel)
+                            matrixDot(matrix, color, Offset((6 * i + x) * pitch, y * pitch), pixel)
                     }
                 }
             }
@@ -137,6 +138,7 @@ internal enum class Sprite(vararg val lines: Int) {
 @Composable
 internal fun DotSymbol(sprite: Sprite, description: String? = null, modifier: Modifier = Modifier,
     color: Color = LocalContentColor.current) {
+    val matrix = LocalDesign.current.detail
     Canvas(modifier.size(23.dp).then(if (description == null) Modifier else Modifier.semantics {
         contentDescription = description
     })) {
@@ -146,7 +148,7 @@ internal fun DotSymbol(sprite: Sprite, description: String? = null, modifier: Mo
         val block = Size(step, step)
         sprite.lines.forEachIndexed { y, mask ->
             for (x in 0..8) if (mask and (256 shr x) != 0)
-                drawRect(color, Offset(left + step * x, top + step * y), block)
+                matrixDot(matrix, color, Offset(left + step * x, top + step * y), block)
         }
     }
 }
@@ -213,4 +215,14 @@ internal fun IdentityIcon(imageVector: ImageVector, contentDescription: String?,
     }
     if (sprite != null) DotSymbol(sprite, contentDescription, modifier, tint)
     else Icon(imageVector, contentDescription, modifier, tint)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.matrixDot(
+    matrix: Int, ink: Color, origin: Offset, cell: Size
+) {
+    when (matrix) {
+        1 -> drawCircle(ink, cell.width * .47f, origin + Offset(cell.width / 2f, cell.height / 2f))
+        2 -> drawRect(ink, origin, Size(cell.width, cell.height * .74f))
+        else -> drawRect(ink, origin, cell)
+    }
 }

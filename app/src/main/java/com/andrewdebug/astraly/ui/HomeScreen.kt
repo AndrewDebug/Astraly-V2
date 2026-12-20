@@ -49,6 +49,11 @@ fun HomeScreen(
 ) {
     val ui = LocalIdentity.current
     val open = LocalCatalog.current
+    val priority = LocalDesign.current.chapters
+    val sequence = remember(ui, priority) {
+        val sections = ui.homeOrder
+        priority.filter { it in sections } + sections.filterNot { it in priority }
+    }
     val home = model.home
     var selected by remember { mutableStateOf<Track?>(null) }
     var selectedArtist by remember { mutableStateOf<CatalogRoute?>(null) }
@@ -79,7 +84,7 @@ fun HomeScreen(
         if (ui != NEBULA) {
             val recent by home.recent.collectAsStateWithLifecycle()
             val edition = remember(personal, weekly, recent, because, charts, albums, artists, mixes, personalized,
-                becauseOf, open, ui) {
+                becauseOf, open, ui, sequence) {
                 val chapters = mutableListOf<Chapter>()
                 fun songs(id: String, name: String, tracks: List<Track>, loading: Boolean, refresh: (() -> Unit)?) {
                     chapters += Chapter(id, name, tracks.map { song ->
@@ -106,7 +111,7 @@ fun HomeScreen(
                 if (mixes.isNotEmpty()) chapters += Chapter("mixes", "Seus mixes", mixes.map { entry ->
                     Selection(entry.name, entry.name, entry.description, null, mix = entry, open = { mix = entry })
                 })
-                val order = ui.homeOrder
+                val order = sequence
                 chapters.sortedBy { order.indexOf(it.id) }
             }
             val desk = DiscoveryDesk(greeting, edition, search, settings, home::refresh) { WeeklyPreview(model, statistics) }
@@ -128,7 +133,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(spacing.section)
         ) {
             item("header") { HomeHeader(greeting, search, settings, home::refresh) }
-            for (section in ui.homeOrder) when (section) {
+            for (section in sequence) when (section) {
                 "recent" -> item("recent") {
                     val tracks by home.recent.collectAsStateWithLifecycle()
                     RecentGrid(tracks, play, options)
@@ -241,6 +246,8 @@ private fun RecentGrid(tracks: List<Track>?, play: (Track) -> Unit, options: (Tr
     BoxWithConstraints(Modifier.padding(start = spacing.gutter, end = spacing.gutter, top = spacing.medium)) {
         val scale = LocalDensity.current.fontScale
         val columns = when {
+            LocalDesign.current.arrangement == 1 -> 1
+            LocalDesign.current.arrangement == 2 && maxWidth >= 420.dp * scale -> 3
             maxWidth >= 540.dp * scale -> 3
             maxWidth >= 280.dp * scale -> 2
             else -> 1
@@ -313,7 +320,7 @@ private fun <T> Shelf(
     val spacing = LocalSpacing.current
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = spacing.medium)) {
         val width = if (round) (maxWidth * .32f).coerceIn(108.dp, 156.dp)
-            else (maxWidth * .405f).coerceIn(128.dp, 192.dp)
+            else (maxWidth * listOf(.405f, .61f, .315f)[LocalDesign.current.arrangement]).coerceIn(98.dp, 264.dp)
         LazyRow(
             Modifier.fillMaxWidth().pulseWhile(empty),
             contentPadding = PaddingValues(horizontal = spacing.gutter),
