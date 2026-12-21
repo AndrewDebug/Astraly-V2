@@ -66,7 +66,7 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
-            reverse -> Box(bounds.background(Color(0xff243239)),Alignment.Center) { Icon(Icons.Rounded.Album, null, tint=Color(0xff7B878A)) }
+            reverse || edition != null -> Box(bounds.background(Color(0xff243239)),Alignment.Center) { Icon(Icons.Rounded.Album, null, tint=Color(0xff7B878A)) }
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
         }
     }
@@ -74,8 +74,12 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
 
 @Composable
 internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
-    coil.compose.SubcomposeAsyncImage(scan.url, scan.faces.joinToString(), modifier, contentScale = ContentScale.Fit,
-        error = { Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.BrokenImage, "Imagem indisponível") } })
+    val candidates = remember(scan) { listOf(scan.url, scan.large, scan.original).distinct() }
+    var index by remember(scan) { mutableIntStateOf(0) }
+    if (index < candidates.size) {
+        coil.compose.SubcomposeAsyncImage(candidates[index], scan.label(), modifier,
+            contentScale = ContentScale.Fit, onError = { index++ })
+    } else Box(modifier, Alignment.Center) { Icon(Icons.Rounded.BrokenImage, "Imagem indisponível") }
 }
 
 // Keep the label and hub in object space. The reflected light stays in room space.

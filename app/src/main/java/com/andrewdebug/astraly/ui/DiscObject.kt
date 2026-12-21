@@ -64,7 +64,7 @@ void main(){
     }
     float radius=length(q);
     float side=dot(R,vec3(.84,.36,.18));
-    float edge=pow(1.-max(0.,dot(eye,N)),3.);
+    float edge=pow(1.-clamp(dot(eye,N),0.,1.),3.);
     float strip=smoothstep(.0,.025,side+.16)*(1.-smoothstep(-.11,.19,side));
     float spot=pow(max(dot(R,L),0.),38.);
     float light=.68+.33*max(dot(N,L),0.)+.10*N.y;
@@ -77,7 +77,10 @@ void main(){
         color=base*(.32+.44*abs(ray)) + fan*prism*.53 + .17*prism;
         color+=.035*cos(radius*485.);
     }
-    if(surface.w>.5) color*=.965+.035*sin(uv.y*460.+sin(uv.y*121.));
+    if(surface.w>.5){
+        color*=.968+.032*sin(uv.y*460.+sin(uv.y*121.));
+        color+=vec3(.14,.15,.16)*pow(max(0.,1.-abs(side-.22)),5.);
+    }
     float polish=surface.x*finish.x;
     color+=vec3(.88,.96,1.)*polish*(strip*.25+edge*.42+spot*.74);
     color+=vec3(1.,.88,.72)*polish*.13*pow(max(0.,dot(R,normalize(vec3(.65,-.65,.2)))),10.);
@@ -217,13 +220,16 @@ internal class DiscObject {
         move(0f,0f,z); size(w,h,depth)
         // A single rear inlay often carries both printed folds. Project the outer
         // margins only on jewel cases, while the viewer retains the complete scan.
-        val fold = wrapBack && (panel == Panel.LEFT || panel == Panel.RIGHT) &&
-            ratios[panel!!.ordinal] == 0f && ratios[Panel.BACK.ordinal] in 1.2f..1.4f
+        val inlay = wrapBack && ratios[Panel.BACK.ordinal] in 1.2f..1.4f
+        val fold = inlay && panel != null && (panel == Panel.LEFT || panel == Panel.RIGHT) &&
+            ratios[panel.ordinal] == 0f
         val source = if (fold) Panel.BACK else panel
         val image = source != null && ratios[source.ordinal] > 0f
         if (image) glBindTexture(GL_TEXTURE_2D,tex[source!!.ordinal])
-        val band = if (fold) (w/h/ratios[Panel.BACK.ordinal]).coerceIn(.03f,.065f) else 1f
-        glUniform2f(crop, if (fold && panel == Panel.LEFT) 1f-band else 0f,band)
+        val margin = 6f / 150f // nominal fold width of a standard jewel case inlay
+        val centre = inlay && panel == Panel.BACK
+        val band = if (fold) margin else if (centre) 1f - 2f*margin else 1f
+        glUniform2f(crop, if (fold && panel == Panel.LEFT) 1f-band else if (centre) margin else 0f,band)
         glUniform4f(ink, (rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,alpha)
         glUniform4f(surface,gloss,if (foil) 1f else 0f,if (image) (w / h) / (band * ratios[source!!.ordinal]) else 0f,if (metal) 1f else 0f)
         glUniformMatrix4fv(model,1,false,m,0)
@@ -265,7 +271,17 @@ internal class DiscObject {
         val a = p.eject
         move(0f,.14f + a*.13f,0f)
         turn(-23f,1f,0f,0f)
+        // Floating top plate, a recessed rubber gasket and two pairs of isolators.
+        for (side in -1..1 step 2) {
+            push(); move(side*1.06f,0f,-.21f)
+            for (end in -1..1 step 2) {
+                push(); move(0f,end*.91f,0f); block(.31f,.28f,.10f,0x14171A,true); pop()
+            }
+            pop()
+        }
         block(2.73f,2.26f,.32f,transport,true)
+        push(); move(0f,0f,.078f); block(2.737f,2.267f,.016f,0x161B20,true); pop()
+        push(); move(0f,0f,.14f); block(2.736f,2.266f,.009f,0x9BA3A7,true); pop()
         face(rounded,2.66f,2.18f,.163f,0x15191D,.7f)
         face(rounded,2.61f,2.14f,.167f,transport,.5f,metal=true)
         push(); move(0f,-1.14f,0f); turn(90f,1f,0f,0f)
@@ -275,9 +291,22 @@ internal class DiscObject {
             face(plane,.12f,.035f,0f,if (i == 0) lamp else 0x39434A); pop()
         }
         pop()
-        push(); move(0f,-a*.78f,.18f+a*.025f)
+        // The transport reveals the empty well and guide rails as it leaves the cabinet.
+        face(rounded,2.24f,2.094f,.169f,0x101519)
+        for (side in -1..1 step 2) {
+            push(); move(side*.93f,0f,.177f)
+            block(.046f,1.91f,.012f,0x818991,true)
+            face(plane,.017f,1.88f,.007f,0x393E40)
+            pop()
+        }
+        push(); move(0f,-a*.78f,.195f+a*.025f)
         block(2.18f,2.065f,.036f,0x0D1115,true)
         face(circle,1.94f,1.94f,.02f,0x343537)
+        face(rimLight,1.94f,1.94f,.022f,0x788084,.86f)
+        push(); move(0f,-.99f,.002f)
+        block(1.86f,.07f,.06f,transport,true)
+        face(rounded,.52f,.021f,.032f,0x080A0B)
+        pop()
         face(circle,1.80f,1.80f,.023f,0x08090B)
         face(circle,.197f,.197f,.09f,0xB5B4AF,.9f)
         push(); move(.12f*a, .31f*a,.056f+.53f*a*a)
@@ -384,7 +413,10 @@ internal class DiscObject {
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         val aspect = width.toFloat()/height
         val half = max(1.45f,1.52f/aspect) * (if (p.deck) 1.04f else if (shape == KeepCase) 1.02f else .84f)
-        Matrix.frustumM(projection,0,-half*aspect/6f,half*aspect/6f,-half/6f,half/6f,1f,24f)
+        // Keep the depth range tight on 16-bit EGL surfaces (thin printed layers).
+        val near = 1.8f
+        val top = half * near / 6f
+        Matrix.frustumM(projection,0,-top*aspect,top*aspect,-top,top,near,14f)
         Matrix.translateM(projection,0,0f,0f,-6f)
         glUniformMatrix4fv(camera,1,false,projection,0)
         glUniform3f(light, when (design.stage) { 1 -> -.93f; 2 -> .4f; else -> -.63f },.71f,1f)

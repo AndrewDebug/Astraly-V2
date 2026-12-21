@@ -244,6 +244,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             real && focus in listOf("Left","Right") && match?.faces?.contains("Back") == true -> "Lombadas na contracapa · veja a foto integral"
             real && match?.personal == true -> "${match.label()} · foto pessoal"
             real -> "${match?.label()} · arquivo da edição"
+            focus == "Back" -> "Contracapa indisponível nesta seleção"
             else -> "${faceLabels.getValue(focus)} · representação ilustrativa"
         }
         Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,7 +265,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                 if (mode == Handling.DISC) TextButton({ reflective = !reflective; tick() }) { Text("Virar disco") }
                 if (open) TextButton({ action(Handling.CLOSED) }) { Text("Fechar") }
                 if (scans.isNotEmpty()) TextButton({ sheet = scans.indexOf(match).coerceAtLeast(0) }) {
-                    Text("Fotos · ${scans.size}")
+                    Text(if (focus == "Back" && match != null) "Ampliar verso" else "Fotos · ${scans.size}")
                 }
             }
             Text(if (gpu) "Arraste para girar · pince para aproximar" else "Vista leve · arraste para girar",

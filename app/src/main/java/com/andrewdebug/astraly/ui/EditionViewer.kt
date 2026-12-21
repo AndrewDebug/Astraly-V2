@@ -70,6 +70,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
     var more by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
+    var backPhoto by remember(request) { mutableIntStateOf(-1) }
     var filter by rememberSaveable { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     val selected = request
@@ -78,7 +79,21 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
         busy = true
         try {
             if (selected != null) {
-                if (archive == null || retry > 0) archive = PhysicalEditions.open(context, selected, record.songs)
+                val previous = archive
+                if (previous == null || previous.unavailable || retry > 0) {
+                    val fresh = PhysicalEditions.open(context, selected, record.songs, refreshArt = retry > 0)
+                    if (previous != null && previous.scans.isNotEmpty() && fresh.scans.isEmpty()) {
+                        failed = true // Offline or archive unavailable. Keep the last known photos.
+                    } else {
+                        archive = fresh
+                        if (previous != null && fresh.matches && !fresh.unavailable && fresh != previous) {
+                            desk.model.collectDisc {
+                                if (selections[record.key]?.pressing?.id != selected.id) this
+                                else copy(selections = selections + (record.key to DiscEdition(selected, fresh)))
+                            }
+                        }
+                    }
+                }
             } else {
                 val (page, hasNext) = PhysicalEditions.search(context, reference, offset, barcode)
                 editions = (editions + page).distinctBy { it.id }
@@ -93,6 +108,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
     val back = { request = null; retry = 0; offset = 0 }
     androidx.activity.compose.BackHandler(selected != null, back)
     val book = archive
+    if (book != null && backPhoto in book.scans.indices) ScanViewer(book.scans, backPhoto) { backPhoto = -1 }
     key(selected?.id) {
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -167,9 +183,13 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                         val chosen = preferred?.pressing?.id == selected.id
                         Text(if (book.matches) "Faixas compatíveis encontradas. Confira a tiragem antes de escolher."
                             else "Edição alternativa ou gravação não confirmada. As imagens abaixo pertencem apenas a esta tiragem.")
-                        TextButton({
-                            desk.go(DiscPage.BOX,record,DiscEdition(selected,book))
-                        }) { Text("Examinar esta embalagem") }
+                        val backIndex = book.scans.indexOfFirst { "Back" in it.faces }
+                        Strip {
+                            TextButton({ desk.go(DiscPage.BOX,record,DiscEdition(selected,book)) }) { Text("Examinar estojo") }
+                            if (backIndex >= 0) TextButton({ backPhoto = backIndex }) { Text("Ampliar contracapa") }
+                        }
+                        if (backIndex < 0 && book.scans.isNotEmpty()) Text("Sem contracapa identificada nesta tiragem.",
+                            style = MaterialTheme.typography.bodySmall)
                         if (book.matches || chosen) FilledTonalButton({
                             desk.model.collectDisc {
                                 keep(record).copy(selections = if (chosen) selections - record.key
@@ -184,8 +204,8 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                             Text(if (book.unavailable) "Arquivo de imagens indisponível." else "Sem imagens aprovadas.")
                             Sleeve(record, null, Modifier.width(150.dp))
                             Text("Ilustração baseada no catálogo")
-                            if (book.unavailable) TextButton({ retry++ }) { Text("Consultar imagens novamente") }
                         }
+                        if (!busy) TextButton({ retry++ }) { Text("Atualizar imagens da tiragem") }
                     }
                     item { MediumSelector(desk, record, book) }
                     item { Credits(book) }

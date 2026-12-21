@@ -123,7 +123,7 @@ internal object PhysicalEditions {
             .thenBy { it.year.ifEmpty { "9999" } }) to (offset + 60 < json.optInt("count"))
     }
 
-    suspend fun open(context: Context, edition: Pressing, songs: List<Track>): SleeveArchive = withContext(Dispatchers.IO) {
+    suspend fun open(context: Context, edition: Pressing, songs: List<Track>, refreshArt: Boolean = false): SleeveArchive = withContext(Dispatchers.IO) {
         require(edition.id.matches(validId))
         val include = "recordings+artist-credits+release-groups+labels+genres+artist-rels+place-rels+url-rels+recording-level-rels"
         val release = read(context, "$releases/${edition.id}?inc=$include&fmt=json".toHttpUrl())
@@ -163,40 +163,55 @@ internal object PhysicalEditions {
         val genres = (release.objects("genres") + group?.objects("genres").orEmpty())
             .filter { it.optInt("count") > 0 }.map { it.field("name") }.distinct()
         val archive = "https://coverartarchive.org/release/${edition.id}"
-        val art = try { read(context, archive.toHttpUrl(), archive = true) }
+        val art = try { read(context, archive.toHttpUrl(), archive = true, refresh = refreshArt) }
             catch (_: IOException) { null }
-        val scans = art?.takeIf {
+        val validated = art?.takeIf {
             it.field("release").trimEnd('/').substringAfterLast('/') == edition.id
-        }?.objects("images").orEmpty().mapNotNull { photo ->
+        }
+        val scans = validated?.objects("images").orEmpty().mapNotNull { photo ->
             val id = photo.field("id").toLongOrNull() ?: return@mapNotNull null
             if (!photo.optBoolean("approved")) return@mapNotNull null
             val tags = photo.optJSONArray("types")
-            val faces = (0 until (tags?.length() ?: 0)).map { tags!!.optString(it) }
+            val caption = photo.field("comment")
+            val faces = buildSet<String> {
+                if (tags != null) for (i in 0 until tags.length()) add(tags.optString(i))
+                if (photo.optBoolean("front")) add("Front")
+                if (photo.optBoolean("back")) add("Back")
+                // An unspecified spine can be examined in the gallery, but has no implied side.
+                if ("Spine" in this && "Back" !in this && "Front" !in this) {
+                    when (caption.lowercase(Locale.ROOT).trim()) {
+                        "left spine", "spine left", "lombada esquerda" -> add("Left")
+                        "right spine", "spine right", "lombada direita" -> add("Right")
+                        else -> Unit
+                    }
+                }
+            }.toList()
             fun asset(value: String): String? {
                 val candidate = runCatching { value.toHttpUrl() }.getOrNull() ?: return null
-                if (candidate.host != "coverartarchive.org" ||
-                    !candidate.encodedPath.startsWith("/release/${edition.id}/$id")) return null
+                val path = candidate.pathSegments
+                if (candidate.host != "coverartarchive.org" || path.size != 3 ||
+                    path[0] != "release" || path[1] != edition.id ||
+                    path[2].takeWhile(Char::isDigit) != id.toString()) return null
                 return candidate.newBuilder().scheme("https").build().toString()
             }
             val sizes = photo.optJSONObject("thumbnails")
             val original = asset(photo.field("image")) ?: "$archive/$id"
             val thumb = sizes?.let { asset(it.field("500")) ?: asset(it.field("large")) }
             val high = sizes?.let { asset(it.field("1200")) }
-            val caption = photo.field("comment")
             val number = Regex("""(?i)\b(?:disc|cd|dvd|disco|medium)\s*#?\s*(\d+)\b""")
                 .find(caption)?.groupValues?.get(1)?.toIntOrNull()
             PrintScan(faces, thumb ?: high ?: original, high ?: original, caption, original, discNumber = number)
         }
         SleeveArchive(verified, scans, media, labels, release.credits(), genres,
-            release.field("date"), group?.field("title").orEmpty(), art == null, release.field("packaging"), release.field("barcode"))
+            release.field("date"), group?.field("title").orEmpty(), art == null || (validated == null && art.has("release")), release.field("packaging"), release.field("barcode"))
     }
 
     // One in-flight lookup. Metadata remains usable offline; Coil handles image caching.
-    private suspend fun read(context: Context, url: HttpUrl, archive: Boolean = false): JSONObject = lock.withLock {
+    private suspend fun read(context: Context, url: HttpUrl, archive: Boolean = false, refresh: Boolean = false): JSONObject = lock.withLock {
         val dir = File(context.cacheDir, "disc-editions")
         val saved = File(dir, UUID.nameUUIDFromBytes(url.toString().toByteArray()).toString())
         val cached = runCatching { JSONObject(saved.readText()) }.getOrNull()
-        if (cached != null && System.currentTimeMillis() - saved.lastModified() in 0..604800000L)
+        if (!refresh && cached != null && System.currentTimeMillis() - saved.lastModified() in 0..604800000L)
             return@withLock cached
         delay((nextCall - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         val request = Request.Builder().url(url).header("Accept", "application/json")

@@ -130,7 +130,8 @@ internal fun PhotoDrawer(desk: DiscDesk, record: DiscRecord, edition: DiscEditio
 // A full, uncropped view is always reachable even if the object renderer is disabled.
 @Composable
 internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit) {
-    var page by rememberSaveable { mutableIntStateOf(initial.coerceIn(scans.indices)) }
+    if (scans.isEmpty()) return
+    var page by rememberSaveable(scans) { mutableIntStateOf(initial.coerceIn(scans.indices)) }
     val scan = scans.getOrNull(page) ?: scans.first()
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(Color(0xff090B0D)).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -155,7 +156,7 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                     }
                 },Alignment.Center) {
                     if (failed < urls.size) {
-                        val model = remember(failed) { ImageRequest.Builder(context).data(urls[failed]).size(2048).build() }
+                        val model = remember(failed) { ImageRequest.Builder(context).data(urls[failed]).size(2048).scale(coil.size.Scale.FIT).build() }
                         SubcomposeAsyncImage(model,scan.label(),Modifier.fillMaxSize().graphicsLayer {
                             scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
                         },contentScale = ContentScale.Fit, loading = { Box(Modifier.fillMaxSize(),Alignment.Center) { CircularProgressIndicator() } },

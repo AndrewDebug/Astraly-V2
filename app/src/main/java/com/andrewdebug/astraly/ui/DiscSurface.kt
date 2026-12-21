@@ -10,6 +10,7 @@ import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.opengl.EGL14.*
 import android.opengl.EGLConfig
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -30,6 +31,9 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.isActive
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -194,7 +198,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val own = localPrints(record,edition)
     val photos = remember(own,record?.key,edition) { own + edition?.archive?.scans.orEmpty() }
     val wrap = shape == JewelBox && photos.firstOrNull { "Back" in it.faces }?.faces?.contains("Spine") == true
-    val sources = remember(record?.key,record?.cover,record?.print,record?.songs?.firstOrNull()?.id,photos,localArt,deck) {
+    val sources = remember(edition?.pressing?.id,record?.key,record?.cover,record?.print,record?.songs?.firstOrNull()?.id,photos,localArt,deck) {
         fun match(face: String) = photos.firstOrNull { face in it.faces }
         buildMap<Panel,List<String>> {
             fun add(face: Panel, scan: PrintScan?) {
@@ -202,7 +206,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
             }
             if (!deck) {
                 add(Panel.FRONT,match("Front"))
-                if (!containsKey(Panel.FRONT)) put(Panel.FRONT,listOfNotNull(localArt,record?.cover))
+                if (edition == null && !containsKey(Panel.FRONT)) put(Panel.FRONT,listOfNotNull(localArt,record?.cover))
                 add(Panel.BACK, match("Back"))
                 add(Panel.LEFT, match("Left"))
                 add(Panel.RIGHT, match("Right"))
@@ -215,7 +219,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
         }
     }
     Box(modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
-        key(sources,shape,design,dye,render) {
+        key(sources,shape,design,dye,wrap,render) {
             var ready by remember { mutableStateOf(false) }
             val currentPose by rememberUpdatedState(pose)
             LaunchedEffect(ready) { onMode(ready) }
@@ -235,15 +239,20 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                     val target = output ?: return@LaunchedEffect
                     if (record?.key == "studio:proof" && !deck)
                         target.upload(Panel.FRONT, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { studioProof() })
-                    for ((face,links) in sources) {
-                        for (link in links) {
-                            val limit = if (deck) 640 else if (face == Panel.FRONT || face == Panel.BACK) 1024 else 640
-                            val request = ImageRequest.Builder(context).data(link).size(limit).allowHardware(false)
-                                .bitmapConfig(Bitmap.Config.ARGB_8888).build()
-                            val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: continue
-                            if (!isActive) return@LaunchedEffect
-                            target.upload(face,bitmap)
-                            break
+                    // A slow or missing front must never hold up the reverse. All work
+                    // belongs to this edition and is cancelled with its surface.
+                    val slots = Semaphore(2)
+                    for ((face, links) in sources) launch {
+                        slots.withPermit {
+                            val limit = if (!deck && (face == Panel.FRONT || face == Panel.BACK)) 1024 else 640
+                            for (link in links) {
+                                val request = ImageRequest.Builder(context).data(link).size(limit)
+                                    .scale(coil.size.Scale.FIT).allowHardware(false)
+                                    .bitmapConfig(Bitmap.Config.ARGB_8888).build()
+                                val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: continue
+                                if (isActive) target.upload(face, bitmap)
+                                break
+                            }
                         }
                     }
                 }

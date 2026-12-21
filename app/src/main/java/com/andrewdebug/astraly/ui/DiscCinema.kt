@@ -51,7 +51,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
     val fallback = MaterialTheme.colorScheme.primary
     var tone by remember(record.cover) { mutableStateOf(fallback) }
     val tick = mechanicalClick()
-    val actual = edition?.pressing?.format?.contains("DVD") == true
+    val actual = edition?.archive?.media?.any { it.format.contains("DVD", true) } == true
     val scans = localPrints(record,edition) + edition?.archive?.scans.orEmpty()
     val duration = discTime(620)
     val entrance = remember { Animatable(if (duration == 0) 1f else 0f) }
@@ -66,7 +66,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
         val center = director == 3
         val photo = scans.firstOrNull { "Front" in it.faces }
         if (photo != null) ScanArt(photo,Modifier.matchParentSize())
-        else Cover(record.cover,Modifier.matchParentSize(),record.coverTrack,RectangleShape,
+        else if (edition == null) Cover(record.cover,Modifier.matchParentSize(),record.coverTrack,RectangleShape,
             onBitmap = { bitmap,_ -> tone=cachedArtworkTint(record.cover ?: record.key,bitmap,fallback) })
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             listOf(Color.Black.copy(.9f),lerp(tint,Color.Black,.65f).copy(.58f),Color.Black.copy(.97f)))))
@@ -89,6 +89,8 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
             },style=MaterialTheme.typography.headlineLarge,fontFamily=FontFamily.Serif,color=Color.White,
                 textAlign=if (center) TextAlign.Center else TextAlign.Start)
             Text(record.artist,color=Color.White.copy(.9f),letterSpacing=1.sp)
+            if (desk.inspect != null) Text("Imagens da tiragem consultada · áudio do catálogo",
+                color = Color.White.copy(.85f),style = MaterialTheme.typography.bodySmall)
             Box(Modifier.fillMaxWidth().padding(vertical=18.dp).background(Color.Black.copy(.72f))
                 .padding(vertical=8.dp)) {
                 androidx.compose.foundation.pager.HorizontalPager(pages,
@@ -106,7 +108,9 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
                             tick(); desk.play(record,index,journey=true); desk.go(DiscPage.DECK,record)
                         }) {
                         if (!chapters && preview!=null) ScanArt(preview,Modifier.fillMaxSize())
-                        else Cover(track.cover ?: record.cover,Modifier.fillMaxSize(),track.id,RectangleShape)
+                        else if (photo != null) ScanArt(photo,Modifier.fillMaxSize())
+                        else if (edition == null) Cover(track.cover ?: record.cover,Modifier.fillMaxSize(),track.id,RectangleShape)
+                        else Foil(Modifier.align(Alignment.Center).fillMaxHeight(.84f))
                         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(.08f),Color.Black.copy(.85f)))))
                         Icon(Icons.Rounded.PlayArrow,"Ouvir",Modifier.align(Alignment.Center).size(44.dp),tint=Color.White)
                         Text("${index+1}   /   ${track.title}",Modifier.align(Alignment.BottomStart).padding(10.dp),
@@ -154,7 +158,8 @@ internal fun Booklet(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?) 
             if (leaves.isNotEmpty()) FilterChip(pagesOnly, { pagesOnly = !pagesOnly }, { Text("Somente encarte") })
             key(pagesOnly) { PhotoLeaves(if (pagesOnly) leaves else scans) }
         }
-        if (leaves.isEmpty()) {
+        if (leaves.isEmpty() && edition != null) Text("Não há páginas de encarte disponíveis para esta tiragem.")
+        if (leaves.isEmpty() && edition == null) {
             Text(if (record.print == null) "Encarte ilustrativo do Astraly" else "Encarte pessoal")
             val pages = remember(record) { record.songs.chunked(6) }
             val motion = discTime(450) > 0

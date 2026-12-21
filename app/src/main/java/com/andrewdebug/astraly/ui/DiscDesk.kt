@@ -58,7 +58,11 @@ internal class DiscDesk(val model: MusicViewModel) {
     var ejected by mutableStateOf(false)
     val screenKeys get() = path.map { it.id }
     fun go(page: DiscPage, record: DiscRecord? = current?.record, preview: DiscEdition? = null) {
-        val retained = inspect?.takeIf { page == DiscPage.BOOK && record?.key == current?.record?.key }
+        // Keep the inspected pressing through its artwork and credits, never across albums.
+        val retained = inspect?.takeIf {
+            record?.key == current?.record?.key && (page == DiscPage.BOOK || page == DiscPage.DVD ||
+                page == DiscPage.EXTRAS || page == DiscPage.BOX)
+        }
         val item = Visit(page, record, preview ?: retained)
         if (current == item) return
         val prior = path.indexOfLast { it.id == item.id }
@@ -194,10 +198,10 @@ internal fun DiscHost(desk: DiscDesk) {
                                     }
                                     visit.page == DiscPage.BOX -> Unbox(desk, record, desk.inspect ?: edition, vault)
                                     visit.page == DiscPage.DECK -> CDPlayer(desk, record, edition, state)
-                                    visit.page == DiscPage.DVD -> DirectorMenu(desk, record, edition)
+                                    visit.page == DiscPage.DVD -> DirectorMenu(desk, record, desk.inspect ?: edition)
                                     visit.page == DiscPage.BOOK -> Booklet(desk, record, desk.inspect ?: edition)
                                     visit.page == DiscPage.EDITIONS -> EditionViewer(desk, record, vault)
-                                    visit.page == DiscPage.EXTRAS -> DvdExtras(desk, record, edition)
+                                    visit.page == DiscPage.EXTRAS -> DvdExtras(desk, record, desk.inspect ?: edition)
                                     visit.page == DiscPage.DISPLAY || visit.page == DiscPage.ROOM ->
                                         ListeningSpace(desk, record, edition, state, full)
                                     else -> TextButton(desk::back) { Text("Voltar") }
