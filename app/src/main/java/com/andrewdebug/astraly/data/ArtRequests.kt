@@ -59,10 +59,37 @@ internal class ArtProbe(private val trace: ArtTrace?, private val key: String) {
 
 internal class ArtBusy(val provider: String, val waitMs: Long) : IOException()
 
+// Retry the interrupted operation, never the album search or the candidate loop.
+// Delays are outside the provider lock. Cancellation propagates through delay and OkHttp.
+internal suspend fun <T> resumeArt(trace: ArtTrace?, key: String,
+    waiting: (String) -> Unit = {}, action: suspend () -> T): T {
+    var retries = 0
+    while (true) {
+        try {
+            return action()
+        } catch (error: IOException) {
+            val busy = error as? ArtBusy
+            val transient = error is java.io.InterruptedIOException || error is java.net.SocketException ||
+                error is java.net.UnknownHostException || error.message in listOf("HTTP 408","HTTP 500","HTTP 502","HTTP 504")
+            if (busy == null && !transient || retries >= (if (busy != null) 3 else 2)) throw error
+            val wait = maxOf(busy?.waitMs ?: 0L, 1500L shl retries) + 100L
+            retries++
+            val provider = busy?.provider ?: "Conexão"
+            trace?.note("Retomada · $key","$provider · $wait ms · tentativa $retries")
+            waiting("$provider · retomada automática em ${(wait+999)/1000} s…")
+            delay(wait)
+            waiting("Consultando as artes…")
+        }
+    }
+}
+
 // The Archive and its redirects share a cooldown, never the MusicBrainz request slot.
 internal class ArtRequests(private val archive: Boolean) {
     private val name = if (archive) "Cover Art Archive" else "MusicBrainz"
     private val lock = Mutex()
+    private val lanes = Array(32) { Mutex() }
+    suspend fun <T> forUrl(url: HttpUrl, action: suspend () -> T): T =
+        lanes[url.hashCode() and 31].withLock { action() }
     private val blockedUntil = AtomicLong()
     private var nextStart = 0L
 

@@ -77,7 +77,7 @@ fun Cover(
             model = request,
             contentDescription = null,
             modifier = Modifier.matchParentSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = if (LocalIdentity.current == Identity.DISC) ContentScale.Fit else ContentScale.Crop,
             filterQuality = FilterQuality.High,
             onSuccess = { state ->
                 val bitmap = (state.result.drawable as? BitmapDrawable)?.bitmap

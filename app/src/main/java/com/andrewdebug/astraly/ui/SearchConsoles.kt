@@ -73,8 +73,7 @@ internal fun SearchConsole(value: String, update: (String) -> Unit, submit: () -
         DISC -> {
             picker()
             Row(row.housing().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Foil(Modifier.size(28.dp))
-                field(Modifier.weight(1f), "Consultar catálogo", c.onSurface, type.titleMedium)
+                field(Modifier.weight(1f).padding(start=8.dp), "Buscar música, artista ou álbum", c.onSurface, type.titleMedium)
                 key()
             }
         }

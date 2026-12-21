@@ -150,21 +150,15 @@ internal fun InterfaceMenu(active: Page, navigate: ((Page) -> Unit)?) {
                 }
             }
         }
-        DISC -> Column(bar.background(c.background)) {
-            Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(3.dp)) {
-                Page.entries.forEach { page ->
-                    val on = active == page
-                    Column(Modifier.weight(if (on) 2f else 1f).destination(page, active, navigate)
-                        .heightIn(min = 52.dp).background(if (on) c.surfaceContainerHighest else c.surfaceContainerLow),
-                        Arrangement.Center, Alignment.CenterHorizontally) {
-                        if (on) Text(page.label, color = c.primary, style = MaterialTheme.typography.labelLarge)
-                        else Icon(page.icon, page.label, tint = c.onSurfaceVariant)
-                        Spacer(Modifier.padding(top = 4.dp).size(if (on) 34.dp else 9.dp, 2.dp)
-                            .background(if (on) c.primary else c.outline))
-                    }
+        DISC -> Row(bar.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            Page.entries.forEach { page ->
+                val on = active == page
+                Box(Modifier.weight(if (on) 1.75f else 1f).destination(page,active,navigate)
+                    .heightIn(min=48.dp),Alignment.Center) {
+                    if (on) Text(page.label, color=c.onSurface,style=MaterialTheme.typography.titleMedium)
+                    else Icon(page.icon,page.label,Modifier.size(21.dp),tint=c.onSurfaceVariant)
                 }
             }
-            HorizontalDivider()
         }
         PIXEL -> {
             var menu by remember(active) { mutableStateOf(false) }

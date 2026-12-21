@@ -66,27 +66,31 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
-            reverse || edition != null -> PaperStock(bounds)
+            reverse || edition != null -> PaperStock(bounds,record)
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
         }
     }
 }
 
-// Low-cost paper cut for the light renderer and the interval before a scan arrives.
 @Composable
-internal fun PaperStock(modifier: Modifier) {
-    Canvas(modifier.clipToBounds().semantics { contentDescription = "Ilustração da Disc" }) {
-        val paper = Color(0xFF74211B)
-        val ink = Color(0xFFFFAC69)
-        drawRect(paper)
-        val at = Offset(size.width*.72f,size.height*.78f)
-        rotate(-24f,at) {
-            repeat(19) { i ->
-                val radius = size.minDimension*(.42f-i*.022f)
-                drawOval(if(i%2==0) ink else paper, at-Offset(radius,radius*.64f),Size(radius*2f,radius*1.28f))
+internal fun PaperStock(modifier: Modifier, record: DiscRecord? = null) {
+    val base = Color(0xFF222221)
+    Box(modifier.clipToBounds().background(base)
+        .semantics { contentDescription = "Impressão ilustrativa" },Alignment.Center) {
+        if (record == null) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Brush.linearGradient(listOf(Color.White.copy(.09f),Color.Transparent)))
+                drawLine(Color.White.copy(.32f),Offset(size.width*.1f,size.height*.83f),
+                    Offset(size.width*.9f,size.height*.83f),1.dp.toPx())
             }
+        } else {
+            val page by produceState<android.graphics.Bitmap?>(null,record) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    readingCopy(record,null,JewelBox,null,true)
+                }
+            }
+            page?.let { Image(it.asImageBitmap(),"Ilustração de ${record.title}",Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
         }
-        drawRect(ink,size=Size(size.width,size.height*.02f))
     }
 }
 
@@ -158,7 +162,7 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
     modifier: Modifier, eject: () -> Unit) {
     val style = LocalDesign.current.disc
     val a = animateFloatAsState(if (ejected) 1f else 0f, tween(discTime(760)), label = "Bandeja")
-    val housing = listOf(Color(0xffE85933), Color(0xff866E54), Color(0xffDED6AD))[style.transport]
+    val housing = listOf(Color(0xff373736), Color(0xff9B9A92), Color(0xffE0DECF))[style.transport]
     val tint = MaterialTheme.colorScheme.primary
     val inserted = remember(record?.key) { Animatable(0f) }
     val speed = discTime(510)
@@ -166,8 +170,8 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
     Box(modifier.aspectRatio(1.23f).clickable(onClickLabel = if (ejected) "Inserir CD" else "Ejetar CD", onClick = eject),
         Alignment.TopCenter) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.86f).background(Brush.verticalGradient(
-            listOf(lerp(housing, Color.White, .27f), housing, Color.Black)), RoundedCornerShape(if(style.transport==1) 20.dp else 118.dp))
-            .padding(8.dp).background(housing, RoundedCornerShape(if(style.transport==1) 18.dp else 110.dp)))
+            listOf(lerp(housing, Color.White, .27f), housing, Color.Black)), RoundedCornerShape(20.dp))
+            .padding(8.dp).background(housing, RoundedCornerShape(16.dp)))
         Box(Modifier.fillMaxWidth(.90f).fillMaxHeight(.79f).graphicsLayer {
             translationY = size.height * (.04f + .20f * a.value)
             rotationX = 26f * a.value
@@ -178,7 +182,7 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
                 translationX = size.width * (.18f * a.value + .28f * (1f - inserted.value))
                 translationY = -size.height * .18f * a.value
                 rotationZ = -24f * a.value + 48f * (1f - inserted.value)
-                scaleX = 1f + .09f * a.value
+                scaleX = 1f
                 scaleY = scaleX
                 alpha = inserted.value
             }, moving = !ejected && playing)

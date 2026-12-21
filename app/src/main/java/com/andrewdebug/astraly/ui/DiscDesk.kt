@@ -184,7 +184,7 @@ internal fun DiscHost(desk: DiscDesk) {
                         val duration = discTime(340)
                         val turn = remember(visit.page) { Animatable(if (duration == 0) 1f else 0f) }
                         LaunchedEffect(visit.page) { turn.animateTo(1f, tween(duration)) }
-                        Box(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
+                        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().graphicsLayer {
                             alpha = .58f + turn.value * .42f
                             translationY = 18.dp.toPx() * (1f - turn.value)
                         }) {

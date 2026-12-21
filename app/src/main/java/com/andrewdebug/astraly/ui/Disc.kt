@@ -49,11 +49,11 @@ internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDe
     val paper = geometry == Digi || geometry == BoxSet
     val crystal = when (finish) {
         1 -> Color(0xFF736B67)
-        2 -> Color(0xFF34568C)
-        else -> Color(0xFFC2D5DE)
+        2 -> Color(0xFF516759)
+        else -> Color(0xFFCCCCC8)
     }
     val corner = RoundedCornerShape(if (geometry == KeepCase) 8.dp else if (paper) 1.dp else 3.dp)
-    Box(modifier.aspectRatio(geometry.ratio).clip(corner).background(Color(0xFF14191F)).drawWithCache {
+    Box(modifier.aspectRatio(geometry.ratio).clip(corner).background(Color(0xFF151514)).drawWithCache {
         val pitch = size.width * geometry.pivot
         val depth = size.width * geometry.thickness / geometry.width
         val edge = Brush.horizontalGradient(0f to crystal.copy(.76f), .12f to Color.Transparent,
@@ -137,17 +137,15 @@ private fun ListeningRoom.Tray() {
         if (!ejected && state.playing) model.playback.toggle()
         desk?.ejected = !ejected
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(46.dp)) { art(Modifier.fillMaxSize()) }
-        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Abrir estojo") }
-        TextButton({ desk?.go(DiscPage.DECK, record) }) { Text("Faixas") }
-        TextButton({ desk?.go(DiscPage.ROOM, record) }) { Text("Sala") }
-    }
+
 }
 
 @Composable
 internal fun ListeningRoom.DiscPlayer() {
     val c = MaterialTheme.colorScheme
+    val desk = LocalDiscDesk.current
+    val shelf by model.discShelf.collectAsStateWithLifecycle()
+    val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
     Stage(Modifier.padding(horizontal = 14.dp), first = {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Key(HIDE)
@@ -163,8 +161,9 @@ internal fun ListeningRoom.DiscPlayer() {
         // The transport and the printed song strip sit on the same open surface.
         Column(Modifier.fillMaxWidth().padding(horizontal=5.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.padding(end=12.dp).size(54.dp)) { art(Modifier.fillMaxSize()) }
                 Column(Modifier.weight(1f)) {
-                    Byline(MaterialTheme.typography.headlineSmall.copy(fontFamily=FontFamily.Serif),c.onSurface,lines=1)
+                    Byline(MaterialTheme.typography.titleLarge,c.onSurface,c.onSurfaceVariant,lines=1)
                 }
                 FavoriteButton(model,track)
             }
@@ -173,7 +172,11 @@ internal fun ListeningRoom.DiscPlayer() {
                 Key(SHUFFLE); Transport(30.dp,60.dp); Key(REPEAT)
             }
             Spacer(Modifier.height(9.dp))
-            HorizontalDivider(color=c.outlineVariant.copy(.38f))
+            Strip {
+                TextButton({ desk?.go(DiscPage.BOX,record) }) { Text("Abrir estojo") }
+                TextButton({ desk?.go(DiscPage.DECK,record) }) { Text("Faixas") }
+                TextButton({ desk?.go(DiscPage.ROOM,record) }) { Text("Sala") }
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalAlignment=Alignment.CenterVertically) {
                 Key(LYRICS,legend=true); Key(LAB,legend=true); Key(EFFECTS,legend=true); Key(RADIO,legend=true)
@@ -191,7 +194,6 @@ internal fun DiscIndex(title: String, entries: List<Destination>, state: LazyLis
         item {
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = t.headlineMedium)
-                Foil(Modifier.size(44.dp))
             }
         }
         if (title == "Biblioteca") item { DiscLinks() }

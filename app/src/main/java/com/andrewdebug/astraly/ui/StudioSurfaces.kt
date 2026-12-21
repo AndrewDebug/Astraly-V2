@@ -248,7 +248,6 @@ internal fun StudioSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)
                         val arc = CornerRadius(if (ui == LUMEN) r else 2 * u)
                         drawRoundRect(active.copy(.21f), cornerRadius = arc)
                         drawRoundRect(active, Offset(x, 0f), Size(2*r, 2*r), arc)
-                        if (ui == DISC) drawCircle(c.background, r * .32f, pivot)
                     }
                     AURORA -> {
                         drawRoundRect(active.copy(.18f), cornerRadius = CornerRadius(r))
@@ -325,7 +324,7 @@ internal fun EmptySleeve(modifier: Modifier) {
     }), Alignment.Center) {
         when (ui) {
             LUMEN -> Bloom(Modifier.fillMaxSize(.56f))
-            DISC -> Foil(Modifier.fillMaxSize(.72f))
+            DISC -> PaperStock(Modifier.fillMaxSize())
             MONOLITH -> Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.42f))
             PIXEL -> DotSymbol(Sprite.NOTE, modifier = Modifier.fillMaxSize(.65f), color = LcdInk)
             CASSETTE -> Box(Modifier.fillMaxWidth(.62f).fillMaxHeight(.30f).background(Carbon, CircleShape)) {

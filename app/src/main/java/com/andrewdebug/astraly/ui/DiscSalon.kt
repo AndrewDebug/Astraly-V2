@@ -77,9 +77,9 @@ internal fun DiscDirectory(desk: DiscDesk, record: DiscRecord?, selected: DiscPa
 internal fun galleryLight(): Color {
     val d = LocalDesign.current
     return when (d.disc.stage) {
-        1 -> Color(0xffFF8740)
-        2 -> Color(0xffAFE6BA)
-        else -> lerp(MaterialTheme.colorScheme.primary,Color(0xffFFD9A4),.48f)
+        1 -> Color(0xffE1D5C8)
+        2 -> Color(0xffC2CCDD)
+        else -> lerp(MaterialTheme.colorScheme.primary,Color(0xffE5E3DD),.48f)
     }
 }
 
@@ -89,27 +89,16 @@ internal fun Plinth(modifier: Modifier, content: @Composable BoxScope.() -> Unit
     val tint = galleryLight()
     val d = LocalDesign.current.disc
     Box(modifier.clipToBounds().drawWithCache {
-        val wash = Brush.radialGradient(listOf(tint.copy(.15f + .075f*d.light), Color.Transparent),
-            Offset(size.width*.4f,size.height*.34f),size.maxDimension*.60f)
-        val floor = size.height*.85f
-        val shelf = Brush.verticalGradient(listOf(tint.copy(.19f),tint.copy(.04f),Color.Transparent),floor,size.height)
-        onDrawBehind {
-            drawRect(wash)
-            drawRect(shelf,Offset(0f,floor),Size(size.width,size.height-floor))
-            drawLine(tint.copy(.26f),Offset(size.width*.06f,floor),Offset(size.width*.94f,floor))
-            for (i in 0..6) {
-                val w = size.width*(.48f+i*.046f)
-                val h = size.height*(.021f+i*.013f)
-                drawOval(Color.Black.copy(.12f),Offset((size.width-w)/2,floor+.042f*size.height-h/2),Size(w,h))
-            }
-        }
+        val wash = Brush.radialGradient(listOf(tint.copy(.068f + .043f*d.light), Color.Transparent),
+            Offset(size.width*(if(d.stage==2) .72f else .32f),size.height*.35f),size.maxDimension*.55f)
+        onDrawBehind { drawRect(wash) }
     },Alignment.Center, content=content)
 }
 
 @Composable
 internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
     val navigator = LocalDiscDesk.current
-    val shelf by model.discShelf.collectAsStateWithLifecycle()
+    val collection by model.discShelf.collectAsStateWithLifecycle()
     val vault by model.vault.collectAsStateWithLifecycle()
     val state by model.playback.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
@@ -117,53 +106,71 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
     var store by rememberSaveable { mutableStateOf(false) }
     var chapterId by rememberSaveable { mutableStateOf("albums") }
     var departments by remember { mutableStateOf(false) }
-    val local = !store && shelf.isNotEmpty()
+    val library by model.library.collectAsStateWithLifecycle()
+    var selection by rememberSaveable { mutableStateOf("Estante") }
+    val shelf = remember(collection,selection,vault.stars,vault.personal,vault.groups,library.favorites) {
+        val likes = library.favorites.mapTo(hashSetOf()) { it.id }
+        when(selection) {
+            "Estante" -> collection
+            "Favoritos" -> collection.filter { album -> album.key in vault.stars || album.songs.any { it.id in likes } }
+            "Meus CDs" -> collection.filter { it.print!=null || it.key in vault.personal }
+            else -> collection.filter { it.key in vault.groups[selection].orEmpty() }
+        }
+    }
+    val local = !store && (collection.isNotEmpty() || selection != "Estante")
     val fallback = desk.chapters.firstOrNull { it.id == "albums" && it.entries.isNotEmpty() }
         ?: desk.chapters.firstOrNull { it.entries.isNotEmpty() } ?: desk.chapter("albums")
     val chapter = if (store) desk.chapter(chapterId) else fallback
     val capacity = if (local) shelf.size else chapter.entries.size
     val style = LocalDesign.current
     val list = rootListState()
-    val height = (LocalConfiguration.current.screenHeightDp.dp * .406f).coerceIn(220.dp,420.dp)
+    val height = (LocalConfiguration.current.screenHeightDp.dp * .46f).coerceIn(242.dp,450.dp)
     val animated = discTime(480) > 0
     val tick = mechanicalClick()
     val scope = rememberCoroutineScope()
-    val pager = key(local,chapter.id) { rememberPagerState { capacity } }
+    val pager = key(local,chapter.id,selection) { rememberPagerState { capacity } }
     val focus = pager.currentPage.coerceIn(0,(capacity-1).coerceAtLeast(0))
     val album = if (local) shelf.getOrNull(focus) else null
     val item = if (local) null else chapter.entries.getOrNull(focus)
     val rail = rememberLazyListState()
-    LaunchedEffect(focus,capacity) {
-        if (capacity > 0 && rail.layoutInfo.visibleItemsInfo.none { it.index == focus }) rail.scrollToItem(focus)
+    LaunchedEffect(focus,capacity,selection) {
+        if (capacity>0) {
+            if (animated && abs(rail.firstVisibleItemIndex-focus)<8) rail.animateScrollToItem(focus)
+            else rail.scrollToItem(focus)
+        }
     }
     CompositionLocalProvider(LocalAlbumPhotos provides remember(vault) { vault.artwork() }) {
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),contentPadding = deskPadding(),
             horizontalAlignment=Alignment.CenterHorizontally) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal=spacing), verticalAlignment=Alignment.CenterVertically) {
-                    Text(if (store) "Loja de discos" else "Minha discoteca",Modifier.weight(1f),
-                        style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
-                    if (navigator != null) DiscDirectory(navigator,album,DiscPage.SHELF,state.current != null)
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal=spacing),verticalAlignment=Alignment.CenterVertically) {
-                    if (store) Box(Modifier.weight(1f)) {
-                        TextButton({ departments = true }) { Text(chapter.short); Icon(Icons.Rounded.ExpandMore,null) }
-                        DropdownMenu(departments,{ departments = false }) {
-                            desk.chapters.forEach { section ->
-                                DropdownMenuItem({ Text(section.title) }, {
-                                    chapterId = section.id; departments = false
-                                })
+                    Box(Modifier.weight(1f)) {
+                        Row(Modifier.heightIn(min=48.dp).clickable { departments=true },verticalAlignment=Alignment.CenterVertically) {
+                            Text(if (store) chapter.short else selection,Modifier.weight(1f,fill=false),
+                                style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Icon(Icons.Rounded.ExpandMore,"Escolher coleção")
+                        }
+                        DropdownMenu(departments,{ departments=false },Modifier.heightIn(max=380.dp)) {
+                            if (store) desk.chapters.forEach { section ->
+                                DropdownMenuItem({ Text(section.title) }, { chapterId=section.id; departments=false })
+                            } else {
+                                (listOf("Estante","Favoritos","Meus CDs")+vault.groups.keys).distinct().forEach { name ->
+                                    DropdownMenuItem({ Text(name) }, { selection=name; departments=false })
+                                }
+                                DropdownMenuItem({ Text("Ver toda a coleção") }, { departments=false; navigator?.go(DiscPage.SHELF,null) })
                             }
                         }
-                    } else Text(if (local) "$capacity na estante" else "Escolha seu primeiro disco",
-                        Modifier.weight(1f),color=colors.onSurfaceVariant,style = MaterialTheme.typography.labelLarge)
-                    TextButton({ store = !store }) { Text(if (store) "Minha coleção" else "Loja") }
+                    }
+                    TextButton({ store=!store }) { Text(if (store) "Coleção" else "Loja") }
+                    if (navigator != null) DiscDirectory(navigator,album,DiscPage.BOX,state.current!=null)
                 }
             }
             if (capacity == 0) item {
                 Plinth(Modifier.fillMaxWidth().height(height)) {
                     Column(Modifier.fillMaxWidth(.77f)) {
-                        if (chapter.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (local) TextButton({ selection="Estante" }) { Text("Sem discos aqui · voltar à estante") }
+                        else if (chapter.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                         else {
                             Text("Encontre um álbum para abrir a estante.", style=MaterialTheme.typography.titleLarge)
                             TextButton(desk.search) { Text("Buscar música") }
@@ -174,7 +181,7 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
             } else {
                 item {
                     Plinth(Modifier.fillMaxWidth().height(height)) {
-                        HorizontalPager(pager,Modifier.fillMaxSize(),key = { i -> if (local) shelf[i].key else "$i-${chapter.entries[i].id}" }) { i ->
+                        HorizontalPager(pager,Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if (capacity>1) (LocalConfiguration.current.screenWidthDp.dp*.093f).coerceAtMost(82.dp) else 0.dp),key = { i -> if (local) shelf[i].key else "$i-${chapter.entries[i].id}" }) { i ->
                             val record = if (local) shelf[i] else null
                             val entry = if (local) null else chapter.entries[i]
                             val selected = record?.let { vault.edition(it.key) }
@@ -189,14 +196,14 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                                         rotationX = -4f
                                         translationY = abs(delta) * size.height * .08f
                                     }.shadow(10.dp, RoundedCornerShape(3.dp))
-                                if (record != null && i==focus && navigator!=null) {
+                                if (record != null && i==focus && navigator!=null && navigator.current == null) {
                                     PhysicalObject(record,selected,{
                                         val fraction = if (animated) pager.currentPageOffsetFraction else 0f
-                                        ObjectPose(-23f+fraction*33f,-12f,zoom=ratio/.8f)
+                                        ObjectPose(-12f+fraction*43f,-7f,zoom=ratio/.725f)
                                     },Modifier.fillMaxSize().clickable(onClickLabel="Abrir estojo") {
                                         tick(); navigator.go(DiscPage.BOX,record)
                                     }) { Box(Modifier.fillMaxSize(),Alignment.Center) { Sleeve(record,selected,pose) } }
-                                } else if (record!=null) Sleeve(record,selected,pose) else if (entry != null) Jewel(pose.choose(entry), form) { entry.Art(it, RectangleShape) }
+                                } else if (record!=null) Sleeve(record,selected,pose.clickable { navigator?.go(DiscPage.BOX,record) }) else if (entry != null) Jewel(pose.choose(entry), form) { entry.Art(it, RectangleShape) }
                             }
                         }
                     }
@@ -207,8 +214,6 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                                 fontFamily=FontFamily.Serif,maxLines=2,overflow=TextOverflow.Ellipsis)
                             Text(album?.artist ?: item?.subtitle.orEmpty(),style=MaterialTheme.typography.bodyMedium,
                                 color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            if (album != null) Text(if (album.key in vault.personal) "Minha edição" else vault.edition(album.key)?.pressing?.description ?: album.subtitle,
-                                style=MaterialTheme.typography.labelMedium,color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         if (album != null && album.songs.isNotEmpty()) FilledIconButton({
                             tick(); navigator?.play(album,journey=true)
@@ -219,39 +224,46 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                         }
                     }
                 }
-                if (album != null && navigator!=null) item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),Arrangement.SpaceEvenly) {
-                        TextButton({ navigator.go(DiscPage.BOX,album) }) { Text("Abrir estojo") }
-                        TextButton({ navigator.go(DiscPage.CREATOR,album) }) { Text("Criar arte") }
-                        TextButton({ navigator.go(DiscPage.DECK,album) }) { Text("Player") }
-                    }
-                }
                 item {
-                    LazyRow(state=rail,contentPadding=PaddingValues(horizontal=spacing,vertical=18.dp),
-                        horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=spacing),verticalAlignment=Alignment.CenterVertically) {
+                        if (local && album != null) {
+                            TextButton({ navigator?.go(DiscPage.BOX,album) }) { Text("Abrir estojo") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ navigator?.go(DiscPage.SHELF,null) }) { Text("Ver coleção") }
+                        } else {
+                            Text("Descobertas",style=MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.weight(1f))
+                            chapter.Refresh()
+                        }
+                    }
+                    LazyRow(state=rail,contentPadding=PaddingValues(horizontal=(LocalConfiguration.current.screenWidthDp.dp*.5f-42.dp).coerceIn(10.dp,428.dp),vertical=16.dp),
+                        horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                         items(capacity) { i ->
                             val record = if (local) shelf[i] else null
                             val entry = if (local) null else chapter.entries[i]
                             val pick = i == focus
                             val pop = animateFloatAsState(if (pick) 1f else 0f,tween(if (animated) 310 else 0),label="Escolha")
-                            Box(Modifier.width(if (style.disc.rack == 2) 62.dp else 86.dp).height(92.dp)
-                                .graphicsLayer { translationY = -6.dp.toPx()*pop.value; alpha = .68f + .32f*pop.value }
+                            val breadth = when(style.disc.rack) { 1 -> 22.dp; 2 -> 54.dp; else -> 44.dp }
+                            val width by animateDpAsState(if(pick) 84.dp else breadth,tween(if (animated) 320 else 0),label="Lombada")
+                            Box(Modifier.width(width).height(90.dp)
+                                .graphicsLayer { translationY = -9.dp.toPx()*pop.value; alpha = .67f + .33f*pop.value }
                                 .clickable {
                                     if (pick && record != null) navigator?.go(DiscPage.BOX,record)
                                     else scope.launch { if (animated && abs(i-focus)<5) pager.animateScrollToPage(i) else pager.scrollToPage(i) }
                                 }.semantics { contentDescription = record?.title ?: entry?.title.orEmpty(); selected = pick },
                                 Alignment.BottomCenter) {
-                                if (record != null) Sleeve(record,vault.edition(record.key),Modifier.fillMaxWidth())
-                                else if (entry != null) Jewel(Modifier.fillMaxWidth()) { entry.Art(it,RectangleShape) }
+                                val edge = Modifier.requiredWidth(80.dp).graphicsLayer {
+                                    cameraDistance = 16f*density
+                                    rotationY = when(style.disc.rack) { 1 -> -74f; 2 -> -49f; else -> -59f } * (1f-pop.value)
+                                }.shadow(3.dp)
+                                if (record!=null) Sleeve(record,vault.edition(record.key),edge)
+                                else if (entry!=null) Jewel(edge) { entry.Art(it,RectangleShape) }
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(horizontal=spacing), Arrangement.SpaceBetween,Alignment.CenterVertically) {
-                        TextButton({ navigator?.go(DiscPage.SHELF,null) }) { Text("Estante") }
+                    Row(Modifier.padding(horizontal=spacing).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                        if (local) TextButton({ navigator?.go(DiscPage.BOX,shelf.random()) }) { Text("Disco surpresa") }
                         TextButton({ navigator?.burn(null) }) { Text("Criar CD") }
-                        if (store || !local) chapter.Refresh() else TextButton({ navigator?.go(DiscPage.BOX,shelf.random()) }) {
-                            Text("Surpreenda-me")
-                        }
                     }
                 }
             }

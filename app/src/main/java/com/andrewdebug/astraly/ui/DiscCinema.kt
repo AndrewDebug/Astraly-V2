@@ -74,7 +74,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
             .padding(horizontal=18.dp,vertical=14.dp),verticalArrangement=Arrangement.SpaceBetween,
             horizontalAlignment=if (center) Alignment.CenterHorizontally else Alignment.Start) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text(if (actual) "EDIÇÃO DVD   /   ÁUDIO" else "MENU INSPIRADO EM DVD   /   ÁUDIO",Modifier.weight(1f),
+                Text(if (actual) "DVD  ·  Áudio" else "Menu inspirado em DVD  ·  Áudio",Modifier.weight(1f),
                     letterSpacing=1.sp,color=Color.White,style=MaterialTheme.typography.labelMedium)
                 IconButton({ setup = !setup }) { Icon(Icons.Rounded.Tune,"Director’s Menu",tint=Color.White) }
             }
@@ -110,7 +110,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
                         if (!chapters && preview!=null) ScanArt(preview,Modifier.fillMaxSize())
                         else if (photo != null) ScanArt(photo,Modifier.fillMaxSize())
                         else if (edition == null) Cover(track.cover ?: record.cover,Modifier.fillMaxSize(),track.id,RectangleShape)
-                        else Foil(Modifier.align(Alignment.Center).fillMaxHeight(.84f))
+                        else PaperStock(Modifier.matchParentSize())
                         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(.08f),Color.Black.copy(.85f)))))
                         Icon(Icons.Rounded.PlayArrow,"Ouvir",Modifier.align(Alignment.Center).size(44.dp),tint=Color.White)
                         Text("${index+1}   /   ${track.title}",Modifier.align(Alignment.BottomStart).padding(10.dp),
@@ -142,7 +142,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
                 TextButton({ desk.go(DiscPage.EXTRAS) }) { Text("Extras",color=Color.White) }
                 if (record.print == null) TextButton({ desk.go(DiscPage.EDITIONS) }) { Text("Edições",color=Color.White) }
             }
-            Text("Menu autoral do Astraly · apenas reprodução de áudio",color=Color.White.copy(.76f),style=MaterialTheme.typography.bodySmall)
+            TextButton({ desk.go(DiscPage.BOX) }) { Text("Examinar embalagem",color=Color.White) }
         }
     }
 }
@@ -151,13 +151,14 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
 internal fun Booklet(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?) {
     val scans = localPrints(record,edition) + edition?.archive?.scans.orEmpty()
     var pagesOnly by remember { mutableStateOf(false) }
-    val leaves = scans.filter { "Booklet" in it.faces || "Liner" in it.faces }
+    val leaves = bookletPages(scans)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-        if (desk.inspect == null) PhotoDrawer(desk,record,edition)
-        if (scans.isNotEmpty()) {
-            if (leaves.isNotEmpty()) FilterChip(pagesOnly, { pagesOnly = !pagesOnly }, { Text("Somente encarte") })
-            key(pagesOnly) { PhotoLeaves(if (pagesOnly) leaves else scans) }
+        if (leaves.isNotEmpty()) {
+            HandleAlbum(record,edition,scans,bookOnly=true) {}
+            AlbumLine("Todas as fotos da edição",pagesOnly) { pagesOnly=!pagesOnly }
         }
+        if (scans.isNotEmpty() && (leaves.isEmpty() || pagesOnly)) PhotoLeaves(scans)
+        if (desk.inspect == null) PhotoDrawer(desk,record,edition)
         if (leaves.isEmpty() && edition != null) Text("Não há páginas de encarte disponíveis para esta tiragem.")
         if (leaves.isEmpty() && edition == null) {
             Text(if (record.print == null) "Encarte ilustrativo do Astraly" else "Encarte pessoal")

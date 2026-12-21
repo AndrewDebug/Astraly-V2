@@ -10,15 +10,18 @@ import kotlin.math.*
 import com.andrewdebug.astraly.data.DiscArt
 
 // Object coordinates: x across the jacket, y up, z toward the viewer. A CD is 1.69 units wide.
-internal enum class Panel { FRONT, BACK, LEFT, RIGHT, LINER, TRAY, LABEL, LEAF }
+internal enum class Panel { FRONT, BACK, LEFT, RIGHT, LINER, TRAY, LABEL, LEAF, PROOF, PAGE_A, PAGE_B, PAGE_C }
+internal fun pagePanel(index: Int) = Panel.entries[Panel.PAGE_A.ordinal + index.mod(3)]
 internal data class ObjectPose(
     val yaw: Float = 0f, val pitch: Float = -8f, val zoom: Float = 1f,
     val open: Float = 0f, val lift: Float = 0f, val flip: Float = 0f,
     val paper: Float = 0f, val spin: Float = 0f, val deck: Boolean = false,
-    val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2
+    val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2,
+    val position: Float = 0f, val reading: Boolean = false, val twist: Float = 0f,
+    val incline: Float = 0f, val dock: Float = 0f, val empty: Boolean = false
 )
 
-private fun deckHalf(aspect: Float, open: Float) = max(1.58f,1.61f/aspect) + .72f*(open/.64f).coerceAtMost(1f)
+private fun deckHalf(aspect: Float, open: Float) = max(1.29f,1.62f/aspect) + .10f*open
 private fun frameScale(framing: Int) = when(framing) { 1 -> .88f; 2 -> 1.055f; else -> 1f }
 
 // Hit-test in the very same perspective projection used for the mechanical keys.
@@ -29,14 +32,14 @@ internal fun deckButton(p: ObjectPose, framing: Int, width: Int, height: Int, x:
     val pitch = Math.toRadians(p.pitch.toDouble())
     val px = x-width/2f
     val py = height/2f-y
-    var nearest = .25f * height / (2f * deckHalf(width.toFloat()/height,0f))
+    var nearest = .237f * height / (2f * deckHalf(width.toFloat()/height,0f))
     var key: Int? = null
     for (index in -1..1) {
-        val u = index*.401
-        val v = -1.05+.069*abs(index)
-        val z = .238*cos(yaw)-u*sin(yaw)
+        val u =  .964
+        val v = -index*.356
+        val z = .166*cos(yaw)-u*sin(yaw)
         val factor = scale*height*3.0 / (deckHalf(width.toFloat()/height,0f)*(6.0-scale*(v*sin(pitch)+z*cos(pitch))))
-        val dx = (u*cos(yaw)+.238*sin(yaw))*factor - px
+        val dx = (u*cos(yaw)+.166*sin(yaw))*factor - px
         val dy = (v*cos(pitch)-z*sin(pitch))*factor - py
         val distance = hypot(dx,dy).toFloat()
         if (distance < nearest) { nearest=distance; key=index }
@@ -77,20 +80,14 @@ uniform vec2 paper;
 void main(){
     vec3 eye=normalize(vec3(0.,0.,6.)-p);
     vec3 N=normalize(n);
+    if(!gl_FrontFacing) N=-N;
     vec3 L=normalize(lamp);
     vec3 R=reflect(-eye,N);
     vec3 base=ink.rgb;
     vec2 q=uv-.5;
     if(paper.x>0. && paper.y<1.){
-        // A cut-paper placeholder, aligned with the print rather than the camera.
-        vec2 s=vec2(q.x*surface.z,q.y);
-        float arcs=length(s-vec2(.21,-.19))+.05*sin(s.y*4.);
-        float band=smoothstep(.025,.064,abs(fract(arcs*8.)-.5));
-        vec3 ground=mix(vec3(.17,.069,.057),vec3(.71,.199,.114),smoothstep(-.5,.5,s.y));
-        vec3 coral=mix(vec3(.99,.82,.59),vec3(.98,.44,.18),smoothstep(.06,.53,arcs));
-        base=mix(ground,coral,band*(1.-smoothstep(.465,.471,arcs)));
-        if(paper.x>1.5) base=mix(ground,coral,.26+.39*band);
-        base=mix(base,ink.rgb,paper.y);
+        float grain=fract(sin(dot(floor(uv*320.),vec2(.731,1.117)))*147.);
+        base=mix(ink.rgb*(.73+.23*uv.x+.12*uv.y+.046*grain),ink.rgb,paper.y);
     }
     if(surface.z>0. && paper.y>0.){
         vec2 t=q*max(vec2(1.),vec2(surface.z,1./surface.z))+.5;
@@ -117,17 +114,27 @@ void main(){
         float inset=min(.5-abs(q.x),.5-abs(q.y));
         color*=.76+.24*smoothstep(.0,.032,inset);
     }
+    if(surface.y<-.5){
+        vec2 d=abs(q)*2.-vec2(.70,.66);
+        float shade=1.-smoothstep(.0,.32,length(max(d,vec2(0.))));
+        gl_FragColor=vec4(.0,.0,.0,shade*ink.a);
+        return;
+    }
     if(surface.y>.5){
         vec2 tangent=normalize(q);
         float ray=dot(tangent,normalize(R.xy+vec2(.35,-.20)));
         float fan=pow(abs(ray),8.);
         vec3 prism=.55+.45*cos(vec3(0.,2.1,4.2)+ray*11.+radius*4.+p.y*.55);
-        color=base*(.32+.44*abs(ray)) + fan*prism*.53 + .17*prism;
+        color=base*(.33+.50*abs(ray)) + fan*prism*.34 + .11*prism;
         color+=.035*cos(radius*485.);
     }
     if(surface.w>.5){
         color*=.968+.032*sin(uv.y*460.+sin(uv.y*121.));
         color+=vec3(.14,.15,.16)*pow(max(0.,1.-abs(side-.22)),5.);
+    }
+    if(paper.x>2.5){
+        color*=.82+.18*smoothstep(.0,.095,uv.x);
+        color+=.012*fract(sin(dot(floor(uv*512.),vec2(.723,1.217)))*122.);
     }
     float polish=surface.x*finish.x;
     color+=vec3(.88,.96,1.)*polish*(strip*.25+edge*.42+spot*.74);
@@ -152,6 +159,33 @@ private class Mesh(values: List<Float>) {
     private val count = values.size / 8
     private val vertices = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder())
         .asFloatBuffer().apply { put(values.toFloatArray()); position(0) }
+    // The paper is inextensible. Integrate unit tangents across its width,
+    // retaining the same buffer and arc length when a finger reverses direction.
+    fun curl(progress: Float) {
+        vertices.position(0)
+        val segments = count / 6
+        val sweep = PI * progress
+        val bend = 1.14 * sin(sweep)
+        var x = -.5f
+        var z = 0f
+        fun vertex(u: Float, y: Float, px: Float, pz: Float) {
+            val a = sweep + bend * (.5 - u)
+            vertices.put(px).put(y).put(pz)
+                .put(-sin(a).toFloat()).put(0f).put(cos(a).toFloat())
+                .put(u).put(.5f-y)
+        }
+        for (i in 0 until segments) {
+            val u = i.toFloat()/segments
+            val v = (i+1f)/segments
+            val a = sweep + bend * (.5 - (u+v)*.5)
+            val nx = x + cos(a).toFloat()/segments
+            val nz = z + sin(a).toFloat()/segments
+            vertex(u,-.5f,x,z); vertex(v,-.5f,nx,nz); vertex(v,.5f,nx,nz)
+            vertex(u,-.5f,x,z); vertex(v,.5f,nx,nz); vertex(u,.5f,x,z)
+            x = nx; z = nz
+        }
+    }
+
     fun draw() {
         for (i in 0..2) {
             vertices.position(i * 3)
@@ -196,7 +230,39 @@ private fun geometry(segments: Int, hole: Float = 0f, corner: Float = 1f, walls:
     return Mesh(values)
 }
 
+// One continuous top skin with a real opening. Trace rays from the offset
+// spindle to the rounded outline so the inner edge stays perfectly circular.
+private fun topSkin(): Mesh {
+    val values = ArrayList<Float>()
+    fun point(i: Int, outside: Boolean) {
+        val a = (i % 144)*PI/72
+        val dx = cos(a).toFloat()
+        val dy = sin(a).toFloat()
+        var r = .936f
+        if (outside) {
+            var high = 2f
+            repeat(14) {
+                val mid = (r+high)*.5f
+                val x = max(0f,abs((dx*mid-.17f)/1.21f)-.84f)
+                val y = max(0f,abs(dy*mid/1.035f)-.84f)
+                if (x*x+y*y > .16f*.16f) high = mid else r = mid
+            }
+        }
+        val x = (dx*r-.17f)/2.42f
+        val y = dy*r/2.07f
+        values.addAll(listOf(x,y,0f,0f,0f,1f,x+.5f,.5f-y))
+    }
+    for (i in 0 until 144) {
+        point(i,false); point(i,true); point(i+1,true)
+        point(i+1,true); point(i+1,false); point(i,false)
+    }
+    return Mesh(values)
+}
+
 internal class DiscObject {
+    private val leaf by lazy { Mesh(List(36*6*8) { 0f }) }
+    private val plate by lazy { topSkin() }
+    private val well by lazy { geometry(144,.991f,walls=true) }
     private val plane = geometry(8, corner = 0f)
     private val rounded = geometry(40, corner = .16f)
     private val edge = geometry(40, corner = .16f, walls = true)
@@ -286,7 +352,8 @@ internal class DiscObject {
     private fun size(x: Float,y: Float,z: Float) = Matrix.scaleM(m,0,x,y,z)
     private fun turn(deg: Float,x: Float,y: Float,z: Float) = Matrix.rotateM(m,0,deg,x,y,z)
     private fun face(mesh: Mesh, w: Float,h: Float,z: Float, rgb: Int, gloss: Float = .4f,
-        panel: Panel? = null, depth: Float = 1f, foil: Boolean = false, metal: Boolean = false, alpha: Float = 1f) {
+        panel: Panel? = null, depth: Float = 1f, foil: Boolean = false, metal: Boolean = false, alpha: Float = 1f,
+        cropStart: Float = 0f, cropWidth: Float = 1f, page: Boolean = false, shade: Boolean = false) {
         push()
         move(0f,0f,z); size(w,h,depth)
         // A single rear inlay often carries both printed folds. Project the outer
@@ -299,18 +366,18 @@ internal class DiscObject {
         if (image) glBindTexture(GL_TEXTURE_2D,tex[source!!.ordinal])
         val margin = 6f / 150f // nominal fold width of a standard jewel case inlay
         val centre = inlay && panel == Panel.BACK
-        val band = if (fold) margin else if (centre) 1f - 2f*margin else 1f
-        glUniform2f(crop, if (fold && panel == Panel.LEFT) 1f-band else if (centre) margin else 0f,band)
+        val band = if (fold) margin else if (centre) 1f - 2f*margin else cropWidth
+        glUniform2f(crop, if (fold && panel == Panel.LEFT) 1f-band else if (centre) margin else cropStart,band)
         glUniform4f(ink, (rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,alpha)
-        val mix = if (!image) 0f else ((now-arrived[source!!.ordinal])/310f).coerceIn(0f,1f)
+        val mix = if (page && image) 1f else if (!image) 0f else ((now-arrived[source!!.ordinal])/310f).coerceIn(0f,1f)
         if (image && mix < 1f) blending = true
-        val sheet = when(panel) {
+        val sheet = if (page) 3f else when(panel) {
             Panel.FRONT, Panel.LEAF, Panel.LABEL -> 1f
             null -> 0f
             else -> 2f
         }
         glUniform2f(paperUniform,sheet,mix)
-        glUniform4f(surface,gloss,if (foil) 1f else 0f,if (image) (w / h) / (band * ratios[source!!.ordinal]) else w/h,if (metal) 1f else 0f)
+        glUniform4f(surface,gloss,if (shade) -1f else if (foil) 1f else 0f,if (image) (w / h) / (abs(band) * ratios[source!!.ordinal]) else w/h,if (metal) 1f else 0f)
         glUniformMatrix4fv(model,1,false,m,0)
         mesh.draw()
         pop()
@@ -352,120 +419,83 @@ internal class DiscObject {
 
     private fun button(index: Int, p: ObjectPose, paint: Int) {
         push()
-        move(index*.401f,-1.05f+.069f*abs(index),.16f)
-        drum(.33f,.30f,.036f,0x211817)
-        move(0f,0f,if (p.press == index) .018f else .047f)
-        drum(.289f,.261f,.062f,paint,true)
-        val ink = 0x291914
+        move(.964f,-index*.356f,.103f)
+        face(rounded,.272f,.224f,.004f,0x080808,.1f)
+        move(0f,0f,if (p.press == index) .008f else .029f)
+        block(.25f,.20f,.059f,paint,true)
+        val ink = if (paint == 0x403F3E) 0xF5F2E9 else 0x252422
         if (index == 0 && p.lit) {
             for (side in -1..1 step 2) {
-                push(); move(side*.026f,0f,0f); face(plane,.028f,.109f,.034f,ink); pop()
+                push(); move(side*.019f,0f,0f); face(plane,.020f,.077f,.034f,ink); pop()
             }
         } else {
             if (index < 0) turn(180f,0f,0f,1f)
             if (index != 0) {
-                push(); move(.053f,0f,0f); face(plane,.018f,.102f,.034f,ink); pop()
+                push(); move(.038f,0f,0f); face(plane,.014f,.071f,.034f,ink); pop()
                 move(-.018f,0f,0f)
             }
-            face(arrow,.094f,.112f,.034f,ink,.08f)
+            face(arrow,.066f,.078f,.034f,ink,.08f)
         }
         pop()
     }
 
-    // Maré: a portable top loader with a floating spindle. The hinge axis
-    // remains fixed in chassis space while the arm swings past the record.
+    private fun shadow(w: Float,h: Float,z: Float,amount: Float) {
+        glEnable(GL_BLEND); glDepthMask(false)
+        face(plane,w,h,z,0,.0f,alpha=amount,shade=true)
+        glDepthMask(true); glDisable(GL_BLEND)
+    }
+
     private fun deck(p: ObjectPose, d: DiscArt, dye: Int) {
         val alloy = d.transport == 1
         val ivory = d.transport == 2
-        val shell = if (alloy) 0x635853 else if (ivory) 0xEBDABC else 0xB33423
-        val trim = if (alloy) 0xE8C690 else if (ivory) 0xB7BC88 else 0xFF9162
-        val keyColor = if (alloy) 0xF9E3BD else if (ivory) 0xEB9867 else 0xFFE9AC
-        val lamp = if (p.lit) 0xC7FF9A else 0xFF7D43
-        val a = p.eject
-        val lid = (a/.64f).coerceIn(0f,1f)
-        val lift = ((a-.47f)/.53f).coerceIn(0f,1f)
-        val center = if (alloy) .11f else .17f
-        val span = if (ivory) 2.43f else 2.65f
-
-        // Separate castings, gasket, rolled edge and chamfered underside.
-        push(); move(0f,0f,-.159f)
-        if (alloy) block(2.60f,2.56f,.19f,0x2C2421,true)
-        else drum(span-.17f,2.51f,.22f,0x352422)
+        val shell = if (alloy) 0xA7A69F else if (ivory) 0xE5E0D2 else 0x393837
+        val trim = if (alloy) 0xD4D2CA else if (ivory) 0xB9B6AD else 0x63625F
+        val keyColor = if (alloy) 0x403F3E else if (ivory) 0xF4F1E6 else 0x403F3E
+        val lamp = if (p.lit) 0xCAECCB else 0x6B6B66
+        val lift = p.eject
+        push(); move(.018f,-.035f,0f)
+        shadow(2.96f,2.56f,-.188f,.62f)
         pop()
-        push(); move(0f,0f,-.068f)
-        if (alloy) block(2.65f,2.61f,.038f,trim,true)
-        else drum(span-.05f,2.63f,.046f,trim)
+        push(); move(0f,0f,-.127f)
+        block(2.32f,1.974f,.093f,0x141412,true)
         pop()
-        push(); move(0f,0f,.039f)
-        if (alloy) block(2.66f,2.62f,.185f,shell,true)
-        else drum(span,2.67f,.185f,shell)
+        push(); move(0f,0f,-.053f)
+        block(2.41f,2.06f,.061f,0x242422,true)
         pop()
+        face(edge,2.42f,2.07f,.039f,shell,.39f,depth=.126f)
+        face(edge,2.42f,2.07f,.1f,trim,.74f,depth=.009f)
+        face(plate,2.42f,2.07f,.105f,shell,.36f,metal=alloy)
         if (alloy) {
-            for (side in -1..1 step 2) for (end in -1..1 step 2) {
-                push(); move(side*1.16f,end*1.146f,.135f)
-                face(circle,.075f,.075f,0f,0x352921)
-                face(circle,.057f,.057f,.002f,trim,.6f)
-                turn(side*37f,0f,0f,1f); face(plane,.043f,.011f,.004f,0x221510)
-                pop()
+            for (j in -2..2) {
+                push(); move(.964f+j*.04f,.79f,.108f)
+                face(rounded,.018f,.157f,0f,0x343430,.1f); pop()
             }
         }
-        if (!alloy) {
-            face(groove,span-.01f,2.66f,.134f,trim,.54f)
-            face(rimLight,span-.10f,2.57f,.136f,0xFFF2CA,.72f)
-        }
-        if (!ivory) {
-            // Recessed speaker slots follow the outside shoulder.
-            for (side in -1..1 step 2) for (i in 0..7) {
-                push(); turn(side*(36f+3.2f*i),0f,0f,1f)
-                move(0f,-1.151f,.134f)
-                face(rounded,.018f,.106f,0f,0x341E1A,.1f)
-                pop()
-            }
-        }
-        for (i in -1..1) button(i,p,if (i == 0) keyColor else trim)
-        push()
-        move(0f,center,0f)
-        face(circle,2.095f,2.095f,.137f,0x422C21,.14f)
-        face(rimLight,2.086f,2.086f,.14f,trim,.8f)
-        face(circle,2.015f,2.015f,.141f,0x171312,.1f)
-        face(groove,1.994f,1.994f,.143f,0x756559,.75f)
-        face(groove,1.865f,1.865f,.145f,0x493631,.15f)
-        for (side in -1..1 step 2) {
-            push(); move(.475f*side,.91f,.199f)
-            block(.292f,.176f,.123f,shell,true)
-            turn(90f,0f,1f,0f); drum(.121f,.121f,.322f,trim,true)
+        for (i in -1..1) button(i,p,if (i == 0 && !ivory) 0xE0DED6 else keyColor)
+        push(); move(.964f,-.776f,.108f)
+        face(rounded,.114f,.021f,0f,0x101010)
+        face(rounded,.091f,.012f,.002f,lamp)
+        pop()
+        push(); move(-.17f,0f,0f)
+        face(well,1.882f,1.882f,.042f,0x171715,.28f,depth=.128f)
+        face(rimLight,1.889f,1.889f,.106f,trim,.62f)
+        face(circle,1.88f,1.88f,-.016f,0x111110,.18f)
+        face(groove,1.78f,1.78f,-.012f,0x30302E,.25f)
+        push(); move(0f,0f,.002f)
+        drum(.44f,.44f,.052f,0x080808)
+        move(0f,0f,.047f)
+        drum(.19f,.19f,.128f,0x242422)
+        face(circle,.145f,.145f,.066f,trim,.64f,metal=true)
+        face(groove,.091f,.091f,.068f,0x121212)
+        pop()
+        if (!p.empty) {
+            push()
+            move(.20f*lift*lift,-.16f*lift*lift,.048f+.56f*lift)
+            turn(18f*lift*lift,1f,0f,0f); turn(-13f*lift*lift,0f,1f,0f)
+            disc(p.spin+lift*14f,dye)
             pop()
         }
-        push(); move(0f,0f,.204f)
-        drum(.188f,.188f,.112f,0x232020)
-        face(circle,.146f,.146f,.059f,trim,.7f,metal=true)
-        face(rimLight,.109f,.109f,.062f,0x352622)
         pop()
-        push(); move(.175f*lift,-.41f*lift,.201f+.52f*lift)
-        turn(17f*lift,1f,0f,0f); turn(-24f*lift,0f,1f,0f)
-        disc(p.spin+lift*23f,dye)
-        pop()
-        push(); move(0f,.938f,.302f)
-        turn(-90f*lid,1f,0f,0f)
-        move(0f,-.938f,0f)
-        val tint = if (ivory) 0xE3E8C2 else if (alloy) 0xFDEBDD else 0xFFA56A
-        face(ring,2.017f,2.017f,0f,if (ivory) shell else trim,.84f,depth=.074f)
-        for (side in 0..1) {
-            if (side == 1) turn(180f,0f,1f,0f)
-            face(bezel,2.017f,2.017f,.038f,if (alloy) trim else shell,.76f,metal=alloy)
-            face(rimLight,1.99f,1.99f,.039f,tint,.8f)
-            face(rimLight,1.81f,1.81f,.04f,trim,.94f)
-            if (!ivory) {
-                push(); move(0f,-.944f,.041f)
-                face(rounded,.19f,.031f,0f,0x2D211F)
-                face(rounded,.145f,.014f,.002f,lamp)
-                pop()
-            }
-            glEnable(GL_BLEND); glDepthMask(false)
-            face(circle,1.809f,1.809f,.021f,tint,2.3f,alpha=if (ivory) .105f else .18f)
-            glDepthMask(true); glDisable(GL_BLEND)
-        }
-        pop(); pop()
     }
 
     private fun jacket(p: ObjectPose, form: CaseGeometry, body: Int, dye: Int) {
@@ -474,18 +504,32 @@ internal class DiscObject {
         val depth = form.thickness / 58f
         val hinge = -w*.5f + form.hinge/71f
         val paper = form == Digi || form == BoxSet
-        val border = if (paper) .012f else .047f
-        val base = if (paper) 0xBCA98A else if (form == KeepCase) 0x2A211C else body
+        val border = if (paper) .012f else .036f
+        val base = if (paper) 0xA6A296 else if (form == KeepCase) 0x282827 else body
         val gloss = if (paper) .12f else .74f
         val angle = p.open
         val take = max(p.lift,p.paper)
         push()
-        move(.45f*angle,0f,0f)
-        val k = 1f - .45f*angle
-        size(k,k,k)
+        val center = -hinge*angle
+        move(center-4.5f*p.dock,-.12f*take-3.6f*p.paper*p.paper,-.38f*take)
+        shadow(w*1.26f,h*1.31f,-depth*.38f,.63f)
         block(w,h,depth*.65f,base)
         push(); turn(180f,0f,1f,0f)
-        face(plane,w-border,h-border,depth*.33f,0x24211D,gloss,Panel.BACK)
+        val proof = ratios[Panel.PROOF.ordinal] > 0f
+        val back = ratios[Panel.BACK.ordinal] > 0f
+        val fade = ((now-arrived[Panel.BACK.ordinal])/310f).coerceIn(0f,1f)
+        if (proof && (!back || fade < 1f))
+            face(plane,w-border,h-border,depth*.33f,0x262525,.19f,Panel.PROOF)
+        if (back || !proof) {
+            if (proof && fade < 1f) glEnable(GL_BLEND)
+            face(plane,w-border,h-border,depth*.33f+.002f,0x242423,gloss,Panel.BACK,alpha=if(proof) fade else 1f)
+            glDisable(GL_BLEND)
+        }
+        if (!paper) {
+            glEnable(GL_BLEND); glDepthMask(false)
+            face(plane,w,h,depth*.33f+.005f,0xECECE9,1.13f,alpha=.038f)
+            glDepthMask(true); glDisable(GL_BLEND)
+        }
         pop()
         for (side in -1..1 step 2) {
             push(); turn(side*90f,0f,1f,0f)
@@ -494,7 +538,12 @@ internal class DiscObject {
         }
         move(0f,0f,depth*.33f)
         face(plane,w-border,h-border,.002f,0x24282B,gloss,Panel.TRAY)
-        face(groove,1.74f,1.74f,.006f,0x91979B,.6f)
+        face(rimLight,1.74f,1.74f,.006f,0x989897,.66f)
+        face(rimLight,1.71f,1.71f,.008f,0x383838,.32f)
+        for (i in 0..9) {
+            push(); turn(36f*i,0f,0f,1f); move(0f,.081f,.043f)
+            block(.022f,.033f,.042f,0xACACA8); pop()
+        }
         face(circle,.19f,.19f,.05f,0x949EA3)
         face(circle,.146f,.146f,.051f,0x34383C)
         face(groove,.136f,.136f,.052f,0xC5C8CE)
@@ -522,7 +571,7 @@ internal class DiscObject {
             }
             pop()
         }
-        if (p.lift < .001f) {
+        if (p.lift < .001f && p.dock == 0f) {
             push(); move(0f,0f,.024f); disc(0f,dye); pop()
         }
         if (!paper) for (s in -1..1 step 2) {
@@ -540,7 +589,7 @@ internal class DiscObject {
         face(plane,lid-border,h-border,.016f,0x1B1F22,gloss,Panel.FRONT)
         if (!paper) {
             glEnable(GL_BLEND); glDepthMask(false)
-            face(plane,lid,h,.024f,0xE6F4FF,2.8f,alpha=.095f)
+            face(plane,lid,h,.024f,0xE6F4FF,1.43f,alpha=.047f)
             glDepthMask(true); glDisable(GL_BLEND)
         }
         if (!paper) for (s in -1..1 step 2) {
@@ -554,21 +603,87 @@ internal class DiscObject {
         if (p.paper < .001f && (ratios[Panel.LEAF.ordinal] > 0f || ratios[Panel.LINER.ordinal] == 0f))
             face(plane,lid-.09f,min(lid,h)-.09f,.019f,0xF8F4EC,.12f,Panel.LEAF)
         pop(); pop()
-        if (take > .0f) {
+        if (p.lift >= .001f) {
+            // No scale transform on the CD. The case retreats behind it. The
+            // first third clears the hub before translation or rotation begins.
+            val t = ((p.lift-.28f)/.72f).coerceIn(0f,1f)
+            val out = t*t*(3f-2f*t)
             push()
-            val side = if (p.lift > 0f) 1 else -1
-            move(side * .45f*(1f-take), .09f*take, .06f + .68f*take)
-            val s = .55f + .59f*take
-            size(s,s,s)
-            if (side == 1) {
-                turn(-p.flip,0f,1f,0f); turn(22f*take,0f,0f,1f); disc(0f,dye)
-            } else {
-                turn(-6f*take,0f,0f,1f)
+            val seat = ((p.dock-.55f)/.45f).coerceIn(0f,1f)
+            val z = depth*.33f+.024f+.17f*p.lift+.30f*out
+            move(center*(1f-out)-.17f*p.dock,0f,z+(.048f-z)*seat*seat*(3f-2f*seat))
+            turn(-p.flip*out,0f,1f,0f)
+            turn(p.twist*out,0f,1f,0f)
+            turn(p.incline*out,1f,0f,0f)
+            disc(p.spin,dye)
+            pop()
+        }
+        if (p.paper > 0f) {
+            val t = p.paper
+            push()
+            move(hinge*(1f-t),.04f*t,.19f+.45f*t)
+            turn(11f*(1f-t),0f,1f,0f)
+            turn(p.twist*t,0f,1f,0f)
+            turn(p.incline*t,1f,0f,0f)
+            if (p.reading) publication(p) else {
                 block(1.6f,1.6f,.033f,0xD5CCB9)
                 face(plane,1.59f,1.59f,.018f,0xF8F4EC,.1f,Panel.LEAF)
             }
             pop()
         }
+    }
+
+    // A wide scan is one open spread, split exactly once at its fold.
+    // A single scan occupies the recto; the unprinted side is plain paper.
+    private fun publication(p: ObjectPose) {
+        val index = floor(p.position).toInt()
+        val first = pagePanel(index)
+        val next = pagePanel(index+1)
+        val step = p.position-index
+        val wide = ratios[first.ordinal] > 1.38f
+        val spread = ratios[next.ordinal] > 1.38f
+        val prior = pagePanel(index-1)
+        val hasLeft = index>0 && ratios[prior.ordinal] in .1f..1.38f
+        val hasNextLeft = ratios[first.ordinal] in .1f..1.38f
+        val handoff = ((step-.78f)/.22f).coerceIn(0f,1f)
+        val offset = (if (wide || hasLeft) 0f else .80f)*(1f-step) +
+            (if (spread || hasNextLeft) 0f else .80f)*handoff
+        val fold = p.paper*p.paper
+        move(.8f*(1f-fold)-offset*fold,0f,0f)
+        if (wide || hasLeft) {
+            val shrink = if (spread || hasNextLeft) 1f else 1f-handoff
+            push(); turn(-165f*(1f-shrink),0f,1f,0f); move(-.80f,0f,0f)
+            block(1.61f,1.61f,.031f,0xBBB8AF)
+            face(plane,1.6f,1.6f,.018f,0xDFDCD5,.16f,if(wide) first else prior,
+                cropWidth=if (wide) .5f else 1f,page=true)
+            pop()
+        }
+        push()
+        turn(-174f*(1f-fold),0f,1f,0f)
+        move(.80f,0f,0f)
+        block(1.61f,1.61f,.026f,0xBBB8AF)
+        push(); turn(180f,0f,1f,0f)
+        face(plane,1.60f,1.60f,.015f,0xF3F2EA,.15f,Panel.LEAF)
+        pop()
+        if (step > .001f) {
+            face(plane,1.60f,1.60f,.016f,0xE5E3DA,.12f,next,
+                cropStart=if (spread) .5f else 0f,cropWidth=if (spread) .5f else 1f,page=true)
+            glEnable(GL_BLEND)
+            face(plane,1.6f,1.6f,.019f,0x191815,0f,alpha=.18f*(1f-step))
+            glDisable(GL_BLEND)
+        }
+        leaf.curl(step)
+        face(leaf,1.6f,1.6f,.023f,0xF0EDE7,.14f,first,depth=1.6f,
+            cropStart=if (wide) .5f else 0f,cropWidth=if(wide) .5f else 1f,page=true)
+        if (step > 0f) {
+            glCullFace(GL_FRONT)
+            val left = if (spread) next else if (hasNextLeft) first else null
+            val span = if (spread) .5f else 1f
+            face(leaf,1.6f,1.6f,.023f,0xDFDCD5,.12f,left,depth=1.6f,
+                cropStart=span,cropWidth=-span,page=true)
+            glCullFace(GL_BACK)
+        }
+        pop()
     }
 
     fun frame(width: Int, height: Int, p: ObjectPose, shape: CaseGeometry, design: DiscArt,
@@ -578,7 +693,11 @@ internal class DiscObject {
         val aspect = width.toFloat()/height
         now = android.os.SystemClock.uptimeMillis()
         blending = false
-        val half = if (p.deck) deckHalf(aspect,p.eject) else max(1.45f,1.52f/aspect) * (if (shape == KeepCase) 1.02f else .84f)
+        val closed = max(if (shape == KeepCase) 1.61f else 1.21f,1.33f/aspect)
+        val unfolded = max(if (shape == KeepCase) 1.75f else 1.38f,2.20f/aspect)
+        val caseHalf = closed+(unfolded-closed)*p.open + .06f*p.paper
+        val half = (if (p.deck) deckHalf(aspect,p.eject)
+            else caseHalf*(1f-p.dock)+deckHalf(aspect,0f)*p.dock) / p.zoom
         // Keep the depth range tight on 16-bit EGL surfaces (thin printed layers).
         val near = 1.8f
         val top = half * near / 6f
@@ -588,12 +707,16 @@ internal class DiscObject {
         glUniform3f(light, when (design.stage) { 1 -> -.93f; 2 -> .4f; else -> -.63f },.71f,1f)
         glUniform3f(finish,.56f+design.glare*.47f,design.wear.toFloat(),.86f+design.light*.12f)
         Matrix.setIdentityM(m,0)
-        val scale = p.zoom * frameScale(design.framing)
-        if (p.deck) move(0f,-.56f*(p.eject/.64f).coerceAtMost(1f),0f)
+        val scale = frameScale(design.framing)
         size(scale,scale,scale)
         turn(p.pitch,1f,0f,0f); turn(p.yaw,0f,1f,0f)
-        val body = when(finishIndex) { 1 -> 0x493C3D; 2 -> 0x567764; else -> 0xD9C7AF }
-        if (p.deck) deck(p,design,dye) else jacket(p,shape,body,dye)
+        val body = when(finishIndex) { 1 -> 0x373735; 2 -> 0x797D75; else -> 0xA8AAA8 }
+        if (p.deck) deck(p,design,dye) else {
+            if (p.dock > 0f) {
+                push(); move(3.8f*(1f-p.dock),0f,0f); deck(p.copy(empty=true),design,dye); pop()
+            }
+            jacket(p,shape,body,dye)
+        }
         check(glGetError()==GL_NO_ERROR)
     }
 }

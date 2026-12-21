@@ -164,7 +164,7 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                         repeat(n - groupRow.size) { Spacer(Modifier.weight(1f)) }
                     }
                     Spacer(Modifier.padding(top = 7.dp).fillMaxWidth().height(7.dp).background(Brush.verticalGradient(
-                        listOf(Color(0xff879598), Color(0xff263539), Color.Black))))
+                        listOf(Color(0xff514F4C), Color(0xff212120), Color.Black))))
                 }
             }
         }
@@ -174,12 +174,12 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
 @Composable
 internal fun PrintedSpine(record: DiscRecord, click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(
-        Brush.verticalGradient(listOf(Color(0xff939FA8), Color(0xff233039), Color(0xff11171C), Color.Black)))
+        Brush.verticalGradient(listOf(Color(0xff959590), Color(0xff363633), Color(0xff171716), Color.Black)))
         .clickable(onClick = click).padding(5.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Cover(record.cover, Modifier.size(42.dp), record.coverTrack, RectangleShape)
         Text(record.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White)
         Text(record.artist, Modifier.weight(.62f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            color = Color(0xffD0DDEA), style = MaterialTheme.typography.labelMedium)
+            color = Color(0xffD6D4CF), style = MaterialTheme.typography.labelMedium)
     }
 }
 

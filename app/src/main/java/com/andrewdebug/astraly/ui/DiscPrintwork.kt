@@ -20,16 +20,17 @@ import kotlin.math.*
 internal val stocks = listOf(
     0xFF74211B.toInt() to 0xFFFF9556.toInt(), 0xFF153C2E.toInt() to 0xFFB8E7AC.toInt(),
     0xFF482038.toInt() to 0xFFFFA9BF.toInt(), 0xFF211F20.toInt() to 0xFFDEBD8A.toInt(),
-    0xFFEFE2C5.toInt() to 0xFFF4834D.toInt(), 0xFF26214F.toInt() to 0xFFAD98FA.toInt()
+    0xFFEFE2C5.toInt() to 0xFFF4834D.toInt(), 0xFF26214F.toInt() to 0xFFAD98FA.toInt(),
+    0xFF1A191A.toInt() to 0xFFE7E6DB.toInt()
 )
 
 internal fun newJacket(record: DiscRecord, box: Int, finish: Int) =
     Jacket(record.title,record.artist,box,finish,listOf(
-        PrintLayout("Front",title=true), PrintLayout("Back",tracks=true,motif=2),
+        PrintLayout("Front",title=true), PrintLayout("Back",title=true,tracks=true,motif=2),
         PrintLayout("Left",title=true,motif=2), PrintLayout("Right",title=true,motif=2),
         PrintLayout("Medium",motif=1), PrintLayout("Liner",title=true,motif=1),
         PrintLayout("Tray",motif=0), PrintLayout("Booklet",title=true, text=record.note)
-    ))
+    ).map { it.copy(palette=6, motif=if(it.motif==0) 3 else it.motif) })
 
 internal data class Trim(val w: Int, val h: Int, val spine: Boolean) {
     val ratio get() = w.toFloat()/h
@@ -118,11 +119,11 @@ internal fun Jacket.composePrint(piece: PrintLayout, record: DiscRecord, photo: 
         2 -> c.drawRect(0f,0f,width,unit*.025f,paint)
     }
     val label = if (piece.title) listOf(title,artist).filter { it.isNotBlank() }.joinToString(if (t.spine) "   /   " else "\n") else ""
-    val list = if (piece.tracks) record.songs.mapIndexed { i,v -> "${(i+1).toString().padStart(2,'0')}   ${v.title}" }.joinToString("\n") else ""
+    val list = if (piece.tracks) record.songs.mapIndexed { i,v -> "${(i+1).toString().padStart(2,'0')}   ${v.title}" + if (piece.palette==6 && v.durationMs>0) "    ${time(v.durationMs)}" else "" }.joinToString("\n") else ""
     val copy = listOf(label,piece.text,list).filter { it.isNotBlank() }.joinToString(if (t.spine) "   ·   " else "\n\n")
     if (copy.isNotEmpty()) {
         val txt = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (piece.lightInk) 0xFFFFF5D9.toInt() else 0xFF200F0B.toInt()
+            color = if (piece.lightInk) if (piece.palette==6) 0xFFF6F5F1.toInt() else 0xFFFFF5D9.toInt() else 0xFF200F0B.toInt()
             typeface = when(piece.type) { 1 -> Typeface.DEFAULT_BOLD; 2 -> Typeface.MONOSPACE; else -> Typeface.SERIF }
             textSize = unit*piece.size*when { t.spine -> .57f; piece.tracks -> .032f; piece.face=="Medium" -> .041f; else -> .074f }
         }
@@ -182,3 +183,64 @@ internal suspend fun savePrints(context: Context, model: MusicViewModel, record:
             }
         }
     }
+
+// Local reading copy. Never stored in the archive or substituted for an original.
+internal fun readingCopy(record: DiscRecord, edition: DiscEdition?, form: CaseGeometry, cover: Bitmap?,
+    compact: Boolean): Bitmap {
+    val w = if (compact) 448 else 896
+    val h = (w/form.ratio).roundToInt()
+    val sheet = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+    val c = Canvas(sheet)
+    val brush = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val print = cover?.takeUnless { it.isRecycled }
+    val shade = print?.let { image ->
+        (1..7).map { image.getPixel(image.width*it/8,image.height*((it*5)%8)/8) }
+            .maxBy { max(Color.red(it),max(Color.blue(it),Color.green(it)))-min(Color.green(it),min(Color.red(it),Color.blue(it))) }
+    } ?: Color.HSVToColor(floatArrayOf((record.title.hashCode().mod(360)).toFloat(),.29f,.75f))
+    fun channel(component: Int) = 18+component/6
+    c.drawColor(Color.rgb(channel(Color.red(shade)),channel(Color.green(shade)),channel(Color.blue(shade))))
+    val unit = min(w,h).toFloat()
+    val pad = unit*.071f
+    fun line(value: String, x: Float, y: Float, size: Float, span: Float, serif: Boolean = false) {
+        brush.color = if(serif) 0xFFF9F7F1.toInt() else 0xFFE6E4DF.toInt()
+        brush.typeface = if(serif) Typeface.SERIF else Typeface.SANS_SERIF
+        brush.textSize = size
+        c.drawText(android.text.TextUtils.ellipsize(value,brush,span,android.text.TextUtils.TruncateAt.END).toString(),x,y,brush)
+    }
+    val gutter = if (print == null) 0f else unit*.175f
+    if (print != null) {
+        val area = RectF()
+        Matrix().apply {
+            setRectToRect(RectF(0f,0f,print.width.toFloat(),print.height.toFloat()),
+                RectF(pad,pad,pad+unit*.148f,pad+unit*.148f),Matrix.ScaleToFit.CENTER)
+            mapRect(area,RectF(0f,0f,print.width.toFloat(),print.height.toFloat()))
+        }
+        c.drawBitmap(print,null,area,brush)
+    }
+    val span = w-2*pad
+    line(edition?.pressing?.name ?: record.title,pad+gutter,pad+.076f*unit,.068f*unit,span-gutter,true)
+    line(record.artist,pad+gutter,pad+.135f*unit,.032f*unit,span-gutter)
+    brush.strokeWidth = unit*.0016f
+    brush.alpha = 110
+    c.drawLine(pad,unit*.26f,w-pad,unit*.26f,brush)
+    val original = edition?.archive?.media.orEmpty().flatMap { it.tracks }
+    val rows = if (original.isEmpty()) record.songs.map { it.title to it.durationMs }
+        else original.map { song -> song.title to (record.songs.firstOrNull { it.id == song.playableId }?.durationMs ?: 0L) }
+    val cols = if (rows.size>14) 2 else 1
+    val count = min(20,(rows.size+cols-1)/cols).coerceAtLeast(1)
+    val step = min(unit*.068f,(h-unit*.45f)/count)
+    val col = span/cols
+    rows.take(count*cols).forEachIndexed { i,song ->
+        val x = pad + i/count*col
+        val y = unit*.28f+step*(1+i%count)
+        val size = min(unit*.032f,step*.67f)
+        val length = if (song.second > 0) time(song.second) else ""
+        line((i+1).toString().padStart(2,'0'),x,y,size*.78f,unit*.051f)
+        line(song.first,x+unit*.055f,y,size,col-unit*(if (length.isEmpty()) .081f else .184f))
+        line(length,x+col-unit*.107f,y,size*.81f,unit*.1f)
+    }
+    val facts = listOfNotNull(edition?.pressing?.year,edition?.pressing?.country,
+        edition?.archive?.labels?.firstOrNull()).filter(String::isNotBlank)
+    line((listOf("Verso ilustrativo") + facts).joinToString("    /    "),pad,h-pad,.024f*unit,span)
+    return sheet
+}

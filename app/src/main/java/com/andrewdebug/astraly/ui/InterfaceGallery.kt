@@ -119,7 +119,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
             }
         } else {
             var sample by rememberSaveable {
-                mutableStateOf(if (playing != null) Sample.PLAYER else Sample.HOME)
+                mutableStateOf(if (detail == DISC) Sample.SLEEVE else if (playing != null) Sample.PLAYER else Sample.HOME)
             }
             val visible = if (playing == null && sample == Sample.PLAYER) Sample.LIBRARY else sample
             val tabs = Sample.entries.filter { it != Sample.PLAYER || playing != null }

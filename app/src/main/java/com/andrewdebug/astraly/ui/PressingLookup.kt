@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.graphics.Insets
 import androidx.compose.ui.unit.dp
 import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.CancellationException
@@ -17,10 +21,37 @@ import androidx.compose.material3.*
 // if the launcher (or a Compose parent) has consumed its copy of the navigation bar.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun discInsets(): WindowInsets {
+    val view = LocalView.current
+    val context = LocalContext.current
+    // Some dialog decor views dispatch already-consumed bar insets to Compose.
+    // Read the stable system footprint on both roots, taking the max, never the sum.
+    val host = remember(context) {
+        var owner = context
+        while (owner is android.content.ContextWrapper && owner !is android.app.Activity)
+            owner = owner.baseContext
+        (owner as? android.app.Activity)?.window?.decorView
+    }
+    var bars by remember(view,host) { mutableStateOf(Insets.NONE) }
+    DisposableEffect(view,host) {
+        fun footprint(root: android.view.View?) = root?.let { ViewCompat.getRootWindowInsets(it) }
+            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout()) ?: Insets.NONE
+        fun update() { bars = Insets.max(footprint(view),footprint(host)) }
+        val listener = android.view.ViewTreeObserver.OnGlobalLayoutListener { update() }
+        view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        update()
+        onDispose { view.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener) }
+    }
+    return WindowInsets(bars.left,bars.top,bars.right,bars.bottom)
+        .union(WindowInsets.safeDrawing).union(WindowInsets.navigationBarsIgnoringVisibility)
+        .union(WindowInsets.mandatorySystemGestures).union(WindowInsets.ime)
+}
+
+@Composable
 internal fun Modifier.discSafeBounds(): Modifier {
-    val edges = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
-        .union(WindowInsets.mandatorySystemGestures).union(WindowInsets.ime).asPaddingValues()
-    return padding(edges).consumeWindowInsets(edges).padding(bottom=8.dp)
+    val edges = discInsets().asPaddingValues()
+    return padding(edges).consumeWindowInsets(edges).padding(bottom=12.dp)
 }
 
 @Composable
@@ -37,15 +68,16 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
     val visible = id !in vault.personal && id !in vault.manualOnly &&
         vault.photographs[record.photoKey(null)].isNullOrEmpty()
     val force = run > 0 && failedBacks.isEmpty()
-    LaunchedEffect(id, reference, run, failedBacks) {
-        val pinned = saved != null && (id !in vault.automatic ||
-            !vault.photographs[record.photoKey(saved)].isNullOrEmpty())
+    val pinned = saved != null && (id !in vault.automatic ||
+        !vault.photographs[record.photoKey(saved)].isNullOrEmpty())
+    LaunchedEffect(id, reference, run, failedBacks, visible, if (pinned) saved?.pressing?.id else null) {
+        message = null
         val stale = saved != null && !pinned && saved.archive.scans.none { "Back" in it.faces } &&
             System.currentTimeMillis() - saved.archive.artChecked !in 0 until PhysicalEditions.NEGATIVE_TTL
         val nextBack = saved != null && saved.pressing.id in failedBacks && !pinned
         if (!force && (!visible || (saved != null && !stale && !nextBack))) return@LaunchedEffect
         if (!force) delay(480)
-        val lookup = PhysicalEditions.Lookup(trace,force)
+        val lookup = PhysicalEditions.Lookup(trace,force) { message = it }
         if (!nextBack) trace.reset()
         message = "Localizando a edição física…"
         try {
@@ -55,7 +87,8 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                 if (fresh.scans.isEmpty()) null else saved.copy(archive=saved.archive.copy(
                     scans=fresh.scans,detailsPending=true,artChecked=fresh.artChecked,unavailable=false))
             } else PhysicalEditions.discover(context,record,lookup,failedBacks)
-            if (choice == null) {
+            if (choice == null || (saved?.archive?.scans?.any { "Back" in it.faces } == true &&
+                    choice.archive.scans.none { "Back" in it.faces })) {
                 message = "Nenhuma nova arte confirmada. Confira as tiragens."
                 return@LaunchedEffect
             }

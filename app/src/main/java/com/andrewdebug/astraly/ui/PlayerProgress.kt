@@ -122,7 +122,8 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
             Text(
-                if (codec) state.audioLabel.orEmpty() else "",
+                if (codec && LocalIdentity.current == DISC && state.audioInfo != null) "Detalhes do áudio"
+                else if (codec) state.audioLabel.orEmpty() else "",
                 Modifier.weight(1f).clickable(enabled = codec && state.audioInfo != null,
                     onClickLabel = "Detalhes do áudio") { details = true }, style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -217,7 +218,8 @@ private fun LevelGrip(ui: Identity, ink: Color, dragging: Boolean) {
         CASSETTE, HIFI -> 21.dp
         MONOLITH -> 2.dp
         VAPOR -> 16.dp
-        LUMEN, DISC -> 18.dp
+        LUMEN -> 18.dp
+        DISC -> 10.dp
         MOSAIC -> 14.dp
         PIXEL -> 11.dp
         else -> 5.dp
@@ -225,7 +227,7 @@ private fun LevelGrip(ui: Identity, ink: Color, dragging: Boolean) {
     val thumb = Modifier.size(width, if (dragging) 31.dp else 24.dp)
     when (ui) {
         LUMEN -> Bloom(thumb, dragging)
-        DISC -> Foil(Modifier.size(width))
+        DISC -> Spacer(Modifier.size(if (dragging) 13.dp else width).background(ink,CircleShape))
         HIFI, CASSETTE -> Spacer(thumb.drawWithCache {
             val steel = ui == HIFI
             val face = Brush.verticalGradient(if (steel)
@@ -322,13 +324,8 @@ internal fun PositionScale(ui: Identity, fraction: Float) {
                     drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), 4 * unit, StrokeCap.Round)
                 }
                 DISC -> {
-                    drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), unit)
-                    drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), 2 * unit)
-                    for (i in 1..9) {
-                        val x = i * size.width / 10
-                        drawLine(if (x <= elapsed) c.primary else c.outline, Offset(x, center.y - 3 * unit),
-                            Offset(x, center.y + 3 * unit), unit)
-                    }
+                    drawLine(c.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), 2*unit,StrokeCap.Round)
+                    drawLine(c.primary, Offset(0f, center.y), Offset(elapsed, center.y), 2*unit,StrokeCap.Round)
                 }
                 VAPOR -> {
                     drawLine(c.outline, Offset(0f, center.y), Offset(size.width, center.y), unit)

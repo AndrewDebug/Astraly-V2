@@ -41,8 +41,8 @@ internal enum class Identity(
         Color(0xFFFFAECA), 9, 1, 64),
     LUMEN("lumen", "Lumen", InterfaceGroup.MODERN, "Um jardim de pequenas descobertas. Capas em pétalas, papel tingido e um caderno para ouvir devagar.",
         Color(0xFFA44839), 24, 2, 56, FontFamily.Serif),
-    DISC("disc", "Disc", InterfaceGroup.RETRO, "Uma estante, um toca-discos de bolso e um ateliê. Examine tiragens reais ou desenhe sua própria edição.",
-        Color(0xFFFF9769), 13, 2, 58, FontFamily.Serif);
+    DISC("disc", "Disc", InterfaceGroup.RETRO, "Gire o estojo, folheie o encarte e encaixe o disco no leitor. Descubra edições físicas ou componha a sua.",
+        Color(0xFFEDEAE3), 8, 2, 58, FontFamily.SansSerif);
 
     companion object {
         fun from(id: String?) = entries.firstOrNull { it.id == id } ?: NEBULA
@@ -72,7 +72,7 @@ internal fun InterfaceTheme(identity: Identity, draft: StudioDesign? = null, con
                 surfaceContainerLowest = Color.White, surfaceContainerLow = wash(.035f),
                 surfaceContainer = wash(.065f), surfaceContainerHigh = wash(.105f),
                 surfaceContainerHighest = wash(.15f), outlineVariant = wash(.26f))
-        } else identity.studioPalette(tonalScheme(seed, false, false).primary, design.finish)
+        } else identity.studioPalette(if (identity == DISC && design.accent == null) seed else tonalScheme(seed, false, false).primary, design.finish)
     }
     val type = if (!alternate) base else remember(identity, base) {
         val family = if (identity == VAPOR) FontFamily.Serif else identity.family
@@ -146,11 +146,11 @@ private fun Identity.studioPalette(ink: Color, finish: Int): ColorScheme {
         PIXEL -> Color(0xFF091C13)
         HIFI -> Color(0xFF100F0E)
         VAPOR -> Color(0xFF15102B)
-        DISC -> listOf(Color(0xFF211311), Color(0xFF181517), Color(0xFF10231D))[finish]
+        DISC -> listOf(Color(0xFF0D0D0D), Color(0xFF141313), Color(0xFF101411))[finish]
         NEBULA, LUMEN -> return base
     }
     val paper = when (this) {
-        DISC -> Color(0xFFFFE9D2)
+        DISC -> Color(0xFFF3F2ED)
         AURORA -> Color(0xFFF7F2E6)
         MOSAIC -> Color(0xFFF4F5FF)
         CASSETTE -> Color(0xFFF6E9CE)
@@ -167,6 +167,7 @@ private fun Identity.studioPalette(ink: Color, finish: Int): ColorScheme {
     }
     fun shade(amount: Float) = androidx.compose.ui.graphics.lerp(ground, paper, amount)
     return base.copy(background = ground, surface = ground, onBackground = paper, onSurface = paper,
+        primary = if (this == DISC && ink == accent) paper else base.primary,
         secondary = signal, surfaceContainerLowest = ground, surfaceContainerLow = shade(.042f),
         surfaceContainer = shade(.075f), surfaceContainerHigh = shade(.12f),
         surfaceContainerHighest = shade(.16f), surfaceVariant = shade(.14f),

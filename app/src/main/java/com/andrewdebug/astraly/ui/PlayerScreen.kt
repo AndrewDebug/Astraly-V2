@@ -171,9 +171,8 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
         Identity.LUMEN -> Box(key.clip(petal()).background(c.primary), Alignment.Center) {
             Icon(icon, label, glyph, c.onPrimary)
         }
-        Identity.DISC -> Box(key.clip(RoundedCornerShape(6.dp)).background(c.surfaceContainerHighest)
-            .border(1.dp, if (state.playing) c.primary else c.outline, RoundedCornerShape(6.dp)), Alignment.Center) {
-            Icon(icon, label, glyph, c.primary)
+        Identity.DISC -> Box(key, Alignment.Center) {
+            Icon(icon, label, Modifier.size(size*.70f), c.onSurface)
         }
         Identity.PIXEL -> Box(key.border(2.dp, c.primary).padding(4.dp)
             .background(if (pressed) c.onPrimary else c.primary), Alignment.Center) {
@@ -239,7 +238,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
         return
     }
     val black = MaterialTheme.colorScheme.background == Color.Black
-    val adaptive = !black && LocalAppearance.current.backdrop == PlayerBackdrop.ART
+    val adaptive = !black && LocalIdentity.current != Identity.DISC && LocalAppearance.current.backdrop == PlayerBackdrop.ART
     val artwork = remember { PlayerArtworkState() }
     var lab by rememberSaveable { mutableStateOf(false) }
     if (lab) {
@@ -266,7 +265,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
             if (adaptive) Modifier.playerBackground(artwork, false, motion)
             else Modifier.background(MaterialTheme.colorScheme.background)
         )
-            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+            .windowInsetsPadding(if (LocalIdentity.current == Identity.DISC) discInsets() else WindowInsets.systemBars.union(WindowInsets.displayCutout)),
         contentAlignment = Alignment.Center
     ) {
         val spacing = LocalSpacing.current

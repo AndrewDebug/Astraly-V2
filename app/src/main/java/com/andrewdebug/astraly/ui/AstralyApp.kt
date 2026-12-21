@@ -219,6 +219,7 @@ private fun AppNavigation(model: MusicViewModel) {
     val viewport = remember { GlassViewport() }
     val observer = if (source == null) Modifier else Modifier.nestedScroll(viewport)
         .onGloballyPositioned { viewport.topLeft = it.positionInRoot() }
+    val safe = if (identity == Identity.DISC) discInsets() else WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val discs = if (identity == Identity.DISC) remember(model) { DiscDesk(model) } else null
     CompositionLocalProvider(
         LocalDiscDesk provides discs,
@@ -260,8 +261,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 ) {
                     Column(
                         Modifier.fillMaxWidth().windowInsetsPadding(
-                            WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                            safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                         ).padding(start = start, bottom = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -279,8 +279,7 @@ private fun AppNavigation(model: MusicViewModel) {
             val pageModifier = Modifier.fillMaxSize()
                 .padding(top = top, start = start)
                 .consumeWindowInsets(PaddingValues(top = top))
-                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
             val bottom = padding.calculateBottomPadding() + 8.dp
             Box(Modifier.fillMaxSize().then(observer).glassSource(source, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {

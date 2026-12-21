@@ -56,7 +56,7 @@ internal object PhysicalEditions {
     internal val artwork = ArtRequests(true)
     const val NEGATIVE_TTL = 12*60*60*1000L
     private const val AGENT = "Astraly/0.0.6 (https://github.com/AndrewDebug/Astraly-V2)"
-    internal class Lookup(val trace: ArtTrace, val force: Boolean = false)
+    internal class Lookup(val trace: ArtTrace, val force: Boolean = false, val waiting: (String) -> Unit = {})
     private val validId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val marks = Regex("\\p{M}+")
     private val punctuation = Regex("[^\\p{L}\\p{N}]+")
@@ -231,6 +231,7 @@ internal object PhysicalEditions {
             catch (busy: ArtBusy) {
                 trace.note("Espera", "${busy.provider} · ${busy.waitMs} ms")
                 if (best == null) throw busy
+                transient = busy
                 break
             } catch (error: IOException) {
                 transient = error
@@ -242,6 +243,7 @@ internal object PhysicalEditions {
             if (best == null) best = option
         }
         if (best == null && transient != null) throw transient
+        if (transient != null) best = best?.let { it.copy(archive=it.archive.copy(artChecked=0)) }
         if (failedBacks.isEmpty()) best else null
     }
 
@@ -351,6 +353,11 @@ internal object PhysicalEditions {
 
     private suspend fun read(context: Context, url: HttpUrl, lookup: Lookup?, key: String, id: String? = null): JSONObject {
         val provider = if (id != null) artwork else brain
+        return provider.forUrl(url) { readOnce(context,url,lookup,key,id,provider) }
+    }
+
+    private suspend fun readOnce(context: Context, url: HttpUrl, lookup: Lookup?, key: String,
+        id: String?, provider: ArtRequests): JSONObject {
         val dir = File(context.cacheDir, "disc-editions")
         val saved = File(dir, UUID.nameUUIDFromBytes(url.toString().toByteArray()).toString())
         val cached = if (lookup?.force == true || !saved.isFile) null else try {
@@ -370,7 +377,7 @@ internal object PhysicalEditions {
         val raw: String
         val value: JSONObject
         try {
-            raw = provider.serial {
+            raw = resumeArt(lookup?.trace,key,lookup?.waiting ?: {}) { provider.serial {
                 suspendCancellableCoroutine { waiting ->
                     val call = provider.client.newCall(request)
                     waiting.invokeOnCancellation { call.cancel() }
@@ -392,7 +399,7 @@ internal object PhysicalEditions {
                         }
                     })
                 }
-            }
+            } }
             currentCoroutineContext().ensureActive()
             value = parse(raw,id)
         } catch (cancel: CancellationException) {
@@ -400,7 +407,7 @@ internal object PhysicalEditions {
             throw cancel
         } catch (error: IOException) {
             val reason = if (error is ArtBusy) "${error.provider} · ${error.waitMs} ms" else error.javaClass.simpleName
-            val offline = cached != null && !negative && error !is ArtBusy
+            val offline = cached != null && !negative
             probe.finish("SKIPPED_TRANSIENT · $reason" + if (offline) " · cópia anterior" else "")
             if (offline) return requireNotNull(cached).put("_checked",stamp)
             throw error

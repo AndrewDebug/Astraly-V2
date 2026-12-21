@@ -237,6 +237,7 @@ internal fun discEconomy() = discPower().let { it.first || it.second }
 @Composable
 internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: () -> ObjectPose, modifier: Modifier,
     deck: Boolean = false, onMode: (Boolean) -> Unit = {}, onStatus: (String) -> Unit = {},
+    pages: List<PrintScan> = emptyList(), pageIndex: Int = 0,
     refresh: Int = 0, missingBack: () -> Unit = {}, preview: Map<Panel, Bitmap> = emptyMap(), onTextures: (Set<Panel>) -> Unit = {}, fallback: @Composable () -> Unit) {
     val design = LocalDesign.current
     val options = design.disc
@@ -266,7 +267,9 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val localArt = record?.coverTrack?.let { LocalCovers.current[it] }
     val own = localPrints(record,edition)
     val photos = remember(own,record?.key,edition) { own + edition?.archive?.scans.orEmpty() }
-    val wrap = shape == JewelBox && photos.firstOrNull { "Back" in it.faces }?.faces?.contains("Spine") == true
+    val reverse = photos.firstOrNull { "Back" in it.faces }
+    val wrap = shape == JewelBox && reverse?.personal == false &&
+        ("Spine" in reverse.faces || photos.none { "Spine" in it.faces || "Left" in it.faces || "Right" in it.faces })
     val sources = remember(edition?.pressing?.id,record?.key,record?.cover,record?.print,record?.songs?.firstOrNull()?.id,photos,localArt,deck) {
         fun match(face: String) = photos.firstOrNull { face in it.faces }
         buildMap<Panel,List<String>> {
@@ -325,29 +328,67 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 preview.forEach { (panel,img) -> key(panel) {
                     LaunchedEffect(output,img) { output?.upload(panel,img) }
                 } }
-                val latestMissing by rememberUpdatedState(missingBack)
-                val activePreview by rememberUpdatedState(preview)
-                LaunchedEffect(output,sources,edition?.pressing?.id,preview.keys,refresh) {
-                    val target = output ?: return@LaunchedEffect
-                    Panel.entries.filterNot { it in activePreview }.forEach { target.upload(it,null) }
-                    if (Panel.BACK !in sources) trace?.note("Textura traseira","Sem arte Back · verso ilustrativo")
-                    if (record?.key == "studio:proof" && !deck)
-                        target.upload(Panel.FRONT, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { studioProof() })
-                    // A slow or missing front must never hold up the reverse. All work
-                    // belongs to this edition and is cancelled with its surface.
-                    val slots = Semaphore(2)
-                    for ((face, links) in sources.filterKeys { it !in activePreview }) launch {
-                        slots.withPermit {
-                            val limit = if (small) 480 else if (!deck && (face == Panel.FRONT || face == Panel.BACK)) 1024 else 640
-                            var misses = 0
-                            for (link in links) {
-                                val bitmap = loadPrint(context,link,limit,face,trace,refresh>0) { misses++ } ?: continue
-                                if (isActive && face !in activePreview) target.upload(face, bitmap)
-                                return@withPermit
+                // Only three changing sheet slots. The current sheet never
+                // evicts itself on a swipe or invalidates the case textures.
+                val slots = remember { Semaphore(if (small) 2 else 3) }
+                for (i in pageIndex-1..pageIndex+1) {
+                    val scan = pages.getOrNull(i) ?: continue
+                    val panel = pagePanel(i)
+                    key(panel) {
+                        LaunchedEffect(output,scan,refresh,small) {
+                            val target = output ?: return@LaunchedEffect
+                            target.upload(panel,null)
+                            if (record?.key == "studio:proof") {
+                                target.upload(panel,withContext(Dispatchers.Default) { studioProof(i+1) })
+                                return@LaunchedEffect
                             }
-                            if (face == Panel.BACK && isActive && misses > 0 && misses == links.size)
-                                latestMissing()
+                            val limit = if (small) 640 else 1280
+                            for (uri in listOf(scan.large,scan.original,scan.url).distinct()) {
+                                val image = loadPrint(context,uri,limit,panel,trace,refresh>0,slots) {} ?: continue
+                                if (isActive) target.upload(panel,image)
+                                break
+                            }
                         }
+                    }
+                }
+                var front by remember(sources,edition?.pressing?.id) { mutableStateOf<Bitmap?>(null) }
+                if (!deck && record != null && Panel.BACK !in preview && Panel.BACK !in surfaces) {
+                    LaunchedEffect(output,record,edition,front,small,shape) {
+                        val cover = front
+                        val sheet = withContext(Dispatchers.Default) { readingCopy(record,edition,shape,cover,small) }
+                        output?.upload(Panel.PROOF,sheet)
+                    }
+                }
+                val latestMissing by rememberUpdatedState(missingBack)
+                // Keep a good texture visible on refresh. A different pressing or
+                // a changed photograph invalidates only the affected panel.
+                for (face in Panel.entries.take(Panel.PROOF.ordinal)) key(face) {
+                    if (face in preview) return@key
+                    val links = sources[face].orEmpty()
+                    DisposableEffect(output,edition?.pressing?.id,links) {
+                        val target = output
+                        onDispose { target?.upload(face,null) }
+                    }
+                    LaunchedEffect(output,edition?.pressing?.id,links,refresh) {
+                        val target = output ?: return@LaunchedEffect
+                        if (face == Panel.BACK && links.isEmpty())
+                            trace?.note("Textura traseira","Sem arte Back · verso ilustrativo")
+                        if (record?.key == "studio:proof" && !deck && (face == Panel.FRONT || face == Panel.LEAF)) {
+                            target.upload(face, withContext(Dispatchers.Default) { studioProof(if (face == Panel.LEAF) 1 else 0) })
+                            return@LaunchedEffect
+                        }
+                        val limit = if (small) 480 else if (!deck && (face == Panel.FRONT || face == Panel.BACK)) 1024 else 640
+                        var misses = 0
+                        for (link in links) {
+                            val bitmap = loadPrint(context,link,limit,face,trace,refresh>0,slots) { misses++ } ?: continue
+                            if (isActive) {
+                                if (face == Panel.FRONT) front = bitmap
+                                target.upload(face,bitmap)
+                            }
+                            return@LaunchedEffect
+                        }
+                        if (face == Panel.BACK && isActive && misses>0 && misses==links.size && face !in surfaces)
+                            latestMissing()
                     }
                 }
             }
@@ -366,7 +407,7 @@ private object PrintLoader {
 }
 
 private suspend fun loadPrint(context: Context, link: String, limit: Int, face: Panel,
-    trace: ArtTrace?, refresh: Boolean, missing: () -> Unit): Bitmap? {
+    trace: ArtTrace?, refresh: Boolean, slots: Semaphore, missing: () -> Unit): Bitmap? {
     val remote = link.startsWith("https://coverartarchive.org/")
     val watch = ArtProbe(trace,"Imagem · $face")
     val builder = ImageRequest.Builder(context).data(link).size(limit).scale(coil.size.Scale.FIT)
@@ -377,8 +418,11 @@ private suspend fun loadPrint(context: Context, link: String, limit: Int, face: 
     }
     try {
         val loader = printLoader(context,link)
-        val result = loader.execute(builder.build())
-        if (result is ErrorResult) throw result.throwable
+        val result = resumeArt(trace, "Imagem · $face") {
+            val response = slots.withPermit { loader.execute(builder.build()) }
+            if (response is ErrorResult) throw response.throwable
+            response
+        }
         val source = (result.drawable as? BitmapDrawable)?.bitmap
         if (source == null) {
             watch.finish("SKIPPED_TRANSIENT · sem bitmap")
@@ -397,29 +441,37 @@ private suspend fun loadPrint(context: Context, link: String, limit: Int, face: 
     } catch (cancel: CancellationException) { throw cancel }
     catch (e: Exception) {
         // Never reject an edition for a local decoder failure, GL issue or provider cooldown.
-        if (remote && (watch.missing || e is java.io.InterruptedIOException)) missing()
+        if (remote && watch.missing) missing()
         watch.finish("SKIPPED_TRANSIENT · ${e.javaClass.simpleName}")
         return null
     }
 }
 
 // Original jacket for the empty Studio sample only. Never attached to a catalogue release.
-private fun studioProof(): Bitmap {
-    val sheet = Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
-    val draw = android.graphics.Canvas(sheet)
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    draw.drawColor(0xffE7DDC6.toInt())
-    paint.color = 0xff1E2C31.toInt()
-    paint.textSize = 61f
-    paint.typeface = android.graphics.Typeface.SERIF
-    draw.drawText("Astraly",32f,83f,paint)
-    paint.textSize = 15f
-    draw.drawText("N O S T A L G I A",357f,78f,paint)
-    draw.drawLine(32f,105f,480f,105f,paint)
-    draw.clipRect(32f,124f,480f,480f)
-    for (i in 0..17) {
-        paint.color = android.graphics.Color.rgb(34+i*10,56+i*4,71+i*3)
-        draw.drawCircle(276f+i*3f,370f-i*4f,249f-i*12f,paint)
+internal fun studioProof(sheet: Int = 0): Bitmap {
+    val width = if (sheet == 0) 512 else 1024
+    val proof = Bitmap.createBitmap(width,512,Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(proof)
+    val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    val ground = intArrayOf(0xff222220.toInt(),0xffE1E0D8.toInt(),0xff333D36.toInt(),0xff302B33.toInt())
+    canvas.drawColor(ground[sheet])
+    ink.color = if (sheet==1) 0xff20221E.toInt() else 0xffEAE9E1.toInt()
+    ink.textSize = 16f
+    canvas.drawText("A S T R A L Y     /     N O S T A L G I A",38f,54f,ink)
+    canvas.drawLine(38f,80f,width-38f,80f,ink)
+    ink.typeface = android.graphics.Typeface.SERIF
+    ink.textSize = 72f
+    canvas.drawText(listOf("Nocturne","Ouvir","Colecionar","Criar")[sheet],38f,205f,ink)
+    if (sheet!=0) {
+        ink.textSize = 26f
+        canvas.drawText("Disc Studio    /    $sheet",38f,458f,ink)
     }
-    return sheet
+    val start = if (sheet==0) 40f else 558f
+    for (i in 0..80) {
+        val x = start + 5.2f*i
+        val curve = kotlin.math.sin(i*.076+sheet).toFloat()
+        ink.strokeWidth = 1.5f
+        canvas.drawLine(x, (if(sheet==0) 300f else 239f)+curve*60f,x,425f+curve*28f,ink)
+    }
+    return proof
 }

@@ -231,7 +231,7 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
                         index+=n
                     }
                     TextButton({
-                        draft=draft.copy(pieces=draft.pieces + PrintLayout("Booklet",motif=2))
+                        draft=draft.copy(pieces=draft.pieces + PrintLayout("Booklet",motif=2,palette=6))
                         index=draft.pieces.lastIndex
                     },enabled=draft.pieces.size<39) { Text("+ Página") }
                     TextButton({ shift(-1) },enabled=index>7) { Text("Antes") }
@@ -295,7 +295,7 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
                                 Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(inks.first),Color(inks.second))))
                                     .border(if (n==part.palette) 3.dp else 0.dp,MaterialTheme.colorScheme.onSurface,CircleShape)
                                     .semantics {
-                                        contentDescription = listOf("Terracota","Jade","Amora","Carvão","Marfim","Íris")[n]
+                                        contentDescription = listOf("Terracota","Jade","Amora","Carvão","Marfim","Íris","Papel de noite")[n]
                                         selected = n==part.palette
                                     }
                                     .clickable { update(part.copy(palette=n,lightInk=n!=4)) })
@@ -347,6 +347,6 @@ private fun CreatorObject(design: Jacket, panel: Panel, prints: Map<Panel,Bitmap
                 if (proof!=null) Image(proof.asImageBitmap(),"Molde pessoal",Modifier.fillMaxSize())
             }
         }
-        Text(renderer,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(if(renderer.startsWith("Vista leve")) renderer else "Arraste para girar",style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
