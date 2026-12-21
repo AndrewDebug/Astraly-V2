@@ -362,8 +362,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 val latestMissing by rememberUpdatedState(missingBack)
                 // Keep a good texture visible on refresh. A different pressing or
                 // a changed photograph invalidates only the affected panel.
-                for (face in Panel.entries.take(Panel.PROOF.ordinal)) key(face) {
-                    if (face in preview) return@key
+                for (face in Panel.entries.take(Panel.PROOF.ordinal).filterNot { it in preview }) key(face) {
                     val links = sources[face].orEmpty()
                     DisposableEffect(output,edition?.pressing?.id,links) {
                         val target = output
