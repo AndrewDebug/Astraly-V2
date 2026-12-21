@@ -30,6 +30,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.imageLoader
+import coil.ImageLoader
+import coil.request.SuccessResult
+import coil.request.ErrorResult
+import coil.request.CachePolicy
+import kotlinx.coroutines.CancellationException
 import coil.request.ImageRequest
 import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.delay
@@ -64,6 +69,7 @@ private class DiscWindow(
     private inline fun guarded(action: () -> Unit) {
         if (closed || failed) return
         try { action() }
+        catch (cancel: CancellationException) { throw cancel }
         catch (error: RuntimeException) { fail(error.javaClass.simpleName) }
         catch (_: LinkageError) { fail("API indisponível") }
         catch (_: OutOfMemoryError) { fail("memória") }
@@ -104,7 +110,9 @@ private class DiscWindow(
     fun image(panel: Panel, bitmap: Bitmap?) {
         handler.post { guarded {
             if (bitmap == null) scene?.clear(panel) else {
-                scene?.upload(panel, bitmap)
+                phase = "Textura $panel"
+                checkNotNull(scene).upload(panel, bitmap)
+                phase = "Desenho"
                 onUpload(panel, bitmap)
             }
             request()
@@ -164,12 +172,14 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
         form = value; wrap = folds; window?.shape(value, folds)
     }
     private var announced = false
+    private var generation = 0
     init { isOpaque = false; surfaceTextureListener = this }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         announced = false
+        val epoch = ++generation
         val next = DiscWindow(surface,form,design,dye,motion,{ face, bitmap ->
-            post { if (images[face] === bitmap) loaded(face,true) }
-        }) { reason -> post { failure(reason) } }
+            post { if (generation == epoch && images[face] === bitmap) loaded(face,true) }
+        }) { reason -> post { if (generation == epoch) failure(reason) } }
         next.shape(form,wrap)
         window = next
         next.update(pose)
@@ -187,7 +197,9 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
     }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         val old = window ?: return true
+        generation++
         window = null
+        images.keys.forEach { loaded(it,false) }
         old.close()
         return false
     }
@@ -225,7 +237,7 @@ internal fun discEconomy() = discPower().let { it.first || it.second }
 @Composable
 internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: () -> ObjectPose, modifier: Modifier,
     deck: Boolean = false, onMode: (Boolean) -> Unit = {}, onStatus: (String) -> Unit = {},
-    preview: Map<Panel, Bitmap> = emptyMap(), onTextures: (Set<Panel>) -> Unit = {}, fallback: @Composable () -> Unit) {
+    refresh: Int = 0, missingBack: () -> Unit = {}, preview: Map<Panel, Bitmap> = emptyMap(), onTextures: (Set<Panel>) -> Unit = {}, fallback: @Composable () -> Unit) {
     val design = LocalDesign.current
     val options = design.disc
     val context = LocalContext.current
@@ -247,6 +259,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
         else -> null
     }
     val render = reason == null
+    val trace = remember(record?.key,deck) { if (!deck && record != null) ArtTrace.album(record.key) else null }
     val custom = localPrints(record,edition).firstOrNull { it.designed }
     val shape = custom?.box?.let(::caseForm) ?: edition.geometry(options.box)
     val dye = record?.print?.finish ?: design.detail
@@ -283,13 +296,18 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
             val currentPose by rememberUpdatedState(pose)
             LaunchedEffect(chip,reason) {
                 onMode(ready)
-                onStatus(reason ?: chip?.let { "3D · $it" } ?: "Preparando 3D…")
+                val status = reason ?: chip?.let { "3D · $it" } ?: "Preparando 3D…"
+                onStatus(status)
+                trace?.note("Renderizador",status)
+                if (reason != null) trace?.note("Textura traseira","Sem textura · $reason")
             }
             if (!ready) fallback()
             if (render) {
                 var output by remember { mutableStateOf<AlbumSurface?>(null) }
                 AndroidView(modifier = Modifier.fillMaxSize(),
                     factory = { owner -> AlbumSurface(owner,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,motion,{ panel,loaded ->
+                        if (panel == Panel.BACK) trace?.note("Textura traseira",
+                            if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
                         surfaces = if (loaded) surfaces+panel else surfaces-panel
                     },{ fault = it },{ chip = it }).also { output = it } })
                 LaunchedEffect(output) {
@@ -307,10 +325,12 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 preview.forEach { (panel,img) -> key(panel) {
                     LaunchedEffect(output,img) { output?.upload(panel,img) }
                 } }
+                val latestMissing by rememberUpdatedState(missingBack)
                 val activePreview by rememberUpdatedState(preview)
-                LaunchedEffect(output,sources,edition?.pressing?.id,preview.keys) {
+                LaunchedEffect(output,sources,edition?.pressing?.id,preview.keys,refresh) {
                     val target = output ?: return@LaunchedEffect
                     Panel.entries.filterNot { it in activePreview }.forEach { target.upload(it,null) }
+                    if (Panel.BACK !in sources) trace?.note("Textura traseira","Sem arte Back · verso ilustrativo")
                     if (record?.key == "studio:proof" && !deck)
                         target.upload(Panel.FRONT, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { studioProof() })
                     // A slow or missing front must never hold up the reverse. All work
@@ -319,19 +339,67 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                     for ((face, links) in sources.filterKeys { it !in activePreview }) launch {
                         slots.withPermit {
                             val limit = if (small) 480 else if (!deck && (face == Panel.FRONT || face == Panel.BACK)) 1024 else 640
+                            var misses = 0
                             for (link in links) {
-                                val request = ImageRequest.Builder(context).data(link).size(limit)
-                                    .scale(coil.size.Scale.FIT).allowHardware(false)
-                                    .bitmapConfig(Bitmap.Config.ARGB_8888).build()
-                                val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: continue
+                                val bitmap = loadPrint(context,link,limit,face,trace,refresh>0) { misses++ } ?: continue
                                 if (isActive && face !in activePreview) target.upload(face, bitmap)
-                                break
+                                return@withPermit
                             }
+                            if (face == Panel.BACK && isActive && misses > 0 && misses == links.size)
+                                latestMissing()
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// Reuse Coil's caches and decoders. Only public archive URLs use the archive transport.
+internal fun printLoader(context: Context, url: String): ImageLoader =
+    if (url.startsWith("https://coverartarchive.org/")) PrintLoader.get(context) else context.imageLoader
+
+private object PrintLoader {
+    private var loader: ImageLoader? = null
+    @Synchronized fun get(context: Context): ImageLoader = loader ?: context.applicationContext.imageLoader
+        .newBuilder().callFactory(PhysicalEditions.artwork.client).build().also { loader=it }
+}
+
+private suspend fun loadPrint(context: Context, link: String, limit: Int, face: Panel,
+    trace: ArtTrace?, refresh: Boolean, missing: () -> Unit): Bitmap? {
+    val remote = link.startsWith("https://coverartarchive.org/")
+    val watch = ArtProbe(trace,"Imagem · $face")
+    val builder = ImageRequest.Builder(context).data(link).size(limit).scale(coil.size.Scale.FIT)
+        .allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888)
+    if (remote) {
+        builder.tag(ArtProbe::class.java,watch)
+        if (refresh) builder.memoryCachePolicy(CachePolicy.WRITE_ONLY).diskCachePolicy(CachePolicy.WRITE_ONLY)
+    }
+    try {
+        val loader = printLoader(context,link)
+        val result = loader.execute(builder.build())
+        if (result is ErrorResult) throw result.throwable
+        val source = (result.drawable as? BitmapDrawable)?.bitmap
+        if (source == null) {
+            watch.finish("SKIPPED_TRANSIENT · sem bitmap")
+            return null
+        }
+        val bitmap = if (source.config == Bitmap.Config.ARGB_8888) source else withContext(Dispatchers.Default) {
+            requireNotNull(source.copy(Bitmap.Config.ARGB_8888,false))
+        }
+        val origin = (result as SuccessResult).dataSource
+        val state = when (origin) {
+            coil.decode.DataSource.NETWORK -> "MISS"
+            else -> if (remote) "HIT_POS" else "local / cache"
+        }
+        watch.finish("$state · $origin · ${bitmap.width} × ${bitmap.height} · ${bitmap.config}")
+        return bitmap
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (e: Exception) {
+        // Never reject an edition for a local decoder failure, GL issue or provider cooldown.
+        if (remote && (watch.missing || e is java.io.InterruptedIOException)) missing()
+        watch.finish("SKIPPED_TRANSIENT · ${e.javaClass.simpleName}")
+        return null
     }
 }
 

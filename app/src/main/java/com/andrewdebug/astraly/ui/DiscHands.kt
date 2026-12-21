@@ -138,7 +138,9 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
     val preview = desk.inspect != null
     val tick = mechanicalClick()
     var run by remember { mutableIntStateOf(0) }
-    val lookup = locatePressing(desk,record,vault,!preview,run)
+    var failedBacks by remember(record.key,run) { mutableStateOf(emptySet<String>()) }
+    var reload by remember(record.key) { mutableStateOf<Pair<String,Int>?>(null) }
+    val lookup = locatePressing(desk,record,vault,!preview,run,failedBacks) { reload = it to run }
     val my = record.key in vault.personal && !preview
     val project = vault.jackets[record.key]
     val albumTitle = if (my) project?.title else edition?.pressing?.name
@@ -146,7 +148,12 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
         horizontalAlignment=Alignment.CenterHorizontally) {
         if (preview) TextButton(desk::back) { Text("Sair da consulta desta tiragem") }
-        HandleAlbum(record,edition,scans) { desk.go(DiscPage.BOOK,record) }
+        HandleAlbum(record,edition,scans,
+            refresh=reload?.takeIf { it.first==edition?.pressing?.id }?.second ?: 0,
+            missingBack={
+                if (!preview && edition != null && record.key in vault.automatic && own.isEmpty())
+                    failedBacks = failedBacks + edition.pressing.id
+            }) { desk.go(DiscPage.BOOK,record) }
         Column(Modifier.fillMaxWidth().padding(horizontal=19.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -181,6 +188,8 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                     copy(personal=if (my) personal-record.key else personal+record.key)
                 } }) { Text(if(my) "Ver original" else "Usar minha edição") }
             }
+            if (!preview && record.reference() != null)
+                ArtReport(record,edition,my || own.isNotEmpty()) { run++ }
             if (!my && !preview) PhotoDrawer(desk,record,edition)
             if (desk.inspect == null) {
                 AlbumLine("${record.songs.size} faixas   ·   ${record.subtitle}", tracks) { tracks = !tracks }
@@ -213,7 +222,7 @@ internal fun AlbumLine(text: String, open: Boolean, action: () -> Unit) {
 
 @Composable
 internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<PrintScan>,
-    compact: Boolean = false, booklet: () -> Unit) {
+    compact: Boolean = false, refresh: Int = 0, missingBack: () -> Unit = {}, booklet: () -> Unit) {
     val d = LocalDesign.current.disc
     val motion = discTime(820)
     val tick = mechanicalClick()
@@ -292,7 +301,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             }
             .clickable(onClickLabel=title, onClick=tap)
             .semantics { contentDescription = "${record.title}, ${faceLabels[focus]}. $title" },
-            onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
+            refresh = refresh, missingBack = missingBack, onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
             FlatAlbum(record,edition,shape,scans,pose())
         }
     }

@@ -157,7 +157,7 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                 },Alignment.Center) {
                     if (failed < urls.size) {
                         val model = remember(failed) { ImageRequest.Builder(context).data(urls[failed]).size(2048).scale(coil.size.Scale.FIT).build() }
-                        SubcomposeAsyncImage(model,scan.label(),Modifier.fillMaxSize().graphicsLayer {
+                        SubcomposeAsyncImage(model,scan.label(),printLoader(context,urls[failed]),Modifier.fillMaxSize().graphicsLayer {
                             scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
                         },contentScale = ContentScale.Fit, loading = { Box(Modifier.fillMaxSize(),Alignment.Center) { CircularProgressIndicator() } },
                             onError = { failed++ })

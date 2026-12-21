@@ -95,7 +95,8 @@ internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
     val candidates = remember(scan) { listOf(scan.url, scan.large, scan.original).distinct() }
     var index by remember(scan) { mutableIntStateOf(0) }
     if (index < candidates.size) {
-        coil.compose.SubcomposeAsyncImage(candidates[index], scan.label(), modifier,
+        coil.compose.SubcomposeAsyncImage(candidates[index], scan.label(),
+            printLoader(LocalContext.current,candidates[index]), modifier,
             contentScale = ContentScale.Fit, loading = { PaperStock(Modifier.fillMaxSize()) }, onError = { index++ })
     } else Box(modifier, Alignment.Center) {
         PaperStock(Modifier.matchParentSize())

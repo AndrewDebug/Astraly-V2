@@ -3,8 +3,6 @@ package com.andrewdebug.astraly.data
 import android.content.Context
 import android.os.SystemClock
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
@@ -14,7 +12,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.Serializable
-import java.util.concurrent.TimeUnit
+import org.json.JSONException
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
@@ -47,17 +45,18 @@ internal data class SleeveArchive(
     val matches: Boolean, val scans: List<PrintScan>, val media: List<Medium> = emptyList(),
     val labels: List<String> = emptyList(), val credits: List<String> = emptyList(),
     val genres: List<String> = emptyList(), val date: String = "", val group: String = "",
-    val unavailable: Boolean = false, val packaging: String = "", val barcode: String = ""
+    val unavailable: Boolean = false, val packaging: String = "", val barcode: String = "",
+    val detailsPending: Boolean = false, val artChecked: Long = 0
 )
 
 // Metadata only. The transport, credentials and caches for playable media are never used.
 internal object PhysicalEditions {
     private const val releases = "https://musicbrainz.org/ws/2/release"
-    private val client by lazy {
-        OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
-    }
-    private val lock = Mutex()
-    private var nextCall = 0L
+    private val brain = ArtRequests(false)
+    internal val artwork = ArtRequests(true)
+    const val NEGATIVE_TTL = 12*60*60*1000L
+    private const val AGENT = "Astraly/0.0.6 (https://github.com/AndrewDebug/Astraly-V2)"
+    internal class Lookup(val trace: ArtTrace, val force: Boolean = false)
     private val validId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val marks = Regex("\\p{M}+")
     private val punctuation = Regex("[^\\p{L}\\p{N}]+")
@@ -109,14 +108,14 @@ internal object PhysicalEditions {
             optJSONObject("release-group")?.field("primary-type").orEmpty())
     }
 
-    private suspend fun query(context: Context, type: String, term: String, offset: Int, count: Int) =
+    private suspend fun query(context: Context, type: String, term: String, offset: Int, count: Int, lookup: Lookup?) =
         read(context,"https://musicbrainz.org/ws/2/$type/".toHttpUrl().newBuilder()
             .addQueryParameter("fmt","json").addQueryParameter("query",term)
-            .addQueryParameter("limit",count.toString()).addQueryParameter("offset",offset.toString()).build())
+            .addQueryParameter("limit",count.toString()).addQueryParameter("offset",offset.toString()).build(), lookup, "MusicBrainz · $type · $offset")
 
     // A recording search can return only a handful of nested releases, often digital.
     // Use it to establish a release group. Look up the physical pressings separately.
-    private suspend fun groupsFor(context: Context, song: Track): List<Pair<String,String>> {
+    private suspend fun groupsFor(context: Context, song: Track, lookup: Lookup?): List<Pair<String,String>> {
         val artist = song.artist.removeSuffix(" - Topic").key()
         val track = song.title.trackKey().removePrefix("$artist ")
         if (track.isBlank() || artist.isBlank()) return emptyList()
@@ -127,7 +126,7 @@ internal object PhysicalEditions {
             add("$base AND primarytype:album AND format:cd AND status:official")
         }
         for (term in terms) {
-            val results = query(context,"recording",term,0,36).objects("recordings")
+            val results = query(context,"recording",term,0,36,lookup).objects("recordings")
                 .filter { it.sameTrack(song) }
                 .flatMap { it.objects("releases") }
                 .filter { it.field("status").equals("Official",true) }
@@ -144,12 +143,12 @@ internal object PhysicalEditions {
         return emptyList()
     }
 
-    suspend fun search(context: Context, song: Track, offset: Int = 0, barcode: String = ""): Pair<List<Pressing>, Boolean> = withContext(Dispatchers.IO) {
+    suspend fun search(context: Context, song: Track, offset: Int = 0, barcode: String = "", lookup: Lookup? = null): Pair<List<Pressing>, Boolean> = withContext(Dispatchers.IO) {
         val album = song.album?.baseTitle().orEmpty()
         val artist = song.artist.removeSuffix(" - Topic").key()
         val code = barcode.takeIf { it.matches(Regex("[0-9]{8,14}")) }
         if (artist.isBlank() && code == null) return@withContext emptyList<Pressing>() to false
-        val groups = if (code == null && album.isBlank()) groupsFor(context,song) else emptyList()
+        val groups = if (code == null && album.isBlank()) groupsFor(context,song,lookup) else emptyList()
         if (code == null && album.isBlank() && groups.isEmpty()) return@withContext emptyList<Pressing>() to false
         val clause = when {
             code != null -> "barcode:$code"
@@ -157,7 +156,7 @@ internal object PhysicalEditions {
             else -> "release:\"$album\" AND artist:\"$artist\""
         }
         val formats = " AND (format:CD OR format:DVD OR format:\"DVD-Video\" OR format:\"DVD-Audio\" OR format:\"Enhanced CD\" OR format:SACD)"
-        val json = query(context,"release",if (code != null) clause else clause + formats,offset,60)
+        val json = query(context,"release",if (code != null) clause else clause + formats,offset,60,lookup)
         val expected = song.album.orEmpty().key()
         val found = json.objects("releases").mapNotNull { entry ->
             val item = entry.pressing() ?: return@mapNotNull null
@@ -169,76 +168,96 @@ internal object PhysicalEditions {
         found to (offset + 60 < json.optInt("count"))
     }
 
-    suspend fun discover(context: Context, record: DiscRecord): DiscEdition? = withContext(Dispatchers.IO) {
+    suspend fun discover(context: Context, record: DiscRecord, lookup: Lookup,
+        failedBacks: Set<String> = emptySet()): DiscEdition? = withContext(Dispatchers.IO) {
         val song = record.reference() ?: return@withContext null
+        val trace = lookup.trace
+        trace.note("Consulta","${song.artist} · ${song.album ?: "pela faixa " + song.title}")
         val candidates = if (song.album.isNullOrBlank()) emptyList()
-            else search(context,song).first.filter { it.official && it.groupId.matches(validId) }
-        // A release titled "Load" also exists in the single group "Mama Said".
-        // Rank album groups by their own names before resolving a pressing.
+            else search(context,song,lookup=lookup).first.filter { it.official && it.groupId.matches(validId) }
+        // Some singles share an album's release title. The group itself must match.
         val albums = candidates.filter { it.groupType == "Album" && it.groupTitle.baseTitle() == song.album?.baseTitle() }
         val groups = when {
             albums.isNotEmpty() -> albums.map { it.groupId }.distinct()
-            candidates.isEmpty() -> groupsFor(context,song).map { it.first }
+            candidates.isEmpty() -> groupsFor(context,song,lookup).map { it.first }
             else -> candidates.filter { it.groupTitle.baseTitle() == song.album?.baseTitle() }.map { it.groupId }.distinct()
         }
-        if (groups.size != 1) return@withContext null // ambiguous album: ask the listener
-        val group = groups.first()
+        trace.note("releaseGroupId",groups.joinToString().ifEmpty { "Não identificado" })
+        val group = groups.singleOrNull() ?: return@withContext null
         val artist = song.artist.removeSuffix(" - Topic").key()
         val expected = (song.title+" "+song.album.orEmpty()).tags()
-        val ranked = linkedMapOf<String,Int>()
-        val candidatesById = candidates.filter { it.groupId == group }.associateBy { it.id }.toMutableMap()
+        val ranked = mutableListOf<Pair<Pressing,Int>>()
         var offset = 0
+        var total = 0
+        var backs = 0
+        val passed = IntArray(5)
+        val fields = listOf("id","title","media[].format","artist-credit[].name / artist.name","status Official")
         do {
-            val batch = try {
-                read(context,"$releases?release-group=$group&status=official&inc=media+artist-credits&limit=80&offset=$offset&fmt=json".toHttpUrl())
-            } catch (error: IOException) {
-                if (candidatesById.isEmpty() || error is Busy) throw error
-                break
-            }
-            for (row in batch.objects("releases")) {
+            val batch = read(context, "$releases?release-group=$group&limit=100&fmt=json&inc=media+artist-credits&offset=$offset".toHttpUrl(),
+                lookup, "MusicBrainz · grupo · $offset")
+            val rows = batch.objects("releases")
+            for (row in rows) {
+                total++
+                val art = row.optJSONObject("cover-art-archive")
+                val back = art?.optBoolean("back") == true
+                if (back) backs++
+                val credit = row.credit(artist)
+                val checks = booleanArrayOf(validId.matches(row.field("id")),row.field("title").isNotBlank(),
+                    row.discs().isNotEmpty(),credit,row.field("status").equals("Official",true))
+                checks.forEachIndexed { i, ok -> if (ok) passed[i]++ }
                 val p = row.pressing(group) ?: continue
-                if (!p.official || !row.credit(artist)) continue
-                val art = row.optJSONObject("cover-art-archive") ?: continue
-                candidatesById[p.id] = p
-                ranked[p.id] = (if (art.optBoolean("back")) 1000 else 0) +
-                    (if (art.optBoolean("front")) 35 else 0) + art.optInt("count").coerceIn(0,30)
+                if (!credit || !p.official || art?.optBoolean("artwork") != true) continue
+                val tags = (p.name+" "+p.note).tags()
+                if (!expected.containsAll(tags) || !tags.containsAll(song.album.orEmpty().tags())) continue
+                if (!song.album.isNullOrBlank() && song.album.baseTitle() != p.name.baseTitle()) continue
+                val score = (if (back) 1000 else 0) + (if (art.optBoolean("front")) 35 else 0) +
+                    art.optInt("count").coerceIn(0,30) +
+                    (if (p.year == record.year && p.year.isNotBlank()) 12 else 0) +
+                    (if (p.tracks == record.songs.size && record.ordered) 25 else 0)
+                ranked += p to score
             }
-            offset += 80
-        } while (offset < minOf(160, batch.optInt("release-count")) && ranked.values.none { it >= 1000 })
-        val ordered = candidatesById.values.filter {
-            val tags = (it.name+" "+it.note).tags()
-            tags.all { tag -> tag in expected } &&
-                (song.album.isNullOrBlank() || song.album.baseTitle() == it.name.baseTitle())
-        }.sortedWith(compareByDescending<Pressing> {
-            (ranked[it.id] ?: 0) + (if (it.year == record.year && it.year.isNotBlank()) 12 else 0) +
-                (if (it.tracks == record.songs.size && record.ordered) 25 else 0)
-        }.thenBy { it.year.ifEmpty { "9999" } })
+            trace.note("Edições", "$total de ${batch.optInt("release-count",total)} · $backs com back · ${ranked.size} compatíveis com arte")
+            trace.note("pressing() / credit()", fields.mapIndexed { i,f -> "$f   ✓ ${passed[i]}   × ${total-passed[i]}" }.joinToString("\n"))
+            offset += rows.size
+        } while (rows.isNotEmpty() && offset < minOf(300,batch.optInt("release-count")) && ranked.none { it.second >= 1000 })
+        val ordered = ranked.sortedWith(compareByDescending<Pair<Pressing,Int>> { it.second }
+            .thenBy { it.first.year.ifEmpty { "9999" } }).distinctBy { it.first.id }
         var best: DiscEdition? = null
-        for (p in ordered.take(4)) {
-            val archive = try { open(context,p,record) } catch (error: IOException) {
-                if (error is Busy) throw error
+        var transient: IOException? = null
+        for ((p,_) in ordered.take(15)) {
+            ensureActive()
+            if (p.id in failedBacks) continue
+            val archive = try { art(context,p,lookup) }
+            catch (busy: ArtBusy) {
+                trace.note("Espera", "${busy.provider} · ${busy.waitMs} ms")
+                if (best == null) throw busy
+                break
+            } catch (error: IOException) {
+                transient = error
                 continue
             }
-            if (archive.unavailable) throw IOException("Arquivo ocupado")
-            if (!archive.matches || archive.scans.isEmpty()) continue
+            if (archive.scans.isEmpty()) continue
             val option = DiscEdition(p,archive)
             if (archive.scans.any { "Back" in it.faces }) return@withContext option
             if (best == null) best = option
         }
-        best
+        if (best == null && transient != null) throw transient
+        if (failedBacks.isEmpty()) best else null
     }
 
-    suspend fun open(context: Context, edition: Pressing, record: DiscRecord, refreshArt: Boolean = false): SleeveArchive = withContext(Dispatchers.IO) {
+    // The release manifest is independently displayable, even when track verification is offline.
+    suspend fun details(context: Context, edition: Pressing, record: DiscRecord, art: SleeveArchive,
+        lookup: Lookup): SleeveArchive = withContext(Dispatchers.IO) {
         require(edition.id.matches(validId))
         val include = "recordings+artist-credits+release-groups+labels+genres+artist-rels+place-rels+url-rels+recording-level-rels"
-        val release = read(context, "$releases/${edition.id}?inc=$include&fmt=json".toHttpUrl())
+        val release = read(context, "$releases/${edition.id}?inc=$include&fmt=json".toHttpUrl(),lookup,"MusicBrainz · detalhes")
         if (release.field("id") != edition.id || release.field("title").key() != edition.name.key())
-            return@withContext SleeveArchive(false, emptyList())
+            return@withContext art
         val group = release.optJSONObject("release-group")
         val note = release.field("disambiguation")
         val actual = (edition.name + " " + note + " " + group?.optJSONArray("secondary-types").toString().orEmpty()).tags()
         val songs = record.songs
-        val song = record.reference() ?: return@withContext SleeveArchive(false, emptyList())
+        val song = record.reference() ?: return@withContext art
         val expected = (song.album.orEmpty() + " " + song.title).tags()
         val compatible = (song.album.isNullOrBlank() || song.album.baseTitle() == edition.name.baseTitle()) &&
             (edition.groupId.isBlank() || group?.field("id") == edition.groupId) &&
@@ -256,8 +275,8 @@ internal object PhysicalEditions {
                         recording.field("id"), match?.id, recording.credits(), links)
                 })
         }
-        // A labelled alternate may be inspected, but only a recording-compatible
-        // release can supply the artwork for playback or the virtual shelf.
+        // A release-group suggestion supplies artwork only. Track mapping and manual
+        // adoption still require confirmation against the actual recordings.
         val tracks = media.flatMap { it.tracks }
         val matched = tracks.mapNotNull { it.playableId }.distinct()
         val verified = compatible && if (songs.size == 1) song.id in matched
@@ -269,13 +288,17 @@ internal object PhysicalEditions {
         }
         val genres = (release.objects("genres") + group?.objects("genres").orEmpty())
             .filter { it.optInt("count") > 0 }.map { it.field("name") }.distinct()
+        art.copy(matches=verified,media=media,labels=labels,credits=release.credits(),genres=genres,
+            date=release.field("date"),group=group?.field("title").orEmpty(),packaging=release.field("packaging"),
+            barcode=release.field("barcode"),detailsPending=false)
+    }
+
+    suspend fun art(context: Context, edition: Pressing, lookup: Lookup): SleeveArchive = withContext(Dispatchers.IO) {
+        require(edition.id.matches(validId))
         val archive = "https://coverartarchive.org/release/${edition.id}"
-        val art = try { read(context, archive.toHttpUrl(), archive = true, refresh = refreshArt) }
-            catch (_: IOException) { null }
-        val validated = art?.takeIf {
-            it.field("release").trimEnd('/').substringAfterLast('/') == edition.id
-        }
-        val scans = validated?.objects("images").orEmpty().mapNotNull { photo ->
+        val key = "CAA · ${edition.id}"
+        val art = read(context,archive.toHttpUrl(),lookup,key,edition.id)
+        val scans = art.objects("images").mapNotNull { photo ->
             val id = photo.field("id").toLongOrNull() ?: return@mapNotNull null
             if (!photo.optBoolean("approved")) return@mapNotNull null
             val tags = photo.optJSONArray("types")
@@ -294,7 +317,7 @@ internal object PhysicalEditions {
                 }
             }.toList()
             fun asset(value: String): String? {
-                val candidate = runCatching { value.toHttpUrl() }.getOrNull() ?: return null
+                val candidate = try { value.toHttpUrl() } catch (_: IllegalArgumentException) { return null }
                 val path = candidate.pathSegments
                 if (candidate.host != "coverartarchive.org" || path.size != 3 ||
                     path[0] != "release" || path[1] != edition.id ||
@@ -309,70 +332,95 @@ internal object PhysicalEditions {
                 .find(caption)?.groupValues?.get(1)?.toIntOrNull()
             PrintScan(faces, thumb ?: high ?: original, high ?: original, caption, original, discNumber = number)
         }
-        SleeveArchive(verified, scans, media, labels, release.credits(), genres,
-            release.field("date"), group?.field("title").orEmpty(), art == null || (validated == null && art.has("release")), release.field("packaging"), release.field("barcode"))
+        lookup.trace.note("Artes · ${edition.id}",scans.flatMap { it.faces }.distinct().joinToString().ifEmpty { "Nenhuma aprovada" })
+        SleeveArchive(false,scans,detailsPending=true,artChecked=art.optLong("_checked",System.currentTimeMillis()))
     }
 
-    // One in-flight lookup. Metadata remains usable offline; Coil handles image caching.
-    private class Busy(val cooldown: Long) : IOException()
-    private suspend fun read(context: Context, url: HttpUrl, archive: Boolean = false, refresh: Boolean = false): JSONObject {
-        repeat(3) { n ->
-            try { return retrieve(context, url, archive, refresh) }
-            catch (e: Busy) {
-                if (n == 2 || e.cooldown > 15000L) throw e
-                delay(maxOf(e.cooldown, 2400L shl n))
-            }
-        }
-        throw IOException()
+    private const val JSON_LIMIT = 3L*1024*1024
+    private fun parse(raw: String, id: String?): JSONObject {
+        val obj = try { JSONObject(raw) } catch (bad: JSONException) { throw IOException("JSON inválido",bad) }
+        if (id != null && (obj.field("release").trimEnd('/').substringAfterLast('/') != id ||
+            obj.optJSONArray("images") == null)) throw IOException("Manifesto incompatível")
+        return obj
     }
-    private suspend fun retrieve(context: Context, url: HttpUrl, archive: Boolean = false, refresh: Boolean = false): JSONObject = lock.withLock {
+
+    private fun JSONObject.hasBack() = objects("images").any {
+        it.optBoolean("approved") && (it.optBoolean("back") ||
+            it.optJSONArray("types")?.let { a -> (0 until a.length()).any { i -> a.optString(i)=="Back" } } == true)
+    }
+
+    private suspend fun read(context: Context, url: HttpUrl, lookup: Lookup?, key: String, id: String? = null): JSONObject {
+        val provider = if (id != null) artwork else brain
         val dir = File(context.cacheDir, "disc-editions")
         val saved = File(dir, UUID.nameUUIDFromBytes(url.toString().toByteArray()).toString())
-        val cached = runCatching { JSONObject(saved.readText()) }.getOrNull()
-        if (!refresh && cached != null && System.currentTimeMillis() - saved.lastModified() in 0..604800000L)
-            return@withLock cached
-        val wait = nextCall - SystemClock.elapsedRealtime()
-        if (wait > 15000L) return@withLock cached ?: throw Busy(wait)
-        delay(wait.coerceAtLeast(0L))
-        val request = Request.Builder().url(url).header("Accept", "application/json")
-            .header("User-Agent", "Astraly/0.0.6 ( https://github.com/AndrewDebug/Astraly-V2 )").build()
-        nextCall = SystemClock.elapsedRealtime() + 1100L
-        val raw = try {
-            suspendCancellableCoroutine<String> { waiting ->
-                val call = client.newCall(request)
-                waiting.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) = waiting.resumeWithException(e)
-                    override fun onResponse(call: Call, response: Response) {
-                        val result = runCatching {
-                            response.use {
-                                if (archive && it.code == 404) return@use """{"images":[]}"""
-                                if (it.code == 503 || it.code == 429) throw Busy(
-                                    (it.header("Retry-After")?.toLongOrNull() ?: 5L).coerceIn(2,86400)*1000L)
-                                if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
-                                val body = it.body ?: throw IOException()
-                                if (body.source().request(3L * 1024 * 1024)) throw IOException()
-                                body.string()
-                            }
+        val cached = if (lookup?.force == true || !saved.isFile) null else try {
+            parse(saved.readText(),id)
+        } catch (_: IOException) { null }
+        val negative = id != null && cached != null && !cached.hasBack()
+        val ttl = if (negative) NEGATIVE_TTL else 604800000L
+        val stamp = saved.lastModified()
+        if (cached != null && System.currentTimeMillis() - stamp in 0 until ttl) {
+            val status = if (negative) "HIT_NEG" else "HIT_POS"
+            lookup?.trace?.note(key,"$status · ${saved.length()} B · ${cached.optString("_status","200")} no cache")
+            return cached.put("_checked",stamp)
+        }
+        val probe = ArtProbe(lookup?.trace,key)
+        val request = Request.Builder().url(url).header("Accept","application/json").header("User-Agent",AGENT)
+            .tag(ArtProbe::class.java,probe).build()
+        val raw: String
+        val value: JSONObject
+        try {
+            raw = provider.serial {
+                suspendCancellableCoroutine { waiting ->
+                    val call = provider.client.newCall(request)
+                    waiting.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) = waiting.resumeWithException(e)
+                        override fun onResponse(call: Call, response: Response) {
+                            try {
+                                val text = response.use {
+                                    if (id != null && it.code == 404)
+                                        return@use """{"release":"$id","images":[],"_status":404}"""
+                                    if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                                    val body = it.body ?: throw IOException("Sem conteúdo")
+                                    if (body.source().request(JSON_LIMIT+1)) throw IOException("JSON acima de 3 MiB")
+                                    body.string()
+                                }
+                                waiting.resumeWith(Result.success(text))
+                            } catch (cancel: CancellationException) { waiting.cancel(cancel) }
+                            catch (error: Exception) { waiting.resumeWithException(error) }
                         }
-                        waiting.resumeWith(result)
-                    }
-                })
+                    })
+                }
             }
-        } catch (e: IOException) {
-            if (e is Busy) nextCall = SystemClock.elapsedRealtime() + e.cooldown
-            return@withLock cached ?: throw e
+            currentCoroutineContext().ensureActive()
+            value = parse(raw,id)
+        } catch (cancel: CancellationException) {
+            probe.finish("SKIPPED_TRANSIENT · cancelada")
+            throw cancel
+        } catch (error: IOException) {
+            val reason = if (error is ArtBusy) "${error.provider} · ${error.waitMs} ms" else error.javaClass.simpleName
+            val offline = cached != null && !negative && error !is ArtBusy
+            probe.finish("SKIPPED_TRANSIENT · $reason" + if (offline) " · cópia anterior" else "")
+            if (offline) return requireNotNull(cached).put("_checked",stamp)
+            throw error
         }
-        val value = JSONObject(raw)
-        runCatching {
+        probe.finish("MISS")
+        currentCoroutineContext().ensureActive()
+        try {
             dir.mkdirs()
-            saved.writeText(raw)
+            val tmp = File.createTempFile("art-",".part",dir)
+            try {
+                tmp.writeText(raw)
+                currentCoroutineContext().ensureActive()
+                tmp.renameTo(saved)
+            } finally { tmp.delete() }
             var bytes = 0L
-            dir.listFiles()?.sortedByDescending { it.lastModified() }?.forEachIndexed { i, f ->
+            dir.listFiles()?.filterNot { it.name.endsWith(".part") }?.sortedByDescending { it.lastModified() }?.forEachIndexed { i,f ->
                 bytes += f.length()
-                if (i >= 112 || bytes > 20L * 1024 * 1024) f.delete()
+                if (i >= 112 || bytes > 20L*1024*1024) f.delete()
             }
-        }
-        value
+        } catch (_: IOException) { lookup?.trace?.note("Armazenamento","Sem espaço para o cache ou erro de gravação") }
+        return value
     }
 }

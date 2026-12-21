@@ -78,24 +78,32 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
         failed = false
         busy = true
         try {
+            val lookup = PhysicalEditions.Lookup(ArtTrace.album(record.key),retry > 0)
             if (selected != null) {
                 val previous = archive
                 if (previous == null || previous.unavailable || retry > 0) {
-                    val fresh = PhysicalEditions.open(context, selected, record, refreshArt = retry > 0)
+                    val fresh = PhysicalEditions.art(context,selected,lookup)
                     if (previous != null && previous.scans.isNotEmpty() && fresh.scans.isEmpty()) {
                         failed = true // Offline or archive unavailable. Keep the last known photos.
                     } else {
-                        archive = fresh
-                        if (previous != null && fresh.matches && !fresh.unavailable && fresh != previous) {
-                            desk.model.collectDisc {
-                                if (selections[record.key]?.pressing?.id != selected.id) this
-                                else copy(selections = selections + (record.key to DiscEdition(selected, fresh)))
-                            }
-                        }
+                        archive = if (previous == null) fresh else previous.copy(
+                            scans=fresh.scans,artChecked=fresh.artChecked,detailsPending=true,unavailable=false)
                     }
                 }
+                val ready = archive
+                if (ready != null && ready.detailsPending) {
+                    try {
+                        archive = PhysicalEditions.details(context,selected,record,ready,lookup)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) { lookup.trace.note("Detalhes pendentes",error.javaClass.simpleName) }
+                }
+                val updated = archive
+                if (previous != null && updated != null && updated != previous && updated.matches) desk.model.collectDisc {
+                    if (selections[record.key]?.pressing?.id != selected.id) this
+                    else copy(selections=selections+(record.key to DiscEdition(selected,updated)))
+                }
             } else {
-                val (page, hasNext) = PhysicalEditions.search(context, reference, offset, barcode)
+                val (page, hasNext) = PhysicalEditions.search(context, reference, offset, barcode,lookup)
                 editions = (editions + page).distinctBy { it.id }
                 more = hasNext
             }
@@ -181,7 +189,8 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                 if (book != null) {
                     item {
                         val chosen = preferred?.pressing?.id == selected.id && record.key !in vault.automatic && record.key !in vault.personal
-                        Text(if (book.matches) "Faixas compatíveis encontradas. Confira a tiragem antes de escolher."
+                        Text(if (book.detailsPending) "Artes da tiragem. Detalhes das faixas pendentes."
+                            else if (book.matches) "Faixas compatíveis encontradas. Confira a tiragem antes de escolher."
                             else "Edição alternativa ou gravação não confirmada. As imagens abaixo pertencem apenas a esta tiragem.")
                         val backIndex = book.scans.indexOfFirst { "Back" in it.faces }
                         Strip {
@@ -303,7 +312,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
         Box(Modifier.fillMaxSize().clipToBounds().then(panGesture).pointerInput(scan) {
             detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; pan = Offset.Zero })
         }) {
-            SubcomposeAsyncImage(scan.large, scan.label(), contentScale = ContentScale.Fit,
+            SubcomposeAsyncImage(scan.large, scan.label(), printLoader(LocalContext.current,scan.large), contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     if (motion) {
                         val d = pager.currentPage - i + pager.currentPageOffsetFraction
