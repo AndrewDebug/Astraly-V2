@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 // Frame requests coalesce when the GPU is busy. There is no idle render loop.
 private class DiscWindow(
     private val target: SurfaceTexture, private var form: CaseGeometry,
-    private val design: StudioDesign, private val dye: Int, private val motion: Boolean, private val onFailure: (String) -> Unit
+    private val design: StudioDesign, private val dye: Int, private val motion: Boolean, private val onUpload: (Panel, Bitmap) -> Unit, private val onFailure: (String) -> Unit
 ) {
     private val thread = HandlerThread("Disc surface").apply { start() }
     private val handler = Handler(thread.looper)
@@ -105,7 +105,10 @@ private class DiscWindow(
     fun update(value: ObjectPose) { pose = value; request() }
     fun image(panel: Panel, bitmap: Bitmap?) {
         handler.post { guarded {
-            if (bitmap == null) scene?.clear(panel) else scene?.upload(panel, bitmap)
+            if (bitmap == null) scene?.clear(panel) else {
+                scene?.upload(panel, bitmap)
+                onUpload(panel, bitmap)
+            }
             request()
         } }
     }
@@ -150,13 +153,13 @@ private class DiscWindow(
 }
 
 private class AlbumSurface(context: Context, var form: CaseGeometry, val design: StudioDesign, val dye: Int, var wrap: Boolean,
-    val motion: Boolean, val failure: (String) -> Unit, val ready: (String) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
+    val motion: Boolean, val loaded: (Panel, Boolean) -> Unit, val failure: (String) -> Unit, val ready: (String) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
     private var window: DiscWindow? = null
     private var pose = ObjectPose()
     private val images = mutableMapOf<Panel,Bitmap>()
     fun display(value: ObjectPose) { pose = value; window?.update(value) }
     fun upload(panel: Panel, image: Bitmap?) {
-        if (image != null) images[panel] = image else images.remove(panel)
+        if (image != null) images[panel] = image else { images.remove(panel); loaded(panel,false) }
         window?.image(panel,image)
     }
     fun shape(value: CaseGeometry, folds: Boolean) {
@@ -166,7 +169,9 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
     init { isOpaque = false; surfaceTextureListener = this }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         announced = false
-        val next = DiscWindow(surface,form,design,dye,motion) { reason -> post { failure(reason) } }
+        val next = DiscWindow(surface,form,design,dye,motion,{ face, bitmap ->
+            post { if (images[face] === bitmap) loaded(face,true) }
+        }) { reason -> post { failure(reason) } }
         next.shape(form,wrap)
         window = next
         next.update(pose)
@@ -222,7 +227,7 @@ internal fun discEconomy() = discPower().let { it.first || it.second }
 @Composable
 internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: () -> ObjectPose, modifier: Modifier,
     deck: Boolean = false, onMode: (Boolean) -> Unit = {}, onStatus: (String) -> Unit = {},
-    preview: Map<Panel, Bitmap> = emptyMap(), fallback: @Composable () -> Unit) {
+    preview: Map<Panel, Bitmap> = emptyMap(), onTextures: (Set<Panel>) -> Unit = {}, fallback: @Composable () -> Unit) {
     val design = LocalDesign.current
     val options = design.disc
     val context = LocalContext.current
@@ -264,7 +269,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 add(Panel.LEFT, match("Left"))
                 add(Panel.RIGHT, match("Right"))
                 add(Panel.LINER, match("Liner") ?: match("Inside"))
-                add(Panel.TRAY, photos.firstOrNull { "Tray" in it.faces && "Front" !in it.faces })
+                add(Panel.TRAY, photos.firstOrNull { "Tray" in it.faces && "Front" !in it.faces && "Back" !in it.faces })
                 add(Panel.LEAF, match("Booklet"))
             }
             add(Panel.LABEL, labelPhoto(record,edition,photos))
@@ -275,6 +280,8 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
         key(record?.key,design,dye,render,motion,custom?.material) {
             var chip by remember { mutableStateOf<String?>(null) }
             val ready = chip != null
+            var surfaces by remember { mutableStateOf(emptySet<Panel>()) }
+            LaunchedEffect(surfaces) { onTextures(surfaces) }
             val currentPose by rememberUpdatedState(pose)
             LaunchedEffect(chip,reason) {
                 onMode(ready)
@@ -284,7 +291,9 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
             if (render) {
                 var output by remember { mutableStateOf<AlbumSurface?>(null) }
                 AndroidView(modifier = Modifier.fillMaxSize(),
-                    factory = { owner -> AlbumSurface(owner,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,motion,{ fault = it },{ chip = it }).also { output = it } })
+                    factory = { owner -> AlbumSurface(owner,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,motion,{ panel,loaded ->
+                        surfaces = if (loaded) surfaces+panel else surfaces-panel
+                    },{ fault = it },{ chip = it }).also { output = it } })
                 LaunchedEffect(output) {
                     val target = output ?: return@LaunchedEffect
                     snapshotFlow { currentPose() }.collect { target.display(it) }

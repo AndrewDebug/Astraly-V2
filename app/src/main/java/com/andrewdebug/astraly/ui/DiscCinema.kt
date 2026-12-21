@@ -96,7 +96,7 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
                 androidx.compose.foundation.pager.HorizontalPager(pages,
                     contentPadding=PaddingValues(horizontal=32.dp),pageSpacing=10.dp) { index ->
                     val track = record.songs[index]
-                    val preview = scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces }
+                    val preview = scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces && "Back" !in it.faces }
                     Box(Modifier.fillMaxWidth().heightIn(max=268.dp).aspectRatio(if (center) 2.35f else 1.78f)
                         .clipToBounds().graphicsLayer {
                             if (duration>0) {

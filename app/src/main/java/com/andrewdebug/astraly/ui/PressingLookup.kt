@@ -12,6 +12,7 @@ import java.io.IOException
 
 // Full-window dialogs own their own edges. Padding values read the full insets even
 // if the launcher (or a Compose parent) has consumed its copy of the navigation bar.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Modifier.discSafeBounds(): Modifier {
     val edges = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)

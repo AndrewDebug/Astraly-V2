@@ -18,7 +18,7 @@ internal data class ObjectPose(
     val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2
 )
 
-private fun deckHalf(aspect: Float, open: Float) = max(1.51f,1.56f/aspect) + .63f*open
+private fun deckHalf(aspect: Float, open: Float) = max(1.58f,1.61f/aspect) + .72f*(open/.64f).coerceAtMost(1f)
 private fun frameScale(framing: Int) = when(framing) { 1 -> .88f; 2 -> 1.055f; else -> 1f }
 
 // Hit-test in the very same perspective projection used for the mechanical keys.
@@ -81,7 +81,7 @@ void main(){
     vec3 R=reflect(-eye,N);
     vec3 base=ink.rgb;
     vec2 q=uv-.5;
-    if(paper.x>0.){
+    if(paper.x>0. && paper.y<1.){
         // A cut-paper placeholder, aligned with the print rather than the camera.
         vec2 s=vec2(q.x*surface.z,q.y);
         float arcs=length(s-vec2(.21,-.19))+.05*sin(s.y*4.);
@@ -90,6 +90,7 @@ void main(){
         vec3 coral=mix(vec3(.99,.82,.59),vec3(.98,.44,.18),smoothstep(.06,.53,arcs));
         base=mix(ground,coral,band*(1.-smoothstep(.465,.471,arcs)));
         if(paper.x>1.5) base=mix(ground,coral,.26+.39*band);
+        base=mix(base,ink.rgb,paper.y);
     }
     if(surface.z>0. && paper.y>0.){
         vec2 t=q*max(vec2(1.),vec2(surface.z,1./surface.z))+.5;
@@ -104,8 +105,18 @@ void main(){
     float edge=pow(1.-clamp(dot(eye,N),0.,1.),3.);
     float strip=smoothstep(.0,.025,side+.16)*(1.-smoothstep(-.11,.19,side));
     float spot=pow(max(dot(R,L),0.),38.);
-    float light=.68+.33*max(dot(N,L),0.)+.10*N.y;
+    float light=.57+.43*max(dot(N,L),0.)+.12*N.y;
+    if(paper.x<.5 && surface.y<.5) {
+        // Grazing light at machined edges and a soft falloff away from the lamp.
+        light+=.09*(p.y-p.x);
+        float bevel=smoothstep(.43,.5,max(abs(q.x),abs(q.y)));
+        light+=.24*bevel*(-q.x-q.y);
+    }
     vec3 color=base*light;
+    if (paper.x>0.) {
+        float inset=min(.5-abs(q.x),.5-abs(q.y));
+        color*=.76+.24*smoothstep(.0,.032,inset);
+    }
     if(surface.y>.5){
         vec2 tangent=normalize(q);
         float ray=dot(tangent,normalize(R.xy+vec2(.35,-.20)));
@@ -389,6 +400,15 @@ internal class DiscObject {
         if (alloy) block(2.66f,2.62f,.185f,shell,true)
         else drum(span,2.67f,.185f,shell)
         pop()
+        if (alloy) {
+            for (side in -1..1 step 2) for (end in -1..1 step 2) {
+                push(); move(side*1.16f,end*1.146f,.135f)
+                face(circle,.075f,.075f,0f,0x352921)
+                face(circle,.057f,.057f,.002f,trim,.6f)
+                turn(side*37f,0f,0f,1f); face(plane,.043f,.011f,.004f,0x221510)
+                pop()
+            }
+        }
         if (!alloy) {
             face(groove,span-.01f,2.66f,.134f,trim,.54f)
             face(rimLight,span-.10f,2.57f,.136f,0xFFF2CA,.72f)
@@ -426,7 +446,7 @@ internal class DiscObject {
         disc(p.spin+lift*23f,dye)
         pop()
         push(); move(0f,.938f,.302f)
-        turn(-102f*lid,1f,0f,0f)
+        turn(-90f*lid,1f,0f,0f)
         move(0f,-.938f,0f)
         val tint = if (ivory) 0xE3E8C2 else if (alloy) 0xFDEBDD else 0xFFA56A
         face(ring,2.017f,2.017f,0f,if (ivory) shell else trim,.84f,depth=.074f)
@@ -465,7 +485,7 @@ internal class DiscObject {
         size(k,k,k)
         block(w,h,depth*.65f,base)
         push(); turn(180f,0f,1f,0f)
-        face(plane,w-border,h-border,depth*.33f,0x24272A,gloss,Panel.BACK)
+        face(plane,w-border,h-border,depth*.33f,0x24211D,gloss,Panel.BACK)
         pop()
         for (side in -1..1 step 2) {
             push(); turn(side*90f,0f,1f,0f)
@@ -502,7 +522,9 @@ internal class DiscObject {
             }
             pop()
         }
-        if (p.lift < .001f) { push(); move(0f,0f,.024f); disc(0f,dye); pop() }
+        if (p.lift < .001f) {
+            push(); move(0f,0f,.024f); disc(0f,dye); pop()
+        }
         if (!paper) for (s in -1..1 step 2) {
             push(); move(hinge-.045f,s*(h*.46f),.034f); block(.089f,.12f,.07f,base); pop()
         }
@@ -567,7 +589,7 @@ internal class DiscObject {
         glUniform3f(finish,.56f+design.glare*.47f,design.wear.toFloat(),.86f+design.light*.12f)
         Matrix.setIdentityM(m,0)
         val scale = p.zoom * frameScale(design.framing)
-        if (p.deck) move(0f,-.16f*p.eject,0f)
+        if (p.deck) move(0f,-.56f*(p.eject/.64f).coerceAtMost(1f),0f)
         size(scale,scale,scale)
         turn(p.pitch,1f,0f,0f); turn(p.yaw,0f,1f,0f)
         val body = when(finishIndex) { 1 -> 0x493C3D; 2 -> 0x567764; else -> 0xD9C7AF }

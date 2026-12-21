@@ -22,7 +22,8 @@ import kotlin.math.abs
 internal data class Pressing(
     val id: String, val name: String, val year: String, val country: String,
     val format: String, val packageName: String, val note: String, val barcode: String,
-    val groupId: String = "", val official: Boolean = false, val tracks: Int = 0
+    val groupId: String = "", val official: Boolean = false, val tracks: Int = 0,
+    val groupTitle: String = "", val groupType: String = ""
 ) {
     val description get() = listOf(format, packageName, year, country, note, barcode)
         .filter { it.isNotBlank() }.joinToString(" · ")
@@ -103,7 +104,9 @@ internal object PhysicalEditions {
         return Pressing(field("id"),field("title"),field("date").take(4),field("country"),
             discs.map { it.field("format") }.distinct().joinToString(" / "), field("packaging"),
             field("disambiguation"),field("barcode"),optJSONObject("release-group")?.field("id") ?: groupId,
-            field("status").equals("Official",true),discs.sumOf { it.optInt("track-count") })
+            field("status").equals("Official",true),discs.sumOf { it.optInt("track-count") },
+            optJSONObject("release-group")?.field("title").orEmpty(),
+            optJSONObject("release-group")?.field("primary-type").orEmpty())
     }
 
     private suspend fun query(context: Context, type: String, term: String, offset: Int, count: Int) =
@@ -170,19 +173,28 @@ internal object PhysicalEditions {
         val song = record.reference() ?: return@withContext null
         val candidates = if (song.album.isNullOrBlank()) emptyList()
             else search(context,song).first.filter { it.official && it.groupId.matches(validId) }
-        val groups = if (candidates.isEmpty()) groupsFor(context,song).map { it.first }
-            else candidates.map { it.groupId }.distinct()
+        // A release titled "Load" also exists in the single group "Mama Said".
+        // Rank album groups by their own names before resolving a pressing.
+        val albums = candidates.filter { it.groupType == "Album" && it.groupTitle.baseTitle() == song.album?.baseTitle() }
+        val groups = when {
+            albums.isNotEmpty() -> albums.map { it.groupId }.distinct()
+            candidates.isEmpty() -> groupsFor(context,song).map { it.first }
+            else -> candidates.filter { it.groupTitle.baseTitle() == song.album?.baseTitle() }.map { it.groupId }.distinct()
+        }
         if (groups.size != 1) return@withContext null // ambiguous album: ask the listener
         val group = groups.first()
         val artist = song.artist.removeSuffix(" - Topic").key()
         val expected = (song.title+" "+song.album.orEmpty()).tags()
         val ranked = linkedMapOf<String,Int>()
-        val candidatesById = candidates.associateBy { it.id }.toMutableMap()
+        val candidatesById = candidates.filter { it.groupId == group }.associateBy { it.id }.toMutableMap()
         var offset = 0
         do {
             val batch = try {
                 read(context,"$releases?release-group=$group&status=official&inc=media+artist-credits&limit=80&offset=$offset&fmt=json".toHttpUrl())
-            } catch (error: IOException) { if (candidates.isEmpty() || error is Busy) throw error else break }
+            } catch (error: IOException) {
+                if (candidatesById.isEmpty() || error is Busy) throw error
+                break
+            }
             for (row in batch.objects("releases")) {
                 val p = row.pressing(group) ?: continue
                 if (!p.official || !row.credit(artist)) continue
@@ -207,6 +219,7 @@ internal object PhysicalEditions {
                 if (error is Busy) throw error
                 continue
             }
+            if (archive.unavailable) throw IOException("Arquivo ocupado")
             if (!archive.matches || archive.scans.isEmpty()) continue
             val option = DiscEdition(p,archive)
             if (archive.scans.any { "Back" in it.faces }) return@withContext option

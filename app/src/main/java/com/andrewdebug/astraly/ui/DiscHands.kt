@@ -52,6 +52,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
     var inSight by remember { mutableStateOf(false) }
     var native by remember { mutableStateOf(false) }
     var renderer by remember { mutableStateOf("") }
+    var surfaces by remember { mutableStateOf(emptySet<Panel>()) }
     var pitch by rememberSaveable { mutableFloatStateOf(-31f) }
     var yaw by rememberSaveable { mutableFloatStateOf(-14f) }
     var pressed by remember { mutableIntStateOf(2) }
@@ -103,12 +104,13 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                         else { pressed = k; currentKey?.invoke(k) }
                     })
                 }.semantics { contentDescription = title; onClick(title) { currentEject(); true } },
-                deck=true,onMode={ native=it },onStatus={ renderer=it }) {
+                deck=true,onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
                 SimpleTray(medium,edition,ejected,running && !saving,Modifier.fillMaxWidth(),eject)
             }
         }
         val scans = localPrints(medium,edition) + edition?.archive?.scans.orEmpty()
         val source = when {
+            native && Panel.LABEL !in surfaces -> "Disco ilustrativo"
             scans.any { it.designed } -> "Minha edição"
             labelPhoto(medium,edition,scans) != null -> "Arte da mídia"
             medium?.print?.image != null -> "CD pessoal"
@@ -225,6 +227,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     var drag by remember { mutableStateOf(false) }
     var gpu by remember { mutableStateOf(false) }
     var renderer by remember { mutableStateOf("") }
+    var surfaces by remember { mutableStateOf(emptySet<Panel>()) }
     var sheet by remember(scans) { mutableIntStateOf(-1) }
     if (sheet in scans.indices) ScanViewer(scans,sheet) { sheet = -1 }
     val open = mode != Handling.CLOSED
@@ -254,7 +257,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         Handling.PAPER -> "Booklet"
     }
     val match = if (focus == "Medium") labelPhoto(record,edition,scans)
-        else scans.firstOrNull { focus in it.faces && !(focus=="Tray" && "Front" in it.faces) }
+        else scans.firstOrNull { focus in it.faces && !(focus=="Tray" && ("Front" in it.faces || "Back" in it.faces)) }
             ?: if (focus in listOf("Left","Right")) scans.firstOrNull { "Spine" in it.faces } else null
     val height = if (compact) 214.dp else (LocalConfiguration.current.screenHeightDp.dp*.414f).coerceIn(235.dp,435.dp)
     val title = if (!open) "Abrir estojo" else if (mode==Handling.OPEN) "Retirar disco" else "Recolocar"
@@ -289,15 +292,25 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             }
             .clickable(onClickLabel=title, onClick=tap)
             .semantics { contentDescription = "${record.title}, ${faceLabels[focus]}. $title" },
-            onMode = { gpu = it }, onStatus = { renderer = it }) {
+            onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
             FlatAlbum(record,edition,shape,scans,pose())
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         val real = match != null && !(mode==Handling.DISC && reflective)
+        val expected = when (focus) {
+            "Front" -> Panel.FRONT
+            "Back" -> Panel.BACK
+            "Left" -> Panel.LEFT
+            "Right" -> Panel.RIGHT
+            "Tray" -> Panel.TRAY
+            "Medium" -> Panel.LABEL
+            else -> Panel.LEAF
+        }
         val label = when {
             mode==Handling.DISC && reflective -> "Face refletiva ilustrativa"
             real && focus in listOf("Left","Right") && match?.faces?.contains("Back") == true -> "Lombadas na contracapa · veja a foto integral"
+            real && gpu && expected !in surfaces -> "${faceLabels[focus]} ilustrativa · consulte a foto"
             real && match?.designed == true -> "${match.label()} · Disc Creator"
             real && match?.personal == true -> "${match.label()} · foto pessoal"
             real -> "${match?.label()} · arquivo da edição"
@@ -346,7 +359,7 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
         }.background(Color(0xff313C41)),Alignment.Center) {
             if (reverse) Sleeve(record,edition,Modifier.fillMaxSize().graphicsLayer { scaleX=-1f },reverse=true)
             else {
-                scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) }
+                scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces && "Back" !in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) }
                 if (p.lift < .01f) Optical(record,edition, Modifier.fillMaxWidth(.82f))
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     transformOrigin=TransformOrigin(shape.pivot,.5f); rotationY=-168f*p.open
