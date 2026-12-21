@@ -51,12 +51,22 @@ internal fun Track.discKey() = albumId?.takeIf { it.isNotBlank() }?.let { "album
 internal fun discFrom(song: Track, songs: List<Track> = listOf(song)) =
     DiscRecord(song.discKey(), song.album ?: song.title, song.artist, song.cover, songs)
 
+internal fun DiscRecord.reference(): Track? {
+    if (print != null || key.startsWith("playlist:")) return null
+    val first = songs.firstOrNull() ?: return null
+    return first.copy(album = first.album?.takeIf { it.isNotBlank() } ?: title.takeIf { ordered && it.isNotBlank() })
+}
+
 @Serializable
 internal data class DiscEdition(val pressing: Pressing, val archive: SleeveArchive)
 
 @Serializable
 internal data class DiscVault(
     val photographs: Map<String, List<PrintScan>> = emptyMap(),
+    val jackets: Map<String, Jacket> = emptyMap(),
+    val personal: Set<String> = emptySet(),
+    val automatic: Set<String> = emptySet(),
+    val manualOnly: Set<String> = emptySet(),
     val records: Map<String, DiscRecord> = emptyMap(),
     val stars: Set<String> = emptySet(),
     val wishes: Set<String> = emptySet(),
@@ -67,6 +77,11 @@ internal data class DiscVault(
     val slots: List<String> = emptyList(),
     val sets: Map<String, List<String>> = emptyMap()
 ) {
+    fun edition(key: String) = selections[key]?.takeUnless { key in personal }
+    fun artwork(): Map<String,List<PrintScan>> = if (personal.isEmpty()) photographs else buildMap {
+        putAll(photographs)
+        personal.forEach { key -> jackets[key]?.let { put("$key|personal", it.scans) } }
+    }
     fun keep(item: DiscRecord): DiscVault {
         if (item.print != null || item.songs.isEmpty()) return this
         val old = records[item.key]
@@ -75,7 +90,8 @@ internal data class DiscVault(
         return copy(records = records + (item.key to item.copy(songs = songs, added = old?.added ?: System.currentTimeMillis())))
     }
 
-    fun remove(id: String) = copy(photographs = photographs.filterKeys { !it.startsWith("$id|") }, records = records - id, selections = selections - id,
+    fun remove(id: String) = copy(jackets = jackets - id, personal = personal - id,
+        automatic = automatic - id, manualOnly = manualOnly - id, photographs = photographs.filterKeys { !it.startsWith("$id|") }, records = records - id, selections = selections - id,
         stars = stars - id, wishes = wishes - id, slots = slots - id, pressings = pressings - id,
         sets = sets.mapValues { it.value - id }, groups = groups.mapValues { it.value - id })
 

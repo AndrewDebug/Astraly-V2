@@ -134,7 +134,7 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
     var page by rememberSaveable(scans) { mutableIntStateOf(initial.coerceIn(scans.indices)) }
     val scan = scans.getOrNull(page) ?: scans.first()
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff090B0D)).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Column(Modifier.fillMaxSize().background(Color(0xff090B0D)).discSafeBounds()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(scan.label(),Modifier.weight(1f),color=Color.White)
                 IconButton(close) { Icon(Icons.Rounded.Close,"Fechar", tint = Color.White) }
@@ -163,7 +163,7 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                             onError = { failed++ })
                     } else TextButton({ failed = 0 }) { Text("Imagem indisponível · tentar novamente") }
                 }
-                Text(if (scan.personal) "Foto pessoal" else "Cover Art Archive   ·   ${scan.caption}",
+                Text(if (scan.designed) "Disc Creator · edição pessoal" else if (scan.personal) "Foto pessoal" else "Cover Art Archive   ·   ${scan.caption}",
                     Modifier.padding(horizontal=16.dp),color=Color.LightGray,style=MaterialTheme.typography.bodySmall,maxLines=3)
                 Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
                     IconButton({ page-- },enabled = page>0) { Icon(Icons.Rounded.ChevronLeft,"Anterior",tint = Color.White) }

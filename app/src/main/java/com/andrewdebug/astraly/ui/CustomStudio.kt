@@ -161,7 +161,7 @@ internal fun CustomStudio(model: MusicViewModel, initial: String? = null,
                     LocalGlassSource provides null, LocalContentColor provides colors.onSurface) {
                     BackHandler { leave() }
                     Column(Modifier.fillMaxSize().background(colors.background)
-                        .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                        .discSafeBounds()) {
                         Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ leave() }) { Icon(if (large) Icons.Rounded.CloseFullscreen else Icons.Rounded.Close,
                                 if (large) "Voltar à edição" else "Cancelar") }

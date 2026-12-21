@@ -1,0 +1,165 @@
+package com.andrewdebug.astraly.ui
+
+import android.content.Context
+import android.graphics.*
+import android.net.Uri
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.size.Scale
+import android.graphics.drawable.BitmapDrawable
+import com.andrewdebug.astraly.data.*
+import kotlinx.coroutines.*
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlin.math.*
+
+internal val stocks = listOf(
+    0xFF74211B.toInt() to 0xFFFF9556.toInt(), 0xFF153C2E.toInt() to 0xFFB8E7AC.toInt(),
+    0xFF482038.toInt() to 0xFFFFA9BF.toInt(), 0xFF211F20.toInt() to 0xFFDEBD8A.toInt(),
+    0xFFEFE2C5.toInt() to 0xFFF4834D.toInt(), 0xFF26214F.toInt() to 0xFFAD98FA.toInt()
+)
+
+internal fun newJacket(record: DiscRecord, box: Int, finish: Int) =
+    Jacket(record.title,record.artist,box,finish,listOf(
+        PrintLayout("Front",title=true), PrintLayout("Back",tracks=true,motif=2),
+        PrintLayout("Left",title=true,motif=2), PrintLayout("Right",title=true,motif=2),
+        PrintLayout("Medium",motif=1), PrintLayout("Liner",title=true,motif=1),
+        PrintLayout("Tray",motif=0), PrintLayout("Booklet",title=true, text=record.note)
+    ))
+
+internal data class Trim(val w: Int, val h: Int, val spine: Boolean) {
+    val ratio get() = w.toFloat()/h
+    val width get() = if (spine) h else w
+    val height get() = if (spine) w else h
+}
+
+internal fun Jacket.trim(face: String): Trim {
+    val form = caseForm(box)
+    val spine = face == "Left" || face == "Right"
+    val square = face == "Medium" || face == "Booklet"
+    val height = if (square) 120f else form.height - 3f
+    val width = when {
+        spine -> form.thickness*.78f
+        square -> height
+        face == "Front" || face == "Liner" -> form.width - form.hinge - 3f
+        else -> form.width - 3f
+    }
+    return Trim((width*300/25.4).roundToInt(),(height*300/25.4).roundToInt(),spine)
+}
+
+internal fun PrintLayout.project(t: Trim, w: Int, h: Int, iw: Int, ih: Int): Float {
+    if (iw <= 0 || ih <= 0) return 0f
+    val r = Math.toRadians(turn.toDouble())
+    val a = abs(cos(r)).toFloat()
+    val b = abs(sin(r)).toFloat()
+    val width = if (t.spine) h else w
+    val height = if (t.spine) w else h
+    return max((width*a+height*b)/iw,(height*a+width*b)/ih)*zoom
+}
+
+internal suspend fun printPhoto(context: Context, uri: String, size: Int): Bitmap? = withContext(Dispatchers.IO) {
+    val request = ImageRequest.Builder(context).data(uri).size(size).scale(Scale.FIT)
+        .allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
+    (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+}
+
+// The template, GL proof and saved JPEG all use the same matrix and text layout.
+internal fun Jacket.composePrint(piece: PrintLayout, record: DiscRecord, photo: Bitmap?, maxEdge: Int): Bitmap {
+    val t = trim(piece.face)
+    val factor = min(1f,maxEdge.toFloat()/max(t.w,t.h))
+    val w = (t.w*factor).roundToInt().coerceAtLeast(1)
+    val h = (t.h*factor).roundToInt().coerceAtLeast(1)
+    val output = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+    val c = Canvas(output)
+    val swatch = stocks[piece.palette]
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    c.drawColor(swatch.first)
+    if (t.spine) {
+        c.translate(w*.5f,h*.5f)
+        c.rotate(if (piece.face=="Left") -90f else 90f)
+        c.translate(-h*.5f,-w*.5f)
+    }
+    val width = (if (t.spine) h else w).toFloat()
+    val height = (if (t.spine) w else h).toFloat()
+    val unit = min(width,height)
+    if (photo != null) {
+        val s = piece.project(t,w,h,photo.width,photo.height)
+        c.save()
+        c.translate(width*(.5f+piece.x),height*(.5f+piece.y))
+        c.rotate(piece.turn); c.scale(s,s)
+        c.drawBitmap(photo,-photo.width*.5f,-photo.height*.5f,paint)
+        c.restore()
+        c.drawColor(Color.argb((piece.shade*255).roundToInt(),0,0,0))
+    }
+    paint.color = swatch.second
+    if (photo != null) paint.alpha = 105
+    when (piece.motif) {
+        0 -> {
+            c.save(); c.rotate(-24f,width*.65f,height*.76f)
+            for (i in 0..18) {
+                val rad = unit*(.42f-i*.022f)
+                c.drawOval(width*.72f-rad,height*.78f-rad*.64f,width*.72f+rad,height*.78f+rad*.64f,paint)
+                paint.color = if (i%2==0) swatch.first else swatch.second
+                if (photo != null) paint.alpha = 100
+            }
+            c.restore()
+        }
+        1 -> {
+            paint.style = Paint.Style.STROKE
+            for (i in 0..14) {
+                paint.strokeWidth = unit*(.005f+.001f*i)
+                c.drawCircle(width*(.5f+.12f*cos(i*.36f)),height*.5f,unit*(.12f+i*.023f),paint)
+            }
+        }
+        2 -> c.drawRect(0f,0f,width,unit*.025f,paint)
+    }
+    val label = if (piece.title) listOf(title,artist).filter { it.isNotBlank() }.joinToString(if (t.spine) "   /   " else "\n") else ""
+    val list = if (piece.tracks) record.songs.mapIndexed { i,v -> "${(i+1).toString().padStart(2,'0')}   ${v.title}" }.joinToString("\n") else ""
+    val copy = listOf(label,piece.text,list).filter { it.isNotBlank() }.joinToString(if (t.spine) "   ·   " else "\n\n")
+    if (copy.isNotEmpty()) {
+        val txt = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (piece.lightInk) 0xFFFFF5D9.toInt() else 0xFF200F0B.toInt()
+            typeface = when(piece.type) { 1 -> Typeface.DEFAULT_BOLD; 2 -> Typeface.MONOSPACE; else -> Typeface.SERIF }
+            textSize = unit*piece.size*when { t.spine -> .57f; piece.tracks -> .032f; piece.face=="Medium" -> .041f; else -> .074f }
+        }
+        val margin = width * when { t.spine -> .04f; piece.face=="Medium" -> .23f; else -> .085f }
+        val top = if (t.spine) height*.06f else height*piece.top
+        fun layout() = StaticLayout.Builder.obtain(copy,0,copy.length,txt,(width-2*margin).toInt().coerceAtLeast(1))
+            .setIncludePad(false).setAlignment(if (piece.face=="Medium") Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+            .build()
+        var text = layout()
+        val maxHeight = height*(if (t.spine) .92f else .945f)-top
+        while (text.height > maxHeight && txt.textSize>2f) {
+            txt.textSize *= .91f
+            text = layout()
+        }
+        c.translate(margin,if(t.spine) (height-text.height)/2 else top)
+        text.draw(c)
+    }
+    return output
+}
+
+internal suspend fun savePrints(context: Context, model: MusicViewModel, record: DiscRecord, design: Jacket) =
+    withContext(Dispatchers.IO) {
+        val root = File(context.filesDir,"disc-prints")
+        val folder = File(root,UUID.randomUUID().toString())
+        if (!folder.mkdirs()) throw IOException()
+        val scans = design.pieces.mapIndexed { i, piece ->
+            ensureActive()
+            val source = piece.image?.let { printPhoto(context,it,2600) ?: throw IOException() }
+            val sheet = design.composePrint(piece,record,source,2400)
+            val output = File(folder,"$i.jpg")
+            try {
+                output.outputStream().buffered().use {
+                    if (!sheet.compress(Bitmap.CompressFormat.JPEG,95,it)) throw IOException()
+                }
+            } finally { sheet.recycle() }
+            PrintScan(listOf(piece.face),Uri.fromFile(output).toString(),caption = "Disc Creator",personal=true,
+                designed=true,box=design.box,material=design.finish)
+        }
+        model.storeJacket(record, design.copy(scans=scans))
+    }

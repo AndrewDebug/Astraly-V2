@@ -54,7 +54,7 @@ internal fun caseForm(box: Int): CaseGeometry = when {
     box == 1 -> KeepCase
     box == 3 -> Digi
     box == 4 -> BoxSet
-    box == 2 -> CaseGeometry(125f, 125f, 5f, 4f)
+    box == 2 -> CaseGeometry(125f, 125f, 6f, 4f)
     else -> JewelBox
 }
 
@@ -62,7 +62,7 @@ internal fun caseForm(box: Int): CaseGeometry = when {
 internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifier, reverse: Boolean = false,
     interior: Boolean = false) {
     val face = (localPrints(record,edition) + edition?.archive?.scans.orEmpty()).firstOrNull { (if (reverse) "Back" else "Front") in it.faces }
-    Jewel(modifier, edition.geometry(LocalDesign.current.disc.box)) { bounds ->
+    Jewel(modifier, face?.box?.let(::caseForm) ?: edition.geometry(LocalDesign.current.disc.box)) { bounds ->
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
@@ -136,7 +136,7 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
     modifier: Modifier, eject: () -> Unit) {
     val style = LocalDesign.current.disc
     val a = animateFloatAsState(if (ejected) 1f else 0f, tween(discTime(760)), label = "Bandeja")
-    val housing = listOf(Color(0xff343B42), Color(0xff75503E), Color(0xff1F2751))[style.transport]
+    val housing = listOf(Color(0xffE85933), Color(0xff866E54), Color(0xffDED6AD))[style.transport]
     val tint = MaterialTheme.colorScheme.primary
     val inserted = remember(record?.key) { Animatable(0f) }
     val speed = discTime(510)
@@ -144,13 +144,13 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
     Box(modifier.aspectRatio(1.23f).clickable(onClickLabel = if (ejected) "Inserir CD" else "Ejetar CD", onClick = eject),
         Alignment.TopCenter) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.86f).background(Brush.verticalGradient(
-            listOf(lerp(housing, Color.White, .27f), housing, Color.Black)), RoundedCornerShape(12.dp))
-            .padding(5.dp).background(Color(0xff0D1014), RoundedCornerShape(9.dp)))
+            listOf(lerp(housing, Color.White, .27f), housing, Color.Black)), RoundedCornerShape(if(style.transport==1) 20.dp else 118.dp))
+            .padding(8.dp).background(housing, RoundedCornerShape(if(style.transport==1) 18.dp else 110.dp)))
         Box(Modifier.fillMaxWidth(.90f).fillMaxHeight(.79f).graphicsLayer {
             translationY = size.height * (.04f + .20f * a.value)
             rotationX = 26f * a.value
             cameraDistance = density * 12f
-        }.background(housing, RoundedCornerShape(8.dp)).padding(4.dp), Alignment.Center) {
+        }.background(housing, CircleShape).padding(4.dp), Alignment.Center) {
             Box(Modifier.fillMaxHeight().aspectRatio(1f).background(Color.Black, CircleShape))
             Optical(record, edition, Modifier.fillMaxHeight(.97f).graphicsLayer {
                 translationX = size.width * (.18f * a.value + .28f * (1f - inserted.value))
@@ -170,13 +170,18 @@ internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boo
 @Composable
 internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, state: PlaybackState) {
     val audio = desk.model.playback
+    val vault by desk.model.vault.collectAsStateWithLifecycle()
+    locatePressing(desk, record, vault)
     val index = record.songs.indexOfFirst { it.id == state.current?.id }
     val active = index >= 0
     val tick = mechanicalClick()
     LaunchedEffect(state.playing) { if (active && state.playing) desk.ejected = false }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp),
         Alignment.CenterHorizontally) {
-        TrayScene(record, edition, desk.ejected, active && state.advancing, Modifier.widthIn(max = 360.dp).fillMaxWidth()) {
+        TrayScene(record, edition, desk.ejected, active && state.advancing, Modifier.widthIn(max = 420.dp).fillMaxWidth(),onKey = { k ->
+            tick()
+            if (!active) desk.play(record) else when(k) { -1 -> audio.previous(); 1 -> audio.next(); else -> audio.toggle() }
+        }) {
             tick()
             if (!desk.ejected && active && state.playing) audio.toggle()
             desk.ejected = !desk.ejected

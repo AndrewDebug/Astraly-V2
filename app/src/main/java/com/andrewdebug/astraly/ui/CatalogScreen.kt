@@ -356,9 +356,9 @@ private fun CatalogHeader(
                 val record = DiscRecord("album:${route.id}",name,detail.artists.firstOrNull()?.name ?: tracks.first().artist,
                     url ?: tracks.first().cover,tracks,detail.year.orEmpty(),ordered=true)
                 val vault = desk?.model?.vault?.collectAsStateWithLifecycle()?.value
-                CompositionLocalProvider(LocalAlbumPhotos provides vault?.photographs.orEmpty()) {
+                CompositionLocalProvider(LocalAlbumPhotos provides vault?.artwork().orEmpty()) {
                     Plinth(Modifier.fillMaxWidth().height(270.dp)) {
-                        Sleeve(record,vault?.selections?.get(record.key),Modifier.widthIn(max=265.dp).heightIn(max=217.dp)
+                        Sleeve(record,vault?.edition(record.key),Modifier.widthIn(max=265.dp).heightIn(max=217.dp)
                             .fillMaxWidth(.78f).clickable(onClickLabel="Examinar álbum") { desk?.go(DiscPage.BOX,record) })
                     }
                 }

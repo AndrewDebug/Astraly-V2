@@ -85,8 +85,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
             // Apply the union once to the entire layout. The measured footer is outside
             // the scroll viewport, including when its label wraps at large font sizes.
             Scaffold(
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(
-                    WindowInsets.safeDrawing.union(WindowInsets.navigationBars)),
+                modifier = Modifier.fillMaxSize().discSafeBounds(),
                 containerColor = Color.Transparent, contentColor = colors.onBackground,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
@@ -163,7 +162,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                                     }
                                     3 -> {
                                         val options by model.audio.collectAsStateWithLifecycle()
-                                        if (update) AudioNote("A Disc ganhou uma nova estante, embalagens com abertura e rotação, bandeja móvel e menus de DVD. Escolha a edição ou guarde fotos da sua própria cópia. Sua interface atual permanece até você aplicar outra.")
+                                        if (update) AudioNote("Experimente os novos toca-discos da Disc, gire a tampa e explore contracapas das tiragens encontradas. O Disc Creator permite imprimir suas próprias fotos, letras e listas de faixas em uma edição virtual. Sua interface atual permanece até você aplicar outra.")
                                         if (update) WelcomeCollection(model, art, { inspecting = it.id }, { desk = true }) {
                                             model.selectInterface(art.id)
                                             finish()
@@ -200,7 +199,7 @@ private fun WelcomeHero(animated: Boolean) {
             fontWeight = FontWeight.Bold, letterSpacing = 2.sp, textAlign = TextAlign.Center)
         Text("Your music, your universe.", Modifier.padding(top = 6.dp), color = colors.primary,
             style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Text("The past meets the future. Escolha entre dez interfaces e redescubra seus álbuns na nova Disc.",
+        Text("The past meets the future. Conheça a Disc, com toca-discos de bolso, busca de edições e Disc Creator. Escolha entre dez interfaces.",
             Modifier.widthIn(max = 360.dp).padding(top = 22.dp), color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         Text("0.0.6   ·   NOSTALGIA", Modifier.padding(top = 28.dp), color = colors.primary,

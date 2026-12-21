@@ -63,4 +63,4 @@ internal data class EchoSettings(
 }
 
 internal enum class Welcome { NEW, UPDATE, DONE }
-internal const val WELCOME_VERSION = 16
+internal const val WELCOME_VERSION = 17

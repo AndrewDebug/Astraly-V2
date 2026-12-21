@@ -95,7 +95,7 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                 4 -> item.key in vault.selections || !vault.pressings[item.key].isNullOrEmpty()
                 else -> true
             }) && (item.title.contains(query, true) || item.artist.contains(query, true) ||
-                vault.selections[item.key]?.pressing?.description?.contains(query, true) == true ||
+                vault.edition(item.key)?.pressing?.description?.contains(query, true) == true ||
                 item.songs.any { it.title.contains(query, true) })
         }
         available.groupBy { it.section(vault, group) }.let { if (group == 0) it else it.toSortedMap() }
@@ -150,7 +150,7 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                 Column {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (record in groupRow) Column(Modifier.weight(1f).clickable { desk.go(DiscPage.BOX, record) }) {
-                            val chosen = vault.selections[record.key]
+                            val chosen = vault.edition(record.key)
                             Box(Modifier.fillMaxWidth().aspectRatio(.97f), Alignment.BottomCenter) {
                                 Sleeve(record, chosen, Modifier.fillMaxWidth()
                                     .graphicsLayer { rotationY = -6f; cameraDistance = 15f * density })

@@ -53,7 +53,7 @@ internal fun WishEntry(desk: DiscDesk, item: Pressing) {
 
 @Composable
 internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault) {
-    val song = record.songs.firstOrNull() ?: return
+    val song = record.reference() ?: return
     val context = LocalContext.current.applicationContext
     val preferred = vault.selections[record.key]
     val saved = vault.pressings[record.key].orEmpty()
@@ -180,7 +180,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                 }
                 if (book != null) {
                     item {
-                        val chosen = preferred?.pressing?.id == selected.id
+                        val chosen = preferred?.pressing?.id == selected.id && record.key !in vault.automatic && record.key !in vault.personal
                         Text(if (book.matches) "Faixas compatíveis encontradas. Confira a tiragem antes de escolher."
                             else "Edição alternativa ou gravação não confirmada. As imagens abaixo pertencem apenas a esta tiragem.")
                         val backIndex = book.scans.indexOfFirst { "Back" in it.faces }
@@ -192,10 +192,12 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                             style = MaterialTheme.typography.bodySmall)
                         if (book.matches || chosen) FilledTonalButton({
                             desk.model.collectDisc {
-                                keep(record).copy(selections = if (chosen) selections - record.key
+                                keep(record).copy(personal = personal - record.key, automatic = automatic - record.key,
+                                    manualOnly = if (chosen) manualOnly + record.key else manualOnly - record.key,
+                                    selections = if (chosen) selections - record.key
                                     else selections + (record.key to DiscEdition(selected, book)))
                             }
-                        }) { Text(if (chosen) "Retirar edição preferida" else "Usar edição na estante") }
+                        }) { Text(if (chosen) "Retirar da estante física" else "Usar edição na estante") }
                         EditionFacts(DiscEdition(selected, book))
                     }
                     item {
@@ -286,7 +288,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
         pan = Offset.Zero; zoom = 1f
         scroll.scrollToItem(pager.currentPage)
     }
-    Text("${pager.currentPage + 1} / ${scans.size}    ${current.label()}   ·   ${if (current.personal) "Foto pessoal" else "Cover Art Archive"}", style = MaterialTheme.typography.labelMedium)
+    Text("${pager.currentPage + 1} / ${scans.size}    ${current.label()}   ·   ${if (current.designed) "Disc Creator" else if (current.personal) "Foto pessoal" else "Cover Art Archive"}", style = MaterialTheme.typography.labelMedium)
     androidx.compose.foundation.pager.HorizontalPager(state = pager, pageSpacing = 10.dp,
         userScrollEnabled = zoom <= 1f, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).aspectRatio(1f)) { i ->
         val scan = scans[i]

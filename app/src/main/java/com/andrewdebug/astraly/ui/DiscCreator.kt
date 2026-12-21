@@ -1,0 +1,300 @@
+package com.andrewdebug.astraly.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.andrewdebug.astraly.data.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.math.*
+
+private fun String.panel() = when (this) {
+    "Back" -> Panel.BACK
+    "Left" -> Panel.LEFT
+    "Right" -> Panel.RIGHT
+    "Medium" -> Panel.LABEL
+    "Liner" -> Panel.LINER
+    "Tray" -> Panel.TRAY
+    "Booklet" -> Panel.LEAF
+    else -> Panel.FRONT
+}
+
+private val jacketSaver = Saver<Jacket,String>(
+    save = { Json.encodeToString(it) }, restore = { Json.decodeFromString<Jacket>(it) }
+)
+
+@Composable
+internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val style = LocalDesign.current
+    val initial = remember(record.key) {
+        vault.jackets[record.key]?.copy(scans=emptyList()) ?: newJacket(record,style.disc.box,style.finish)
+    }
+    var draft by rememberSaveable(record.key,stateSaver=jacketSaver) { mutableStateOf(initial) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var orbit by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    val part = draft.pieces[index]
+    val trim = draft.trim(part.face)
+    val current = part.face.panel()
+    val update: (PrintLayout) -> Unit = { value ->
+        if (!saving) draft = draft.copy(pieces=draft.pieces.toMutableList().apply { set(index,value) })
+    }
+    val change by rememberUpdatedState(update)
+    val latest by rememberUpdatedState(part)
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            update(part.copy(image=uri.toString(),x=0f,y=0f,zoom=1f,turn=0f,motif=3))
+            message=""
+        } catch (_: SecurityException) { message="A imagem precisa permitir acesso permanente." }
+    }
+    var photo by remember(part.image) { mutableStateOf<Bitmap?>(null) }
+    var bounds by remember(part.image) { mutableStateOf("") }
+    var iw by remember(part.image) { mutableIntStateOf(0) }
+    var ih by remember(part.image) { mutableIntStateOf(0) }
+    LaunchedEffect(part.image) {
+        val uri = part.image ?: return@LaunchedEffect
+        val size = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts=BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
+                    BitmapFactory.decodeStream(it,null,opts)
+                }
+                opts.outWidth to opts.outHeight
+            }.getOrNull()
+        }
+        val result = printPhoto(context,uri,1280)
+        photo=result
+        if (size != null && size.first>0 && size.second>0 && result != null) {
+            val swapped = (result.width > result.height) != (size.first > size.second)
+            iw = if (swapped) size.second else size.first
+            ih = if (swapped) size.first else size.second
+            bounds = "Foto  $iw × $ih px"
+        } else bounds=if (result==null) "Foto inacessível. Escolha outra." else "Resolução não informada"
+    }
+    var proof by remember(index,draft.box) { mutableStateOf<Bitmap?>(null) }
+    val prints = remember(draft.box) { mutableStateMapOf<Panel,Bitmap>() }
+    LaunchedEffect(part,draft.box,draft.title,draft.artist,photo,index) {
+        delay(32)
+        val source = photo
+        val page = draft
+        val bitmap = withContext(Dispatchers.Default) { page.composePrint(part,record,source,720) }
+        proof = bitmap
+        prints[current] = bitmap
+    }
+    LaunchedEffect(orbit,draft.box) {
+        if (!orbit) return@LaunchedEffect
+        for (sheet in draft.pieces.distinctBy { it.face }) {
+            val panel = sheet.face.panel()
+            if (panel in prints) continue
+            val bitmap = sheet.image?.let { printPhoto(context,it,640) }
+            val art = withContext(Dispatchers.Default) { draft.composePrint(sheet,record,bitmap,480) }
+            if (panel !in prints) prints[panel]=art
+        }
+    }
+    BackHandler { if (!saving) { if (initial != draft) confirm=true else desk.back() } }
+    if (confirm) AlertDialog({ confirm=false },title={ Text("Descartar alterações?") },
+        confirmButton={ TextButton({ confirm=false; desk.back() }) { Text("Descartar") } },
+        dismissButton={ TextButton({ confirm=false }) { Text("Continuar criando") } })
+    val reading = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(reading).padding(horizontal=16.dp, vertical=8.dp),
+        verticalArrangement=Arrangement.spacedBy(9.dp)) {
+        Text("Minha edição",style=MaterialTheme.typography.headlineSmall)
+        Text("Seu projeto é independente das fotos e dos créditos do arquivo original.",style=MaterialTheme.typography.bodySmall)
+        Strip {
+            draft.pieces.forEachIndexed { i,sheet ->
+                val label = if (sheet.face=="Booklet") "Página ${i-6}" else faceLabels.getValue(sheet.face)
+                FilterChip(index==i,{ index=i },{ Text(label) })
+            }
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            TextButton({ orbit=!orbit }) { Text(if(orbit) "Editar molde" else "Ver no estojo 3D") }
+            Button({
+                val copy=draft
+                saving=true
+                scope.launch {
+                    try {
+                        savePrints(context,desk.model,record,copy)
+                        desk.go(DiscPage.BOX,record)
+                    } catch (cancelled:CancellationException) { throw cancelled }
+                    catch (_:Exception) { message="Falha ao salvar. Confira as imagens e o espaço disponível." }
+                    finally { saving=false }
+                }
+            },enabled=!saving && draft.title.isNotBlank()) { Text(if(saving) "Imprimindo…" else "Salvar edição") }
+        }
+        if (message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.error)
+        if (orbit) {
+            CreatorObject(record,draft,current,prints.toMap(),proof)
+        } else {
+            Box(Modifier.fillMaxWidth().height(250.dp).background(MaterialTheme.colorScheme.surfaceContainer),
+                Alignment.Center) {
+                val sheet=proof
+                if(sheet!=null) {
+                    val shape = if (current == Panel.LABEL) CircleShape else RectangleShape
+                    val aspect = if(trim.spine) 1f/trim.ratio else trim.ratio
+                    Box(Modifier.padding(9.dp).aspectRatio(aspect).clip(shape)
+                        .pointerInput(index,draft.box) {
+                            detectTransformGestures { _,pan,scale,angle ->
+                                val old = latest
+                                if (old.image!=null) change(old.copy(
+                                    x=(old.x+pan.x/size.width).coerceIn(-1f,1f),
+                                    y=(old.y+pan.y/size.height).coerceIn(-1f,1f),
+                                    zoom=(old.zoom*scale).coerceIn(.3f,5f),turn=(old.turn+angle)%360f))
+                            }
+                        }) {
+                        if (trim.spine) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawContext.canvas.nativeCanvas.apply {
+                                    save(); translate(size.width*.5f,size.height*.5f)
+                                    rotate(if (part.face=="Left") 90f else -90f)
+                                    val rect = android.graphics.RectF(-size.height/2,-size.width/2,size.height/2,size.width/2)
+                                    drawBitmap(sheet,null,rect,null); restore()
+                                }
+                            }
+                        } else Image(sheet.asImageBitmap(),"Molde final",Modifier.fillMaxSize())
+                        if (current == Panel.LABEL) Box(Modifier.align(Alignment.Center).fillMaxWidth(.126f)
+                            .aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer,CircleShape))
+                    }
+                }
+            }
+        }
+        Text("Molde  ${trim.w} × ${trim.h} px   ·   ${trim.w}∶${trim.h}   ·   300 dpi",style=MaterialTheme.typography.labelMedium)
+        if (part.image != null) {
+            val projection = part.project(trim,trim.w,trim.h,iw,ih)
+            Text(bounds + if(projection>1.04f) " · resolução baixa para este recorte" else "",
+                style=MaterialTheme.typography.bodySmall)
+            Text("A moldura delimita o corte. Arraste, gire e use a pinça sobre a foto.",style=MaterialTheme.typography.bodySmall)
+        }
+        if (part.face=="Booklet") Strip {
+            fun shift(n:Int) {
+                draft=draft.copy(pieces=draft.pieces.toMutableList().apply { add(index+n,removeAt(index)) })
+                index+=n
+            }
+            TextButton({
+                draft=draft.copy(pieces=draft.pieces + PrintLayout("Booklet",motif=2))
+                index=draft.pieces.lastIndex
+            },enabled=draft.pieces.size<39) { Text("+ Página") }
+            TextButton({ shift(-1) },enabled=index>7) { Text("Antes") }
+            TextButton({ shift(1) },enabled=index<draft.pieces.lastIndex) { Text("Depois") }
+            TextButton({
+                draft=draft.copy(pieces=draft.pieces.filterIndexed { i,_ -> i!=index })
+                index=index.coerceAtMost(draft.pieces.lastIndex)
+            },enabled=draft.pieces.size>8) { Text("Remover") }
+        }
+        Strip {
+            listOf("Imagem","Texto","Papel","Estojo").forEachIndexed { i,name ->
+                FilterChip(tab==i,{ tab=i },{ Text(name) })
+            }
+        }
+        when(tab) {
+            0 -> {
+                Strip {
+                    FilledTonalButton({ pick.launch(arrayOf("image/*")) }) { Text("Escolher foto") }
+                    if (part.image!=null) TextButton({ update(part.copy(image=null)) }) { Text("Retirar") }
+                }
+                if (part.image!=null) {
+                    Strip {
+                        TextButton({ update(part.copy(turn=(part.turn+90f)%360f)) }) { Text("Girar 90°") }
+                        TextButton({ update(part.copy(zoom=1f,x=0f,y=0f,turn=0f)) }) { Text("Centralizar") }
+                    }
+                    Text("Ampliação"); Slider(part.zoom,{ update(part.copy(zoom=it)) },valueRange=.3f..5f)
+                    Text("Rotação"); Slider(part.turn,{ update(part.copy(turn=it)) },valueRange=-360f..360f)
+                    Text("Sombra"); Slider(part.shade,{ update(part.copy(shade=it)) },valueRange=0f..1f)
+                }
+            }
+            1 -> {
+                OutlinedTextField(draft.title,{ draft=draft.copy(title=it.take(110)) },Modifier.fillMaxWidth(),label={ Text("Título da edição") })
+                OutlinedTextField(draft.artist,{ draft=draft.copy(artist=it.take(110)) },Modifier.fillMaxWidth(),label={ Text("Artista") })
+                Strip {
+                    FilterChip(part.title,{ update(part.copy(title=!part.title)) },{ Text("Título e artista") })
+                    if (!trim.spine && record.songs.isNotEmpty())
+                        FilterChip(part.tracks,{ update(part.copy(tracks=!part.tracks)) },{ Text("Lista de faixas") })
+                }
+                OutlinedTextField(part.text,{ update(part.copy(text=it.take(if(trim.spine) 140 else 1800))) },Modifier.fillMaxWidth(),
+                    label={ Text("Créditos, texto ou dedicatória") },maxLines=6)
+                Strip { listOf("Serifa","Negrito","Mono").forEachIndexed { i,s ->
+                    FilterChip(part.type==i,{ update(part.copy(type=i)) },{ Text(s) })
+                } }
+                Text("Corpo"); Slider(part.size,{ update(part.copy(size=it)) },valueRange=.45f..1.65f)
+                if (!trim.spine) {
+                    Text("Posição"); Slider(part.top,{ update(part.copy(top=it)) },valueRange=.04f.. .78f)
+                }
+                TextButton({ update(part.copy(lightInk=!part.lightInk)) }) { Text(if(part.lightInk) "Usar tinta escura" else "Usar tinta clara") }
+            }
+            2 -> {
+                Strip {
+                    stocks.forEachIndexed { n,inks ->
+                        Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(inks.first),Color(inks.second))))
+                            .border(if (n==part.palette) 3.dp else 0.dp,MaterialTheme.colorScheme.onSurface,CircleShape)
+                            .clickable { update(part.copy(palette=n,lightInk=n!=4)) })
+                    }
+                }
+                Strip { listOf("Órbitas","Sulcos","Filete","Liso").forEachIndexed { i,s ->
+                    FilterChip(part.motif==i,{ update(part.copy(motif=i)) },{ Text(s) })
+                } }
+            }
+            else -> {
+                Strip { listOf("Jewel","DVD","Slim","Digipak","Box").forEachIndexed { i,s ->
+                    FilterChip(draft.box==i,{ draft=draft.copy(box=i) },{ Text(s) })
+                } }
+                Strip { listOf("Cristal","Fumê","Jade").forEachIndexed { i,s ->
+                    FilterChip(draft.finish==i,{ draft=draft.copy(finish=i) },{ Text(s) })
+                } }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun CreatorObject(record: DiscRecord, design: Jacket, panel: Panel, prints: Map<Panel,Bitmap>, proof: Bitmap?) {
+    val art = LocalDesign.current
+    val direction = when(panel) { Panel.BACK -> 180f; Panel.LEFT -> 86f; Panel.RIGHT -> -86f; else -> -11f }
+    var yaw by remember(panel) { mutableFloatStateOf(direction) }
+    var pitch by remember(panel) { mutableFloatStateOf(-8f) }
+    val motion = discTime(450)
+    val x = animateFloatAsState(yaw,tween(min(48,motion)),label="Vista")
+    val open = panel in listOf(Panel.LABEL,Panel.LINER,Panel.TRAY,Panel.LEAF)
+    var renderer by remember { mutableStateOf("") }
+    CompositionLocalProvider(LocalDesign provides art.copy(finish=design.finish,disc=art.disc.copy(box=design.box)),
+        LocalAlbumPhotos provides emptyMap()) {
+        Plinth(Modifier.fillMaxWidth().height(250.dp)) {
+            PhysicalObject(record,null,{
+                ObjectPose(yaw=x.value,pitch=pitch,open=if(open) 1f else 0f,
+                    lift=if(panel==Panel.LABEL) 1f else if(panel==Panel.TRAY) .62f else 0f,
+                    paper=if(panel==Panel.LEAF) 1f else 0f)
+            },Modifier.fillMaxSize().pointerInput(panel) {
+                detectTransformGestures { _,pan,_,_ ->
+                    yaw+=pan.x/size.width*260f; pitch=(pitch-pan.y/size.height*160f).coerceIn(-80f,80f)
+                }
+            },preview=prints,onStatus={renderer=it}) {
+                if (proof!=null) Image(proof.asImageBitmap(),"Molde pessoal",Modifier.fillMaxSize())
+            }
+        }
+        Text(renderer,style=MaterialTheme.typography.labelSmall)
+    }
+}

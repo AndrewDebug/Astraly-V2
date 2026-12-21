@@ -41,8 +41,8 @@ internal enum class Identity(
         Color(0xFFFFAECA), 9, 1, 64),
     LUMEN("lumen", "Lumen", InterfaceGroup.MODERN, "Um jardim de pequenas descobertas. Capas em pétalas, papel tingido e um caderno para ouvir devagar.",
         Color(0xFFA44839), 24, 2, 56, FontFamily.Serif),
-    DISC("disc", "Disc", InterfaceGroup.RETRO, "Do estojo à bandeja. Gire o álbum, leia a contracapa, folheie os encartes e guarde fotos da sua edição.",
-        Color(0xFF98DFE8), 4, 2, 58);
+    DISC("disc", "Disc", InterfaceGroup.RETRO, "Uma estante, um toca-discos de bolso e um ateliê. Examine tiragens reais ou desenhe sua própria edição.",
+        Color(0xFFFF9769), 13, 2, 58, FontFamily.Serif);
 
     companion object {
         fun from(id: String?) = entries.firstOrNull { it.id == id } ?: NEBULA
@@ -79,7 +79,7 @@ internal fun InterfaceTheme(identity: Identity, draft: StudioDesign? = null, con
         val body = if (identity == PIXEL || identity == MONOLITH) family else FontFamily.Default
         val tight = identity == MONOLITH
         val weight = when (identity) {
-            LUMEN, AURORA -> FontWeight.Normal
+            LUMEN, AURORA, DISC -> FontWeight.Normal
             MONOLITH -> FontWeight.Medium
             VAPOR -> FontWeight.SemiBold
             HIFI -> FontWeight.Medium
@@ -146,10 +146,11 @@ private fun Identity.studioPalette(ink: Color, finish: Int): ColorScheme {
         PIXEL -> Color(0xFF091C13)
         HIFI -> Color(0xFF100F0E)
         VAPOR -> Color(0xFF15102B)
-        DISC -> listOf(Color(0xFF101820), Color(0xFF1B191B), Color(0xFF0B1023))[finish]
+        DISC -> listOf(Color(0xFF211311), Color(0xFF181517), Color(0xFF10231D))[finish]
         NEBULA, LUMEN -> return base
     }
     val paper = when (this) {
+        DISC -> Color(0xFFFFE9D2)
         AURORA -> Color(0xFFF7F2E6)
         MOSAIC -> Color(0xFFF4F5FF)
         CASSETTE -> Color(0xFFF6E9CE)

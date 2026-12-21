@@ -316,16 +316,16 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     ScalePicker("Embalagem ilustrativa", listOf("Jewel", "DVD", "Slim", "Digipak", "Box"), d.box) {
         proof = true; set(d.copy(box = it))
     }
-    Note("Edições identificadas usam o formato da tiragem. O modo leve também entra em economia de energia.")
+    Note("Gire o objeto com o dedo. A economia de energia reduz a resolução. Temperatura alta ou falha gráfica ativam a vista leve.")
     ScalePicker("Disc Care", listOf("Lacrado", "Manuseado", "Vintage"), d.wear) { set(d.copy(wear = it)) }
-    ScalePicker("Acabamento", listOf("Cristal", "Fumê", "Cobalto"), design.finish) { change(design.copy(finish = it)) }
+    ScalePicker("Acabamento", listOf("Cristal", "Fumê", "Jade"), design.finish) { change(design.copy(finish = it)) }
     ScalePicker("Disco", listOf("Prata", "Ouro", "Dicroico"), design.detail) { change(design.copy(detail = it)) }
     ScalePicker("Reflexos", listOf("Foscos", "Naturais", "Intensos"), d.glare) { set(d.copy(glare = it)) }
     ScalePicker("Sala", roomTitles, d.room) { set(d.copy(room = it)) }
     ScalePicker("Luz", listOf("Baixa", "Média", "Aberta"), d.light) { set(d.copy(light = it)) }
     ScalePicker("Exposição", listOf("Conjunto", "Disco", "Capa"), d.exhibit) { set(d.copy(exhibit = it)) }
     ScalePicker("Director’s Menu", directorTitles, d.director) { set(d.copy(director = it)) }
-    ScalePicker("Bandeja", listOf("Grafite", "Cobre", "Anil"), d.transport) { proof = false; transport = true; set(d.copy(transport = it)) }
+    ScalePicker("Toca-discos", listOf("Maré", "Latão", "Matcha"), d.transport) { proof = false; transport = true; set(d.copy(transport = it)) }
     ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
     ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
     ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }
@@ -335,5 +335,5 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     ScalePicker("Sound Room", listOf("Silêncio", "Clique do sistema"), if (d.sounds) 1 else 0) {
         set(d.copy(sounds = it == 1))
     }
-    Note("O clique depende dos sons de toque do Android. Para criar sua própria edição, use Presets.")
+    Note("O clique depende dos sons de toque do Android. Abra o Disc Creator na estante para desenhar capas, discos e encartes.")
 }

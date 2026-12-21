@@ -65,11 +65,20 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
                 }
                 line()
             }
-            DISC -> Column(Modifier.padding(horizontal = 7.dp).housing().then(open)) {
-                line()
-                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Jewel(Modifier.width(if (tight) 46.dp else 59.dp), art = portrait)
-                    miniature(Modifier.weight(1f).padding(horizontal = 8.dp), c.onSurface)
+            DISC -> Column(Modifier.padding(horizontal=11.dp).clip(RoundedCornerShape(32.dp,12.dp,12.dp,32.dp))
+                .background(Brush.horizontalGradient(listOf(c.surfaceContainerHigh,c.surfaceContainerLow)))
+                .border(1.dp,c.primary.copy(.24f),RoundedCornerShape(32.dp,12.dp,12.dp,32.dp)).then(open)) {
+                Row(Modifier.padding(start=5.dp,end=2.dp,top=5.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(if(tight) 44.dp else 53.dp), Alignment.Center) {
+                        Foil(Modifier.fillMaxSize(),state.advancing && motion && LocalTabVisible.current)
+                        portrait(Modifier.fillMaxSize(.74f).clip(androidx.compose.foundation.shape.CircleShape))
+                        Box(Modifier.size(7.dp).background(c.background,androidx.compose.foundation.shape.CircleShape))
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                        miniature(Modifier.fillMaxWidth(),c.onSurface)
+                        Spacer(Modifier.height(4.dp))
+                        line()
+                    }
                     play()
                     nextKey()
                 }

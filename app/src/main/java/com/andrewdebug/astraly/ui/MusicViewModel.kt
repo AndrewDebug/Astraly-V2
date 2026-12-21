@@ -170,6 +170,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         virtualShelf(items, library, albums)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<DiscRecord>())
     internal fun collectDisc(block: DiscVault.() -> DiscVault) = save { cabinet.change(block) }
+    internal suspend fun storeJacket(record: DiscRecord, jacket: com.andrewdebug.astraly.data.Jacket) {
+        cabinet.change {
+            keep(record).copy(jackets = jackets + (record.key to jacket), personal = personal + record.key)
+        }
+    }
     internal suspend fun passport(ids: List<String>) = app.store.events.passport(app.store, ids)
     internal suspend fun pressDisc(old: String?, label: com.andrewdebug.astraly.data.DiscPrint?,
         record: DiscRecord) = app.store.burnDisc(old, label, record.title, record.note, record.cover,

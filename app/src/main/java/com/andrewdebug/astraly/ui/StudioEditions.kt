@@ -40,11 +40,16 @@ private val directions by lazy {
                 StudioPreset("Folha de chá", StudioDesign(finish = 1, detail = 1, arrangement = 2, accent = 0x396859, firstLibrary = 1)),
                 StudioPreset("Pétalas de maio", StudioDesign(finish = 2, detail = 2, arrangement = 1, accent = 0x924B74, chapters = listOf("artists", "albums"))))),
         DISC to ArtDirection(
-            FinishSet("Estojo", "Cristal", "Fumê", "Cobalto"),
+            FinishSet("Estojo", "Cristal", "Fumê", "Jade"),
             FinishSet("Reflexo do disco", "Prata", "Ouro", "Dicroico"),
             FinishSet("Expositor", "Prateleiras", "Vitrine", "Arquivo"),
-            listOf(0x98DFE8, 0xFFCA81, 0xC7ABFF, 0xE7EEF3),
+            listOf(0xFF9769, 0xFFD793, 0xB8E7AC, 0xFFB6C8),
             listOf(
+                StudioPreset("Maré de verão", StudioDesign(accent=0xFF9863,typography=1,disc=DiscArt(stage=1,glare=2,transport=0))),
+                StudioPreset("Latão escovado", StudioDesign(finish=1,typography=2,accent=0xEDC483,detail=1,
+                    disc=DiscArt(stage=0,framing=1,transport=1,glare=1,box=3,room=2))),
+                StudioPreset("Matcha", StudioDesign(finish=2,accent=0xBFE5AF,arrangement=1,
+                    disc=DiscArt(stage=2,transport=2,box=2,glare=0,room=3,tempo=2))),
                 StudioPreset("Locadora • 1997", StudioDesign(finish = 2, accent = 0xE7EEF3, transport = 2,
                     disc = DiscArt(box = 1, director = 3, room = 4, transport = 2, glare = 2, exhibit = 2, stage = 2, framing = 1))),
                 StudioPreset("Depois da aula", StudioDesign(finish = 1, detail = 1, accent = 0xFFCA81, typography = 1,

@@ -182,7 +182,7 @@ internal fun DiscChanger(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                         cameraDistance = 14 * density
                     }.background(Color.Black, RoundedCornerShape(3.dp)), Alignment.Center) {
                         if (record == null) Text("0${i+1}", color = Color.Gray)
-                        else Sleeve(record, vault.selections[id], Modifier.fillMaxWidth().clickable { tick(); desk.play(record, journey = true) })
+                        else Sleeve(record, vault.edition(id), Modifier.fillMaxWidth().clickable { tick(); desk.play(record, journey = true) })
                     }
                 }
             }

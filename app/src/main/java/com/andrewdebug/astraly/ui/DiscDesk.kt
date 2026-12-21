@@ -39,7 +39,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 
 internal enum class DiscPage(val label: String) {
-    SHELF("Estante"), BOX("Estojo"), DECK("CD Player"), DVD("DVD"), BOOK("Encarte"),
+    CREATOR("Disc Creator"), SHELF("Estante"), BOX("Estojo"), DECK("CD Player"), DVD("DVD"), BOOK("Encarte"),
     EDITIONS("Edições"), EXTRAS("Extras"), BURN("Burn Your CD"), CHANGER("Disc Changer"),
     PASSPORT("Disc Passport"), ROOM("Listening Room"), DISPLAY("Exposição"), LAB("Audio Lab"), LYRICS("Letras")
 }
@@ -125,7 +125,7 @@ internal fun DiscHost(desk: DiscDesk) {
     val record = if (follow) playing else visit.record?.let { initial ->
         shelf.firstOrNull { it.key == initial.key && (!initial.ordered || it.ordered) } ?: initial
     } ?: playing
-    val edition = record?.let { vault.selections[it.key] }
+    val edition = record?.let { vault.edition(it.key) }
     val stack = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val retained = remember { mutableSetOf<String>() }
     val openKeys = desk.screenKeys
@@ -150,7 +150,7 @@ internal fun DiscHost(desk: DiscDesk) {
         }
         val artwork = remember(song?.id) { PlayerArtworkState() }
         CompositionLocalProvider(LocalTabVisible provides true, LocalBottomSpace provides 0.dp,
-            LocalAlbumPhotos provides vault.photographs,
+            LocalAlbumPhotos provides remember(vault) { vault.artwork() },
             LocalSharedCovers provides null, LocalGlassSource provides null,
             LocalCatalog provides { desk.close(); open(it) },
             LocalVersions provides { desk.close(); versions(it) }) {
@@ -158,12 +158,12 @@ internal fun DiscHost(desk: DiscDesk) {
                 when {
                     visit.page == DiscPage.LYRICS && song != null -> LyricsScreen(model, state, song, artwork, desk::back)
                     visit.page == DiscPage.LAB && song != null -> AudioLab(model, state, song, artwork, desk::back)
-                    else -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                    else -> Column(Modifier.fillMaxSize().discSafeBounds()) {
                         if (!full) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(desk::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
                                 Column(Modifier.weight(1f)) {
-                                    Text(visit.page.label, style = MaterialTheme.typography.titleLarge)
+                                    Text(visit.page.label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(when (visit.page) {
                                         DiscPage.SHELF -> "Coleção virtual"
                                         DiscPage.CHANGER -> "Cinco posições"
@@ -196,6 +196,7 @@ internal fun DiscHost(desk: DiscDesk) {
                                         TextButton({ desk.go(DiscPage.SHELF, null) }) { Text("Abrir estante") }
                                         TextButton(desk::close) { Text("Fechar") }
                                     }
+                                    visit.page == DiscPage.CREATOR -> DiscCreator(desk, record, vault)
                                     visit.page == DiscPage.BOX -> Unbox(desk, record, desk.inspect ?: edition, vault)
                                     visit.page == DiscPage.DECK -> CDPlayer(desk, record, edition, state)
                                     visit.page == DiscPage.DVD -> DirectorMenu(desk, record, desk.inspect ?: edition)

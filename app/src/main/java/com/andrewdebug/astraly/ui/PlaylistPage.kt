@@ -141,6 +141,7 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
                         TextButton({ if (print == null) desk?.burn(record) else desk?.go(DiscPage.BOX, record) }) {
                             Text(if (print == null) "Burn Your CD  ·  Criar coletânea" else "Manusear CD virtual")
                         }
+                        if (tracks.isNotEmpty()) TextButton({ desk?.go(DiscPage.CREATOR,record) }) { Text("Criar embalagem · Disc Creator") }
                     }
                     if (tracks.isNotEmpty()) CollectionTransport(true, play = { model.playback.playAll(tracks) },
                         mix = { model.playback.playAll(tracks.shuffled()) }) { enqueue(tracks) }

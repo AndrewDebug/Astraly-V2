@@ -38,8 +38,8 @@ internal data class CaseGeometry(val width: Float, val height: Float, val thickn
     val pivot get() = hinge / width
 }
 
-internal val JewelBox = CaseGeometry(142f, 125f, 10.4f, 11f)
-internal val KeepCase = CaseGeometry(135f, 190f, 14f, 9f)
+internal val JewelBox = CaseGeometry(142f, 125f, 12.6f, 11f)
+internal val KeepCase = CaseGeometry(135f, 190f, 16f, 9f)
 
 @Composable
 internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDesign.current.disc.box), art: @Composable (Modifier) -> Unit) {
@@ -126,17 +126,20 @@ private fun ListeningRoom.Tray() {
     val vault by model.vault.collectAsStateWithLifecycle()
     val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
     val tick = mechanicalClick()
+    locatePressing(desk,record,vault,desk?.current == null)
     val ejected = desk?.ejected == true && !state.playing
     LaunchedEffect(state.playing) { if (state.playing) desk?.ejected = false }
-    TrayScene(record, vault.selections[record.key], ejected, state.advancing,
-        Modifier.widthIn(max = if (short) 245.dp else 370.dp).fillMaxWidth()) {
+    TrayScene(record, vault.edition(record.key), ejected, state.advancing,
+        Modifier.widthIn(max = if (short) 259.dp else 422.dp).fillMaxWidth(),onKey = { action ->
+            when(action) { -1 -> previous(); 1 -> next(); else -> { tick(); player.toggle() } }
+        }) {
         tick()
         if (!ejected && state.playing) model.playback.toggle()
         desk?.ejected = !ejected
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp)) { art(Modifier.fillMaxSize()) }
-        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Álbum") }
+        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Abrir estojo") }
         TextButton({ desk?.go(DiscPage.DECK, record) }) { Text("Faixas") }
         TextButton({ desk?.go(DiscPage.ROOM, record) }) { Text("Sala") }
     }
@@ -146,30 +149,37 @@ private fun ListeningRoom.Tray() {
 internal fun ListeningRoom.DiscPlayer() {
     val c = MaterialTheme.colorScheme
     Stage(Modifier.padding(horizontal = 14.dp), first = {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Key(HIDE)
-            Text(track.album ?: "Disc", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.album ?: "Disc",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,
+                textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
             Key(QUEUE)
         }
         val vault by model.vault.collectAsStateWithLifecycle()
-        CompositionLocalProvider(LocalAlbumPhotos provides vault.photographs) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { Tray() }
+        CompositionLocalProvider(LocalAlbumPhotos provides remember(vault) { vault.artwork() }) {
+            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) { Tray() }
         }
     }, second = {
-        Column(Modifier.fillMaxWidth().padding(top = 10.dp).background(
-            Brush.verticalGradient(listOf(c.surfaceContainerHigh,c.surfaceContainerLow)),RoundedCornerShape(18.dp))
-            .border(1.dp,c.outlineVariant.copy(.56f),RoundedCornerShape(18.dp)).padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Byline(MaterialTheme.typography.titleLarge.copy(fontFamily=FontFamily.Serif), c.onSurface, lines = 2) }
-                FavoriteButton(model, track)
+        // The transport and the printed song strip sit on the same open surface.
+        Column(Modifier.fillMaxWidth().padding(horizontal=5.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Byline(MaterialTheme.typography.headlineSmall.copy(fontFamily=FontFamily.Serif),c.onSurface,lines=1)
+                }
+                FavoriteButton(model,track)
             }
             Cursor()
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                Key(SHUFFLE); Transport(25.dp, 54.dp); Key(REPEAT)
+            Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
+                Key(SHUFFLE); Transport(30.dp,60.dp); Key(REPEAT)
             }
+            Spacer(Modifier.height(9.dp))
+            HorizontalDivider(color=c.outlineVariant.copy(.38f))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment=Alignment.CenterVertically) {
+                Key(LYRICS,legend=true); Key(LAB,legend=true); Key(EFFECTS,legend=true); Key(RADIO,legend=true)
+            }
+            Spacer(Modifier.height(12.dp))
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) { Key(LYRICS); Key(RADIO); Key(EFFECTS); Key(LAB) }
     })
 }
 

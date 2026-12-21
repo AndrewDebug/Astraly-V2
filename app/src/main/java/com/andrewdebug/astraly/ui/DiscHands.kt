@@ -30,6 +30,7 @@ import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.launch
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -41,25 +42,39 @@ import kotlinx.coroutines.isActive
 
 @Composable
 internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Boolean, playing: Boolean,
-    modifier: Modifier, eject: () -> Unit) {
-    val duration = discTime(800)
-    val drawer = animateFloatAsState(if (ejected) 1f else 0f, tween(duration), label="Gaveta")
-    val insert = remember(record?.key) { Animatable(if (duration > 0 && !ejected) .92f else 0f) }
+    modifier: Modifier, onKey: ((Int) -> Unit)? = null, eject: () -> Unit) {
+    val duration = discTime(950)
+    val drawer = animateFloatAsState(if (ejected) 1f else 0f, tween(duration), label="Tampa")
+    val insert = remember(record?.key) { Animatable(if (duration > 0 && !ejected) .91f else 0f) }
     val spin = remember(record?.key) { mutableFloatStateOf(0f) }
-    val animate = playing && !ejected && duration > 0 && !discEconomy()
+    val animate = playing && !ejected && duration > 0
+    val saving = discEconomy()
     var inSight by remember { mutableStateOf(false) }
     var native by remember { mutableStateOf(false) }
+    var renderer by remember { mutableStateOf("") }
+    var pitch by rememberSaveable { mutableFloatStateOf(-31f) }
+    var yaw by rememberSaveable { mutableFloatStateOf(-14f) }
+    var pressed by remember { mutableIntStateOf(2) }
+    val up = animateFloatAsState(pitch, tween(min(64,duration)),label="Inclinação")
+    val angle = animateFloatAsState(yaw, tween(min(64,duration)),label="Aparelho")
+    val framing = LocalDesign.current.disc.framing
+    val currentKey by rememberUpdatedState(onKey)
+    val currentEject by rememberUpdatedState(eject)
+    val resumed by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val running = inSight && animate && LocalTabVisible.current &&
+        resumed.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(pressed) { if (pressed != 2) { delay(120); pressed = 2 } }
     LaunchedEffect(insert, native) {
-        if (!native) delay(300)
+        if (!native) delay(370)
         insert.animateTo(0f, tween(duration))
     }
-    LaunchedEffect(animate, native, inSight) {
-        if (native && inSight && animate) {
+    LaunchedEffect(running,native,saving) {
+        if (native && running) {
             var last = withFrameNanos { it }
             while (isActive) {
-                delay(26)
+                delay(if (saving) 75L else 25L)
                 val now = withFrameNanos { it }
-                spin.floatValue = (spin.floatValue + (now - last).coerceAtMost(100000000L) * .000000069f) % 360f
+                spin.floatValue = (spin.floatValue + (now - last).coerceAtMost(110000000L)*.000000071f) % 360f
                 last = now
             }
         }
@@ -70,22 +85,43 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
         val active = record?.songs?.firstOrNull { it.id == trackId }
         if (record != null && active != null) record.copy(songs = listOf(active)) else record
     }
-    Plinth(modifier.aspectRatio(1.22f).clickable(onClickLabel = title, onClick = eject)
-        .semantics { contentDescription = title }) {
-        PhysicalObject(medium,edition,{
-            ObjectPose(deck=true, pitch=2f, yaw=-7f, spin=spin.floatValue,
-                eject=max(drawer.value,insert.value), lit=playing && !ejected)
-        },Modifier.fillMaxSize().onGloballyPositioned { inSight = !it.boundsInWindow().isEmpty },
-            deck=true,onMode={ native=it }) {
-            SimpleTray(medium,edition,ejected,animate && inSight, Modifier.fillMaxWidth(), eject)
+    fun pose() = ObjectPose(deck=true, pitch=up.value, yaw=angle.value, spin=spin.floatValue,
+        eject=max(drawer.value,insert.value), lit=playing && !ejected,press=pressed)
+    Column(modifier,horizontalAlignment=Alignment.CenterHorizontally) {
+        Plinth(Modifier.fillMaxWidth().aspectRatio(1.06f)) {
+            PhysicalObject(medium,edition,::pose,Modifier.fillMaxSize()
+                .onGloballyPositioned { inSight = !it.boundsInWindow().isEmpty }
+                .pointerInput(native) {
+                    if (native) detectTransformGestures { _, delta,_,_ ->
+                        yaw = (yaw + 135f*delta.x / size.width).coerceIn(-66f,66f)
+                        pitch = (pitch - 120f*delta.y / size.height).coerceIn(-68f,14f)
+                    }
+                }.pointerInput(native, framing,insert) {
+                    if (native) detectTapGestures(onTap = { point ->
+                        val k = deckButton(pose(),framing,size.width,size.height,point.x,point.y)
+                        if (k == null || currentKey == null) currentEject()
+                        else { pressed = k; currentKey?.invoke(k) }
+                    })
+                }.semantics { contentDescription = title; onClick(title) { currentEject(); true } },
+                deck=true,onMode={ native=it },onStatus={ renderer=it }) {
+                SimpleTray(medium,edition,ejected,running && !saving,Modifier.fillMaxWidth(),eject)
+            }
         }
-        val prints = localPrints(medium,edition) + edition?.archive?.scans.orEmpty()
-        if (medium?.print?.image == null && labelPhoto(medium,edition,prints) == null) {
-            Text("Disco ilustrativo",Modifier.align(Alignment.BottomStart).padding(4.dp),
-                style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        val scans = localPrints(medium,edition) + edition?.archive?.scans.orEmpty()
+        val source = when {
+            scans.any { it.designed } -> "Minha edição"
+            labelPhoto(medium,edition,scans) != null -> "Arte da mídia"
+            medium?.print?.image != null -> "CD pessoal"
+            else -> "Disco ilustrativo"
         }
-        Icon(Icons.Rounded.Eject,null,Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp),
-            tint=MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+            Text("$source  ·  $renderer",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(eject) {
+                Icon(Icons.Rounded.Eject,null,Modifier.size(17.dp))
+                Text(if (ejected) " Inserir" else " Ejetar")
+            }
+        }
     }
 }
 
@@ -99,32 +135,51 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
     var saving by rememberSaveable { mutableStateOf(false) }
     val preview = desk.inspect != null
     val tick = mechanicalClick()
-    val big = MaterialTheme.typography.headlineSmall
+    var run by remember { mutableIntStateOf(0) }
+    val lookup = locatePressing(desk,record,vault,!preview,run)
+    val my = record.key in vault.personal && !preview
+    val project = vault.jackets[record.key]
+    val albumTitle = if (my) project?.title else edition?.pressing?.name
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
         horizontalAlignment=Alignment.CenterHorizontally) {
         if (preview) TextButton(desk::back) { Text("Sair da consulta desta tiragem") }
-        if (edition != null) Text(edition.pressing.description,Modifier.padding(horizontal=20.dp),
-            textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        if (preview && edition?.archive?.matches == false) Text("Edição alternativa. O áudio continua sendo o do catálogo.",
-            Modifier.padding(12.dp), style=MaterialTheme.typography.labelMedium)
-        key(edition?.pressing?.id) {
-            HandleAlbum(record,edition,scans) { desk.go(DiscPage.BOOK,record) }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        HandleAlbum(record,edition,scans) { desk.go(DiscPage.BOOK,record) }
+        Column(Modifier.fillMaxWidth().padding(horizontal=19.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(record.title, style=big,fontFamily=FontFamily.Serif)
-                    Text(record.artist, color=MaterialTheme.colorScheme.primary)
+                    Text(albumTitle ?: record.title,style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
+                    Text(if(my) project?.artist ?: record.artist else record.artist,color=colors.primary)
                 }
-                if (record.songs.isNotEmpty()) FilledIconButton({
+                if (record.songs.isNotEmpty()) FilledTonalButton({
                     tick(); desk.play(record,journey=true); desk.go(DiscPage.DECK,record)
-                },Modifier.size(54.dp)) { Icon(Icons.Rounded.PlayArrow, if(record.ordered) "Ouvir álbum em ordem" else "Ouvir seleção") }
+                }) { Icon(Icons.Rounded.PlayArrow,null); Text("Ouvir") }
             }
-            if (record.print == null) TextButton({ desk.go(DiscPage.EDITIONS,record) }) {
-                Icon(Icons.Rounded.ManageSearch,null)
-                Text(if (edition == null) "  Localizar edição física" else "  Conferir outras edições")
+            if (lookup != null) {
+                if (lookup.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(lookup,style=MaterialTheme.typography.bodySmall)
+                if (!lookup.endsWith("…")) TextButton({ run++ }) { Text("Tentar de novo") }
             }
-            if (!preview) PhotoDrawer(desk,record,edition)
+            if (my) Text("Disc Creator · minha edição",color=colors.primary,style=MaterialTheme.typography.labelMedium)
+            if (edition != null) {
+                val origin = when {
+                    preview -> "Em consulta"
+                    record.key in vault.automatic -> "Tiragem sugerida"
+                    else -> "Tiragem escolhida"
+                }
+                Text("$origin · ${edition.pressing.description}",style=MaterialTheme.typography.bodySmall,
+                    color=colors.onSurfaceVariant)
+                if (!edition.archive.matches) Text("Esta tiragem não altera o áudio do catálogo.",style=MaterialTheme.typography.bodySmall)
+            }
+            Strip {
+                if (!preview && record.reference()!=null)
+                    TextButton({ desk.go(DiscPage.EDITIONS,record) }) { Text(if (edition == null) "Edições físicas" else "Trocar edição") }
+                if (!preview) TextButton({ desk.go(DiscPage.CREATOR,record) }) { Text("Disc Creator") }
+                if (!preview && project!=null) TextButton({ desk.model.collectDisc {
+                    copy(personal=if (my) personal-record.key else personal+record.key)
+                } }) { Text(if(my) "Ver original" else "Usar minha edição") }
+            }
+            if (!my && !preview) PhotoDrawer(desk,record,edition)
             if (desk.inspect == null) {
                 AlbumLine("${record.songs.size} faixas   ·   ${record.subtitle}", tracks) { tracks = !tracks }
                 AnimatedVisibility(tracks) { DiscTracks(desk,record) }
@@ -160,16 +215,17 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     val d = LocalDesign.current.disc
     val motion = discTime(820)
     val tick = mechanicalClick()
-    val shape = edition.geometry(d.box)
-    val id = edition?.pressing?.id
+    val shape = scans.firstOrNull()?.box?.let(::caseForm) ?: edition.geometry(d.box)
+    val id = record.key
     var mode by rememberSaveable(id) { mutableStateOf(Handling.CLOSED) }
-    var yaw by rememberSaveable(id) { mutableFloatStateOf(-12f) }
-    var pitch by rememberSaveable(id) { mutableFloatStateOf(-6f) }
+    var yaw by rememberSaveable(id) { mutableFloatStateOf(-24f) }
+    var pitch by rememberSaveable(id) { mutableFloatStateOf(-14f) }
     var zoom by rememberSaveable(id) { mutableFloatStateOf(1f) }
     var reflective by rememberSaveable(id) { mutableStateOf(false) }
     var drag by remember { mutableStateOf(false) }
     var gpu by remember { mutableStateOf(false) }
-    var sheet by remember { mutableIntStateOf(-1) }
+    var renderer by remember { mutableStateOf("") }
+    var sheet by remember(scans) { mutableIntStateOf(-1) }
     if (sheet in scans.indices) ScanViewer(scans,sheet) { sheet = -1 }
     val open = mode != Handling.CLOSED
     val a = animateFloatAsState(if (open) 1f else 0f,tween(motion),label="Dobradiça")
@@ -233,7 +289,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             }
             .clickable(onClickLabel=title, onClick=tap)
             .semantics { contentDescription = "${record.title}, ${faceLabels[focus]}. $title" },
-            onMode = { gpu = it }) {
+            onMode = { gpu = it }, onStatus = { renderer = it }) {
             FlatAlbum(record,edition,shape,scans,pose())
         }
     }
@@ -242,9 +298,10 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         val label = when {
             mode==Handling.DISC && reflective -> "Face refletiva ilustrativa"
             real && focus in listOf("Left","Right") && match?.faces?.contains("Back") == true -> "Lombadas na contracapa · veja a foto integral"
+            real && match?.designed == true -> "${match.label()} · Disc Creator"
             real && match?.personal == true -> "${match.label()} · foto pessoal"
             real -> "${match?.label()} · arquivo da edição"
-            focus == "Back" -> "Contracapa indisponível nesta seleção"
+            focus == "Back" -> "Verso ilustrativo · consulte as edições físicas"
             else -> "${faceLabels.getValue(focus)} · representação ilustrativa"
         }
         Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
@@ -258,8 +315,8 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             }
         }
         if (!compact) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                if (!open) TextButton({ rotate(if (nearest==2) 0f else 180f) }) { Text(if(nearest==2) "Frente" else "Verso") }
+            Strip {
+                if (!open) TextButton({ rotate(if (nearest==2) 0f else 180f) }) { Text(if(nearest==2) "Frente" else "Ver verso") }
                 if (mode == Handling.OPEN) TextButton({ action(Handling.PAPER) }) { Text("Retirar encarte") }
                 if (mode == Handling.PAPER) TextButton(booklet) { Text("Folhear") }
                 if (mode == Handling.DISC) TextButton({ reflective = !reflective; tick() }) { Text("Virar disco") }
@@ -268,7 +325,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                     Text(if (focus == "Back" && match != null) "Ampliar verso" else "Fotos · ${scans.size}")
                 }
             }
-            Text(if (gpu) "Arraste para girar · pince para aproximar" else "Vista leve · arraste para girar",
+            Text(if (gpu) "$renderer   ·   Arraste ou use a pinça" else renderer,
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -327,8 +384,15 @@ internal fun NostalgiaProof(track: Track? = null) {
     }
     Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            HandleAlbum(record,null,emptyList(),compact=true) {}
-            Text("Arraste o estojo para girar · modelo ilustrativo",Modifier.padding(10.dp),
+            var machine by rememberSaveable { mutableStateOf(true) }
+            var lifted by rememberSaveable { mutableStateOf(false) }
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                FilterChip(machine,{ machine=true },{ Text("Aparelho") })
+                FilterChip(!machine,{ machine=false },{ Text("Estojo") })
+            }
+            if (machine) TrayScene(record,null,lifted,false,Modifier.widthIn(max=252.dp).fillMaxWidth()) { lifted=!lifted }
+            else HandleAlbum(record,null,emptyList(),compact=true) {}
+            Text("Arraste para girar · modelo ilustrativo",Modifier.padding(10.dp),
                 textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
         }
     }
