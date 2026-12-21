@@ -28,7 +28,8 @@ internal data class Pressing(
 }
 
 @Serializable
-internal data class PrintScan(val faces: List<String>, val url: String, val large: String = url, val caption: String = "")
+internal data class PrintScan(val faces: List<String>, val url: String, val large: String = url, val caption: String = "",
+    val original: String = large, val personal: Boolean = false, val discNumber: Int? = null)
 
 @Serializable
 internal data class PressTrack(
@@ -44,7 +45,7 @@ internal data class SleeveArchive(
     val matches: Boolean, val scans: List<PrintScan>, val media: List<Medium> = emptyList(),
     val labels: List<String> = emptyList(), val credits: List<String> = emptyList(),
     val genres: List<String> = emptyList(), val date: String = "", val group: String = "",
-    val unavailable: Boolean = false
+    val unavailable: Boolean = false, val packaging: String = "", val barcode: String = ""
 )
 
 // Metadata only. The transport, credentials and caches for playable media are never used.
@@ -93,16 +94,17 @@ internal object PhysicalEditions {
             song.title.tags() == (recording.field("title") + " " + recording.field("disambiguation")).tags()
     }
 
-    suspend fun search(context: Context, song: Track, offset: Int = 0): Pair<List<Pressing>, Boolean> = withContext(Dispatchers.IO) {
+    suspend fun search(context: Context, song: Track, offset: Int = 0, barcode: String = ""): Pair<List<Pressing>, Boolean> = withContext(Dispatchers.IO) {
         val album = song.album?.baseTitle().orEmpty()
         val artist = song.artist.removeSuffix(" - Topic").key()
         if (artist.isBlank() || (album.isBlank() && song.title.key().isBlank())) return@withContext emptyList<Pressing>() to false
-        val byRecording = album.isBlank()
+        val exactCode = barcode.takeIf { it.matches(Regex("[0-9]{8,14}")) }
+        val byRecording = album.isBlank() && exactCode == null
         val path = if (byRecording) "https://musicbrainz.org/ws/2/recording/" else "$releases/"
         val term = if (byRecording) "recording:\"${song.title.key()}\"" else "release:\"$album\""
         val formats = if (byRecording) "" else " AND (format:CD OR format:DVD OR format:\"DVD-Video\" OR format:\"DVD-Audio\" OR format:\"Enhanced CD\" OR format:SACD)"
         val target = path.toHttpUrl().newBuilder().addQueryParameter("fmt","json")
-            .addQueryParameter("limit", "60").addQueryParameter("offset", offset.toString()).addQueryParameter("query", "$term AND artist:\"$artist\"$formats").build()
+            .addQueryParameter("limit", "60").addQueryParameter("offset", offset.toString()).addQueryParameter("query", if (exactCode == null) "$term AND artist:\"$artist\"$formats" else "barcode:$exactCode").build()
         val json = read(context, target)
         val results = if (byRecording) json.objects("recordings").filter { it.sameTrack(song) }
             .flatMap { it.objects("releases") } else json.objects("releases")
@@ -112,7 +114,8 @@ internal object PhysicalEditions {
             val name = entry.field("title")
             val discs = entry.discs()
             if (discs.isEmpty() || !id.matches(validId) || name.isBlank() ||
-                (!byRecording && (!entry.credit(artist) || name.baseTitle() != album))) return@mapNotNull null
+                (exactCode != null && entry.field("barcode") != exactCode) ||
+                (exactCode == null && !byRecording && (!entry.credit(artist) || name.baseTitle() != album))) return@mapNotNull null
             Pressing(id, name, entry.field("date").take(4), entry.field("country"),
                 discs.map { it.field("format") }.distinct().joinToString(" / "),
                 entry.field("packaging"), entry.field("disambiguation"), entry.field("barcode"))
@@ -129,7 +132,7 @@ internal object PhysicalEditions {
         val group = release.optJSONObject("release-group")
         val note = release.field("disambiguation")
         val actual = (edition.name + " " + note + " " + group?.optJSONArray("secondary-types").toString().orEmpty()).tags()
-        val song = songs.first()
+        val song = songs.firstOrNull() ?: return@withContext SleeveArchive(false, emptyList())
         val expected = (song.album.orEmpty() + " " + song.title).tags()
         val compatible = song.album.isNullOrBlank() || (song.album.baseTitle() == edition.name.baseTitle() &&
             actual.all { it in expected } && expected.all { it in actual || it in song.title.tags() })
@@ -162,17 +165,30 @@ internal object PhysicalEditions {
         val archive = "https://coverartarchive.org/release/${edition.id}"
         val art = try { read(context, archive.toHttpUrl(), archive = true) }
             catch (_: IOException) { null }
-        val scans = art?.objects("images").orEmpty().mapNotNull { photo ->
+        val scans = art?.takeIf {
+            it.field("release").trimEnd('/').substringAfterLast('/') == edition.id
+        }?.objects("images").orEmpty().mapNotNull { photo ->
             val id = photo.field("id").toLongOrNull() ?: return@mapNotNull null
             if (!photo.optBoolean("approved")) return@mapNotNull null
             val tags = photo.optJSONArray("types")
             val faces = (0 until (tags?.length() ?: 0)).map { tags!!.optString(it) }
-            val high = photo.optJSONObject("thumbnails")?.has("1200") == true
-            PrintScan(faces, "$archive/$id-500.jpg", if (high) "$archive/$id-1200.jpg" else "$archive/$id-500.jpg",
-                photo.field("comment"))
+            fun asset(value: String): String? {
+                val candidate = runCatching { value.toHttpUrl() }.getOrNull() ?: return null
+                if (candidate.host != "coverartarchive.org" ||
+                    !candidate.encodedPath.startsWith("/release/${edition.id}/$id")) return null
+                return candidate.newBuilder().scheme("https").build().toString()
+            }
+            val sizes = photo.optJSONObject("thumbnails")
+            val original = asset(photo.field("image")) ?: "$archive/$id"
+            val thumb = sizes?.let { asset(it.field("500")) ?: asset(it.field("large")) }
+            val high = sizes?.let { asset(it.field("1200")) }
+            val caption = photo.field("comment")
+            val number = Regex("""(?i)\b(?:disc|cd|dvd|disco|medium)\s*#?\s*(\d+)\b""")
+                .find(caption)?.groupValues?.get(1)?.toIntOrNull()
+            PrintScan(faces, thumb ?: high ?: original, high ?: original, caption, original, discNumber = number)
         }
         SleeveArchive(verified, scans, media, labels, release.credits(), genres,
-            release.field("date"), group?.field("title").orEmpty(), art == null)
+            release.field("date"), group?.field("title").orEmpty(), art == null, release.field("packaging"), release.field("barcode"))
     }
 
     // One in-flight lookup. Metadata remains usable offline; Coil handles image caching.
@@ -184,7 +200,7 @@ internal object PhysicalEditions {
             return@withLock cached
         delay((nextCall - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         val request = Request.Builder().url(url).header("Accept", "application/json")
-            .header("User-Agent", "Astraly/0.0.5 ( https://github.com/AndrewDebug/Astraly-V2 )").build()
+            .header("User-Agent", "Astraly/0.0.6 ( https://github.com/AndrewDebug/Astraly-V2 )").build()
         nextCall = SystemClock.elapsedRealtime() + 1100L
         val raw = try {
             suspendCancellableCoroutine<String> { waiting ->

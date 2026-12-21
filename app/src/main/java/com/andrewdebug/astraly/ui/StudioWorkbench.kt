@@ -288,8 +288,13 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     fun set(value: DiscArt) = change(design.copy(disc = value))
     var tray by rememberSaveable { mutableStateOf(false) }
     var transport by rememberSaveable { mutableStateOf(false) }
+    var proof by rememberSaveable { mutableStateOf(true) }
+    ScalePicker("Examinar",listOf("Embalagem","Aparelho","Ambiente"),if (proof) 0 else if (transport) 1 else 2) {
+        proof = it == 0; transport = it == 1
+    }
     InterfaceTheme(Identity.DISC, design) {
-        Box(Modifier.fillMaxWidth().height(204.dp).clip(RoundedCornerShape(8.dp)), Alignment.Center) {
+        if (proof) NostalgiaProof()
+        else Box(Modifier.fillMaxWidth().height(204.dp).clip(RoundedCornerShape(8.dp)), Alignment.Center) {
             ListeningSet(d.room, d.light, Modifier.fillMaxSize())
             if (transport) {
                 val tick = mechanicalClick()
@@ -305,8 +310,13 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
             }
         }
     }
-    TextButton({ transport = !transport }) { Text(if (transport) "Ver exposição" else "Experimentar bandeja") }
-    ScalePicker("Caixa", listOf("Jewel", "DVD", "Slim"), d.box) { set(d.copy(box = it)) }
+    ScalePicker("Representação",listOf("3D adaptativo","Leve"),d.rendering) { set(d.copy(rendering = it)) }
+    ScalePicker("Iluminação do objeto",listOf("Janela","Tungstênio","Luar"),d.stage) { set(d.copy(stage=it)) }
+    ScalePicker("Enquadramento",listOf("Natural","Amplo","Detalhe"),d.framing) { set(d.copy(framing=it)) }
+    ScalePicker("Embalagem ilustrativa", listOf("Jewel", "DVD", "Slim", "Digipak", "Box"), d.box) {
+        proof = true; set(d.copy(box = it))
+    }
+    Note("Edições identificadas usam o formato da tiragem. O modo leve também entra em economia de energia.")
     ScalePicker("Disc Care", listOf("Lacrado", "Manuseado", "Vintage"), d.wear) { set(d.copy(wear = it)) }
     ScalePicker("Acabamento", listOf("Cristal", "Fumê", "Cobalto"), design.finish) { change(design.copy(finish = it)) }
     ScalePicker("Disco", listOf("Prata", "Ouro", "Dicroico"), design.detail) { change(design.copy(detail = it)) }
@@ -315,7 +325,7 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     ScalePicker("Luz", listOf("Baixa", "Média", "Aberta"), d.light) { set(d.copy(light = it)) }
     ScalePicker("Exposição", listOf("Conjunto", "Disco", "Capa"), d.exhibit) { set(d.copy(exhibit = it)) }
     ScalePicker("Director’s Menu", directorTitles, d.director) { set(d.copy(director = it)) }
-    ScalePicker("Bandeja", listOf("Grafite", "Cobre", "Anil"), d.transport) { transport = true; set(d.copy(transport = it)) }
+    ScalePicker("Bandeja", listOf("Grafite", "Cobre", "Anil"), d.transport) { proof = false; transport = true; set(d.copy(transport = it)) }
     ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
     ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
     ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }

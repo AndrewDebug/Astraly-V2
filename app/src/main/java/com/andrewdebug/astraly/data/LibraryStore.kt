@@ -148,18 +148,18 @@ class LibraryStore(context: Context) {
     // Persist the initial classification even if setup is interrupted after changing preferences.
     internal suspend fun welcome(context: Context): Welcome = withContext(Dispatchers.IO) {
         val prefs = store.data.first()
-        if ((prefs[introKey] ?: 0) >= ECHO_VERSION) return@withContext Welcome.DONE
-        val upgrade = prefs[upgradeKey] ?: run {
+        if ((prefs[introKey] ?: 0) >= WELCOME_VERSION) return@withContext Welcome.DONE
+        val upgrade = prefs[introKey] != null || (prefs[upgradeKey] ?: run {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             val existing = info.firstInstallTime < info.lastUpdateTime || prefs[introKey] != null ||
                 prefs[libraryKey] != null || prefs[previousEffects] != null
             store.edit { it[upgradeKey] = existing }
             existing
-        }
+        })
         if (upgrade) Welcome.UPDATE else Welcome.NEW
     }
     internal suspend fun completeWelcome() {
-        store.edit { it[introKey] = ECHO_VERSION }
+        store.edit { it[introKey] = WELCOME_VERSION }
     }
 
     val library = data.map { it[libraryKey] }.distinctUntilChanged()

@@ -59,6 +59,12 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
     val saved = vault.pressings[record.key].orEmpty()
     var request by remember { mutableStateOf(preferred?.pressing) }
     var archive by remember(request) { mutableStateOf(preferred?.takeIf { it.pressing.id == request?.id }?.archive) }
+    var reference by remember { mutableStateOf(song) }
+    var barcode by remember { mutableStateOf("") }
+    var author by rememberSaveable { mutableStateOf(song.artist.removeSuffix(" - Topic")) }
+    var title by rememberSaveable { mutableStateOf(song.album.orEmpty()) }
+    var code by rememberSaveable { mutableStateOf("") }
+    var refine by rememberSaveable { mutableStateOf(false) }
     var editions by remember { mutableStateOf(emptyList<Pressing>()) }
     var offset by remember { mutableIntStateOf(0) }
     var more by remember { mutableStateOf(false) }
@@ -67,14 +73,14 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
     var filter by rememberSaveable { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     val selected = request
-    LaunchedEffect(selected, offset, retry) {
+    LaunchedEffect(selected, offset, retry, reference, barcode) {
         failed = false
         busy = true
         try {
             if (selected != null) {
                 if (archive == null || retry > 0) archive = PhysicalEditions.open(context, selected, record.songs)
             } else {
-                val (page, hasNext) = PhysicalEditions.search(context, song, offset)
+                val (page, hasNext) = PhysicalEditions.search(context, reference, offset, barcode)
                 editions = (editions + page).distinctBy { it.id }
                 more = hasNext
             }
@@ -84,7 +90,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
             failed = true
         } finally { busy = false }
     }
-    val back = { request = null; retry = 0 }
+    val back = { request = null; retry = 0; offset = 0 }
     androidx.activity.compose.BackHandler(selected != null, back)
     val book = archive
     key(selected?.id) {
@@ -98,6 +104,24 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                 if (failed) TextButton({ retry++ }) { Text("Consulta indisponível · Tentar novamente") }
             }
             if (selected == null) {
+                item {
+                    Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                        AlbumLine("Ajustar busca ou usar código de barras",refine) { refine = !refine }
+                        if (refine) {
+                            OutlinedTextField(title,{ title=it.take(160) },Modifier.fillMaxWidth(),singleLine=true,label={ Text("Álbum") })
+                            OutlinedTextField(author,{ author=it.take(160) },Modifier.fillMaxWidth(),singleLine=true,label={ Text("Artista") })
+                            OutlinedTextField(code,{ code=it.filter(Char::isDigit).take(14) },Modifier.fillMaxWidth(),singleLine=true,
+                                label={ Text("Código de barras · opcional") })
+                            Text("O código tem prioridade. A gravação original continua sendo a referência do áudio.",
+                                style=MaterialTheme.typography.bodySmall)
+                            FilledTonalButton({
+                                editions=emptyList(); more=false; offset=0; filter=""
+                                reference=song.copy(artist=author.trim(),album=title.trim().ifBlank { null })
+                                barcode=code; retry++; refine=false
+                            },enabled=author.isNotBlank() && (code.isEmpty() || code.length in 8..14)) { Text("Pesquisar tiragens") }
+                        }
+                    }
+                }
                 if (saved.isNotEmpty()) item {
                     Text("Tiragens catalogadas", style = MaterialTheme.typography.titleMedium)
                     saved.forEach { entry ->
@@ -143,6 +167,9 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                         val chosen = preferred?.pressing?.id == selected.id
                         Text(if (book.matches) "Faixas compatíveis encontradas. Confira a tiragem antes de escolher."
                             else "Edição alternativa ou gravação não confirmada. As imagens abaixo pertencem apenas a esta tiragem.")
+                        TextButton({
+                            desk.go(DiscPage.BOX,record,DiscEdition(selected,book))
+                        }) { Text("Examinar esta embalagem") }
                         if (book.matches || chosen) FilledTonalButton({
                             desk.model.collectDisc {
                                 keep(record).copy(selections = if (chosen) selections - record.key
@@ -157,6 +184,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                             Text(if (book.unavailable) "Arquivo de imagens indisponível." else "Sem imagens aprovadas.")
                             Sleeve(record, null, Modifier.width(150.dp))
                             Text("Ilustração baseada no catálogo")
+                            if (book.unavailable) TextButton({ retry++ }) { Text("Consultar imagens novamente") }
                         }
                     }
                     item { MediumSelector(desk, record, book) }
@@ -173,6 +201,7 @@ internal fun EditionFacts(edition: DiscEdition) {
     val id = edition.pressing.id
     val uri = LocalUriHandler.current
     Text((listOf(a.date, a.group) + a.labels + a.genres).filter(String::isNotBlank).distinct().joinToString("  ·  "))
+    Text(listOf(a.packaging.ifBlank { edition.pressing.packageName },a.barcode.ifBlank { edition.pressing.barcode }).filter(String::isNotBlank).joinToString(" · "))
     Text("${a.media.size} mídias ópticas  ·  MBID $id", style = MaterialTheme.typography.bodySmall)
     TextButton({ runCatching { uri.openUri("https://musicbrainz.org/release/$id") } }) { Text("Ficha original no MusicBrainz") }
 }
@@ -221,26 +250,12 @@ internal fun MediumSelector(desk: DiscDesk, record: DiscRecord, archive: SleeveA
     }
 }
 
-private fun PrintScan.label() = faces.map {
-    when (it) {
-        "Front" -> "Frente"
-        "Back" -> "Contracapa"
-        "Medium" -> "Mídia"
-        "Booklet" -> "Encarte"
-        "Tray" -> "Bandeja"
-        "Spine" -> "Lombada"
-        "Liner" -> "Interior"
-        "Raw/Unedited" -> "Original"
-        "Obi" -> "Obi"
-        "Other" -> "Outra imagem"
-        else -> it
-    }
-}.joinToString(" · ").ifBlank { "Imagem da edição" }
-
 @Composable
 internal fun PhotoLeaves(scans: List<PrintScan>) {
     if (scans.isEmpty()) return
     val pager = androidx.compose.foundation.pager.rememberPagerState { scans.size }
+    var detail by remember(scans) { mutableStateOf(false) }
+    if (detail) ScanViewer(scans,pager.currentPage) { detail = false }
     val scope = rememberCoroutineScope()
     val motion = discTime(420) > 0
     val scroll = rememberLazyListState()
@@ -251,7 +266,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
         pan = Offset.Zero; zoom = 1f
         scroll.scrollToItem(pager.currentPage)
     }
-    Text("${pager.currentPage + 1} / ${scans.size}    ${current.label()}   ·   Cover Art Archive", style = MaterialTheme.typography.labelMedium)
+    Text("${pager.currentPage + 1} / ${scans.size}    ${current.label()}   ·   ${if (current.personal) "Foto pessoal" else "Cover Art Archive"}", style = MaterialTheme.typography.labelMedium)
     androidx.compose.foundation.pager.HorizontalPager(state = pager, pageSpacing = 10.dp,
         userScrollEnabled = zoom <= 1f, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).aspectRatio(1f)) { i ->
         val scan = scans[i]
@@ -281,9 +296,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
         }
     }
     if (current.caption.isNotBlank()) Text(current.caption, style = MaterialTheme.typography.bodySmall)
-    TextButton({ zoom = if (zoom > 1f) 1f else 2f; pan = Offset.Zero }) {
-        Text(if (zoom > 1f) "Enquadrar página" else "Ampliar detalhes")
-    }
+    TextButton({ detail = true }) { Text("Examinar em tela cheia") }
     LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         itemsIndexed(scans) { i, scan ->
             FilterChip(i == pager.currentPage, {

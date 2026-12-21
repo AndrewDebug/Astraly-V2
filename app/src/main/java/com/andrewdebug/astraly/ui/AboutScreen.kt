@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,8 +46,8 @@ internal fun AboutScreen(back: () -> Unit) {
             StudioBook(listOf("Astraly", "Projeto", "Créditos")) { part ->
                 when (part) {
                     0 -> {
-                        SettingsSection("Eclipse")
-                        Text("Dez interfaces para a mesma biblioteca e o mesmo player. Escolha a sua em Ajustes → Interfaces.",
+                        SettingsSection("Nostalgia")
+                        Text("The past meets the future. Explore a coleção Disc, examine tiragens físicas e personalize seus estojos no Studio.",
                             Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
                         SettingsSection("Echo")
                         Text("Feel every frequency. Equalizador nativo, normalização de volume e transições entre faixas.",
@@ -62,6 +62,8 @@ internal fun AboutScreen(back: () -> Unit) {
                     1 -> {
                         Setting(Icons.AutoMirrored.Rounded.OpenInNew, "GitHub", "AndrewDebug/Astraly-V2",
                             Modifier.clickable { open("https://github.com/AndrewDebug/Astraly-V2") })
+                        Setting(Icons.Rounded.Album, "Disc • MusicBrainz", "Metadados das edições", Modifier.clickable { open("https://musicbrainz.org/") })
+                        Setting(Icons.Rounded.Photo, "Disc • Cover Art Archive", "Imagens das edições", Modifier.clickable { open("https://coverartarchive.org/") })
                         Setting(Icons.Rounded.Lyrics, "Letras • LRCLIB", "Fonte das letras e termos de uso",
                             Modifier.clickable { open("https://lrclib.net/terms") })
                         Setting(Icons.Rounded.Lyrics, "Letras • AMLL TTML DB", "Banco de sincronizações e colaboradores",
@@ -94,7 +96,7 @@ private fun EditionSeal() {
     val c = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val area = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 16.dp)
-    val version = "0.0.5 Eclipse"
+    val version = "0.0.6 Nostalgia"
     val slogan = "Your music, your universe."
     val brand: @Composable () -> Unit = {
         Text("Astraly", style = type.headlineMedium)

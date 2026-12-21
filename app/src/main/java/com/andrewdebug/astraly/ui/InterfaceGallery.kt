@@ -154,7 +154,8 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item {
                     Text("Prévia de ${visible.title.lowercase()}", style = type.labelLarge, color = c.onSurfaceVariant)
                     key(detail.id, visible) {
-                        if (visible == Sample.SLEEVE) InterfaceSample(detail, portrait, true)
+                        if (detail == DISC && visible == Sample.SLEEVE) InterfaceTheme(DISC) { NostalgiaProof(portrait) }
+                        else if (visible == Sample.SLEEVE) InterfaceSample(detail, portrait, true)
                         else ScreenSample(detail, visible, model)
                     }
                     if (playing == null) Text("Ao tocar uma música, você também pode ver o player com a capa atual.",

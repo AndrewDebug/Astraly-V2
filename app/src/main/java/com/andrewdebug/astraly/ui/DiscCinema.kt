@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlinx.coroutines.isActive
 
 internal val directorTitles = listOf("Projeção", "Matinê", "Noite azul", "Cinemascope")
@@ -46,71 +47,109 @@ internal fun DirectorMenu(desk: DiscDesk, record: DiscRecord, edition: DiscEditi
     val design = LocalDesign.current.disc
     var director by rememberSaveable(design.director) { mutableIntStateOf(design.director) }
     var chapters by rememberSaveable { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
     val fallback = MaterialTheme.colorScheme.primary
     var tone by remember(record.cover) { mutableStateOf(fallback) }
     val tick = mechanicalClick()
     val actual = edition?.pressing?.format?.contains("DVD") == true
-    val duration = discTime(760)
-    val entrance = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(duration)) }
-    Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
-        Cover(record.cover, Modifier.fillMaxSize().graphicsLayer {
-            scaleX = 1.18f - .17f * entrance.value; scaleY = scaleX; alpha = .48f
-        }, record.coverTrack, RectangleShape, onBitmap = { bitmap, _ ->
-            tone = cachedArtworkTint(record.cover ?: record.key, bitmap, fallback)
-        })
-        val base = listOf(tone, Color(0xffDE7952), Color(0xff395CAA), Color(0xffA02D48))[director]
-        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color.Black.copy(.96f),
-            lerp(base, Color.Black, .57f).copy(.56f), Color.Black.copy(.92f)))))
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
-            Arrangement.spacedBy(12.dp), if (director == 3) Alignment.CenterHorizontally else Alignment.Start) {
-            Text(if (actual) "EDIÇÃO COM DVD  /  ÁUDIO" else "MENU INSPIRADO EM DVD  /  ÁUDIO",
-                color = Color.White, letterSpacing = 2.sp, style = MaterialTheme.typography.labelMedium)
-            Text(record.title, Modifier.graphicsLayer { translationX = size.width * .18f * (1 - entrance.value) },
-                color = Color.White, style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif)
-            Text(record.artist, color = Color.White)
-            HorizontalDivider(color = Color.White.copy(.5f))
-            if (!chapters) {
-                val entries = listOf("Reproduzir em ordem", "Capítulos", "Encarte e galeria", "Extras",
-                    "Ficha da edição", "Director’s Menu · Studio")
-                entries.forEachIndexed { i, text ->
-                    if (i != 4 || record.print == null) Row(Modifier.fillMaxWidth().graphicsLayer {
-                        alpha = (entrance.value * 1.5f - i * .09f).coerceIn(0f, 1f)
-                        translationY = (1 - alpha) * 14.dp.toPx()
-                    }.clickable(enabled = i != 0 || record.songs.isNotEmpty()) {
-                        tick()
-                        when (i) {
-                            0 -> { desk.play(record, journey = true); desk.go(DiscPage.DECK, record) }
-                            1 -> chapters = true
-                            2 -> desk.go(DiscPage.BOOK)
-                            3 -> desk.go(DiscPage.EXTRAS)
-                            4 -> desk.go(DiscPage.EDITIONS)
-                            else -> desk.studio = true
-                        }
-                    }.heightIn(min = 50.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                        Text("0${i + 1}", color = lerp(base, Color.White, .7f))
-                        Text(text, color = Color.White, style = MaterialTheme.typography.titleLarge)
+    val scans = localPrints(record,edition) + edition?.archive?.scans.orEmpty()
+    val duration = discTime(620)
+    val entrance = remember { Animatable(if (duration == 0) 1f else 0f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f,tween(duration*2)) }
+    androidx.activity.compose.BackHandler(chapters || setup) { chapters = false; setup = false }
+    val tint by animateColorAsState(listOf(tone,Color(0xffD09555),Color(0xff5876D6),Color(0xffA3304F))[director],
+        tween(duration),label="Projeção")
+    val pages = androidx.compose.foundation.pager.rememberPagerState { record.songs.size }
+    val song = record.songs.getOrNull(pages.currentPage)
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
+        val height = maxHeight
+        val center = director == 3
+        val photo = scans.firstOrNull { "Front" in it.faces }
+        if (photo != null) ScanArt(photo,Modifier.matchParentSize())
+        else Cover(record.cover,Modifier.matchParentSize(),record.coverTrack,RectangleShape,
+            onBitmap = { bitmap,_ -> tone=cachedArtworkTint(record.cover ?: record.key,bitmap,fallback) })
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Color.Black.copy(.9f),lerp(tint,Color.Black,.65f).copy(.58f),Color.Black.copy(.97f)))))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min=height)
+            .padding(horizontal=18.dp,vertical=14.dp),verticalArrangement=Arrangement.SpaceBetween,
+            horizontalAlignment=if (center) Alignment.CenterHorizontally else Alignment.Start) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text(if (actual) "EDIÇÃO DVD   /   ÁUDIO" else "MENU INSPIRADO EM DVD   /   ÁUDIO",Modifier.weight(1f),
+                    letterSpacing=1.sp,color=Color.White,style=MaterialTheme.typography.labelMedium)
+                IconButton({ setup = !setup }) { Icon(Icons.Rounded.Tune,"Director’s Menu",tint=Color.White) }
+            }
+            AnimatedVisibility(visible=setup, enter=expandVertically(tween(duration)),exit=shrinkVertically(tween(duration))) {
+                Column {
+                    Strip { directorTitles.forEachIndexed { i,label -> FilterChip(i==director,{ director=i },{ Text(label) }) } }
+                    TextButton({ desk.studio = true }) { Text("Personalizar no Studio") }
+                }
+            }
+            Text(record.title,Modifier.padding(vertical=12.dp).graphicsLayer {
+                translationX = (1f-entrance.value)*size.width*.13f; alpha=entrance.value
+            },style=MaterialTheme.typography.headlineLarge,fontFamily=FontFamily.Serif,color=Color.White,
+                textAlign=if (center) TextAlign.Center else TextAlign.Start)
+            Text(record.artist,color=Color.White.copy(.9f),letterSpacing=1.sp)
+            Box(Modifier.fillMaxWidth().padding(vertical=18.dp).background(Color.Black.copy(.72f))
+                .padding(vertical=8.dp)) {
+                androidx.compose.foundation.pager.HorizontalPager(pages,
+                    contentPadding=PaddingValues(horizontal=32.dp),pageSpacing=10.dp) { index ->
+                    val track = record.songs[index]
+                    val preview = scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces }
+                    Box(Modifier.fillMaxWidth().heightIn(max=268.dp).aspectRatio(if (center) 2.35f else 1.78f)
+                        .clipToBounds().graphicsLayer {
+                            if (duration>0) {
+                                val offset = pages.currentPage-index+pages.currentPageOffsetFraction
+                                alpha=(1f-abs(offset)*.69f).coerceIn(.24f,1f)
+                                scaleX=.94f+.06f*entrance.value; scaleY=scaleX
+                            }
+                        }.clickable(onClickLabel="Reproduzir capítulo") {
+                            tick(); desk.play(record,index,journey=true); desk.go(DiscPage.DECK,record)
+                        }) {
+                        if (!chapters && preview!=null) ScanArt(preview,Modifier.fillMaxSize())
+                        else Cover(track.cover ?: record.cover,Modifier.fillMaxSize(),track.id,RectangleShape)
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(.08f),Color.Black.copy(.85f)))))
+                        Icon(Icons.Rounded.PlayArrow,"Ouvir",Modifier.align(Alignment.Center).size(44.dp),tint=Color.White)
+                        Text("${index+1}   /   ${track.title}",Modifier.align(Alignment.BottomStart).padding(10.dp),
+                            color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
                     }
                 }
-            } else {
-                FilledTonalButton({ chapters = false }) { Text("Menu principal") }
-                CompositionLocalProvider(LocalContentColor provides Color.White) { DiscTracks(desk, record) }
             }
+            Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
+                if (song != null) TextButton({ tick();desk.play(record,journey=true);desk.go(DiscPage.DECK,record) }) {
+                    Text("Tocar do início",color=Color.White)
+                }
+                TextButton({ chapters=!chapters; tick() }) { Text(if (chapters) "Voltar" else "Capítulos",color=Color.White) }
+            }
+            AnimatedVisibility(visible=chapters,enter=fadeIn(tween(duration)),exit=fadeOut(tween(duration))) {
+                Column {
+                    record.songs.forEachIndexed { i, track ->
+                        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable {
+                            tick();desk.play(record,i,journey=true);desk.go(DiscPage.DECK,record)
+                        },verticalAlignment=Alignment.CenterVertically) {
+                            Text("${i+1}   ${track.title}", Modifier.weight(1f), color=Color.White)
+                            if (track.durationMs>0) Text(time(track.durationMs),color=Color.White.copy(.8f))
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color=Color.White.copy(.27f))
             Strip {
-                directorTitles.forEachIndexed { i, title -> FilterChip(i == director, { director = i }, { Text(title) }) }
+                TextButton({ desk.go(DiscPage.BOOK) }) { Text(if (scans.isEmpty()) "Encarte" else "Galeria · ${scans.size}",color=Color.White) }
+                TextButton({ desk.go(DiscPage.EXTRAS) }) { Text("Extras",color=Color.White) }
+                if (record.print == null) TextButton({ desk.go(DiscPage.EDITIONS) }) { Text("Edições",color=Color.White) }
             }
-            Text("Apresentação do Astraly. Reproduz somente as faixas disponíveis no app.", color = Color.White,
-                style = MaterialTheme.typography.bodySmall)
+            Text("Menu autoral do Astraly · apenas reprodução de áudio",color=Color.White.copy(.76f),style=MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 internal fun Booklet(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?) {
-    val scans = edition?.archive?.scans.orEmpty()
+    val scans = localPrints(record,edition) + edition?.archive?.scans.orEmpty()
     var pagesOnly by remember { mutableStateOf(false) }
     val leaves = scans.filter { "Booklet" in it.faces || "Liner" in it.faces }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        if (desk.inspect == null) PhotoDrawer(desk,record,edition)
         if (scans.isNotEmpty()) {
             if (leaves.isNotEmpty()) FilterChip(pagesOnly, { pagesOnly = !pagesOnly }, { Text("Somente encarte") })
             key(pagesOnly) { PhotoLeaves(if (pagesOnly) leaves else scans) }

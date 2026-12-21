@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.ui.Identity.*
 import kotlinx.coroutines.CancellationException
@@ -349,7 +350,20 @@ private fun CatalogHeader(
                     }
                 }
             }
-            if (LocalIdentity.current == Identity.NEBULA) {
+            if (identity == DISC && route.album && detail != null && tracks.isNotEmpty() && complete &&
+                (detail.expectedTracks == null || detail.expectedTracks <= tracks.size)) {
+                val desk = LocalDiscDesk.current
+                val record = DiscRecord("album:${route.id}",name,detail.artists.firstOrNull()?.name ?: tracks.first().artist,
+                    url ?: tracks.first().cover,tracks,detail.year.orEmpty(),ordered=true)
+                val vault = desk?.model?.vault?.collectAsStateWithLifecycle()?.value
+                CompositionLocalProvider(LocalAlbumPhotos provides vault?.photographs.orEmpty()) {
+                    Plinth(Modifier.fillMaxWidth().height(270.dp)) {
+                        Sleeve(record,vault?.selections?.get(record.key),Modifier.widthIn(max=265.dp).heightIn(max=217.dp)
+                            .fillMaxWidth(.78f).clickable(onClickLabel="Examinar álbum") { desk?.go(DiscPage.BOX,record) })
+                    }
+                }
+                metadata()
+            } else if (LocalIdentity.current == Identity.NEBULA) {
                 artSlot(Modifier.size(side))
                 metadata()
             } else {

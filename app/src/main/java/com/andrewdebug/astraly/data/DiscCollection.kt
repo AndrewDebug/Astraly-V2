@@ -23,9 +23,11 @@ internal data class DiscArt(
     val box: Int = 0, val wear: Int = 0, val glare: Int = 1,
     val light: Int = 1, val room: Int = 0, val director: Int = 0,
     val rack: Int = 0, val group: Int = 0, val transport: Int = 0,
-    val sounds: Boolean = false, val exhibit: Int = 0, val tempo: Int = 0
+    val sounds: Boolean = false, val exhibit: Int = 0, val tempo: Int = 0,
+    val rendering: Int = 0, val stage: Int = 0, val framing: Int = 0
 ) {
-    fun safe() = copy(box = box.coerceIn(0, 2), wear = wear.coerceIn(0, 2), glare = glare.coerceIn(0, 2),
+    fun safe() = copy(box = box.coerceIn(0, 4), rendering = rendering.coerceIn(0, 1),
+        stage = stage.coerceIn(0, 2), framing = framing.coerceIn(0, 2), wear = wear.coerceIn(0, 2), glare = glare.coerceIn(0, 2),
         light = light.coerceIn(0, 2), room = room.coerceIn(0, 6), director = director.coerceIn(0, 3),
         rack = rack.coerceIn(0, 2), group = group.coerceIn(0, 5), transport = transport.coerceIn(0, 2),
         exhibit = exhibit.coerceIn(0, 2), tempo = tempo.coerceIn(0, 2))
@@ -54,6 +56,7 @@ internal data class DiscEdition(val pressing: Pressing, val archive: SleeveArchi
 
 @Serializable
 internal data class DiscVault(
+    val photographs: Map<String, List<PrintScan>> = emptyMap(),
     val records: Map<String, DiscRecord> = emptyMap(),
     val stars: Set<String> = emptySet(),
     val wishes: Set<String> = emptySet(),
@@ -72,7 +75,7 @@ internal data class DiscVault(
         return copy(records = records + (item.key to item.copy(songs = songs, added = old?.added ?: System.currentTimeMillis())))
     }
 
-    fun remove(id: String) = copy(records = records - id, selections = selections - id,
+    fun remove(id: String) = copy(photographs = photographs.filterKeys { !it.startsWith("$id|") }, records = records - id, selections = selections - id,
         stars = stars - id, wishes = wishes - id, slots = slots - id, pressings = pressings - id,
         sets = sets.mapValues { it.value - id }, groups = groups.mapValues { it.value - id })
 

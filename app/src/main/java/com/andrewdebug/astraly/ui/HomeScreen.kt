@@ -125,7 +125,7 @@ fun HomeScreen(
                     HIFI -> HiFiReceiver(desk)
                     VAPOR -> VaporAtrium(desk)
                     LUMEN -> ListeningGarden(desk)
-                    DISC -> DiscShop(desk)
+                    DISC -> DiscShop(desk, model)
                     else -> Unit
                 }
             }

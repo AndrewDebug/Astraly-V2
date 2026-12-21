@@ -65,8 +65,8 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             Destination("Letras", Icons.Rounded.Lyrics, "Fontes e prioridade") { providers = true },
             Destination("Seu universo musical", Icons.Rounded.Equalizer, "Estatísticas e Recap", enter = statistics),
             Destination(storageTitle, Icons.Rounded.Download, "Downloads e capas") { page = storageTitle },
-            Destination("Conhecer o Eclipse", Icons.Rounded.AutoAwesome, "Rever configuração") { model.reviewingWelcome = true },
-            Destination("Sobre o Astraly", Icons.Rounded.Info, "$version Eclipse", enter = about)
+            Destination("Conhecer a Nostalgia", Icons.Rounded.AutoAwesome, "Rever configuração") { model.reviewingWelcome = true },
+            Destination("Sobre o Astraly", Icons.Rounded.Info, "$version Nostalgia", enter = about)
         )
         val order = when (ui) {
             Identity.LUMEN -> listOf(0,2,4,5,3,1,6,7,8)
@@ -123,9 +123,9 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             }
         }
         if (original) {
-            Setting(Icons.Rounded.AutoAwesome, "Conhecer o Eclipse", "Rever a configuração e as novidades",
+            Setting(Icons.Rounded.AutoAwesome, "Conhecer a Nostalgia", "Rever a configuração e as novidades",
             Modifier.clickable { model.reviewingWelcome = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
-            Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Eclipse", Modifier.clickable(onClick = about)) {
+            Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Nostalgia", Modifier.clickable(onClick = about)) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
         }

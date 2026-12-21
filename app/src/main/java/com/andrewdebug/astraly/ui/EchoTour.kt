@@ -48,7 +48,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
     var page by rememberSaveable(update) { mutableIntStateOf(if (update) 3 else 0) }
     var inspecting by rememberSaveable { mutableStateOf<String?>(null) }
     var desk by rememberSaveable { mutableStateOf(false) }
-    val art = Identity.from(inspecting ?: model.interfaceId)
+    val art = Identity.from(inspecting ?: if (update) Identity.DISC.id else model.interfaceId)
     val look = LocalAppearance.current
     if (desk) CompositionLocalProvider(LocalIdentity provides Identity.from(model.interfaceId)) {
         CustomStudio(model, art.id, { selected ->
@@ -117,7 +117,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                         if (!update && page > 0) {
                             IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Anterior") }
                         } else Box(Modifier.size(48.dp), Alignment.Center) { AstralyStar(Modifier.size(24.dp)) }
-                        Text(if (update) "0.0.5" else "${page + 1} / 6",
+                        Text(if (update) "0.0.6" else "${page + 1} / 6",
                             Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                         if (update || page < 5) TextButton(finish) { Text("Pular") }
                     }
@@ -141,11 +141,11 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                                     Text("Ir direto às interfaces")
                                 }
                             } else {
-                                if (step == 3 || step == 5) EchoArt(animated, compact = true)
+                                if ((step == 3 && !update) || step == 5) EchoArt(animated, compact = true)
                                 val title = when (step) {
                                     1 -> "Seu universo musical"
                                     2 -> "Sua identidade"
-                                    3 -> if (update) "Bem-vindo ao Eclipse" else "Conheça o Echo"
+                                    3 -> if (update) "Boas-vindas à Nostalgia" else "Conheça o Echo"
                                     4 -> "Sua experiência"
                                     else -> "Tudo pronto"
                                 }
@@ -163,6 +163,7 @@ internal fun EchoTour(model: MusicViewModel, update: Boolean, finish: () -> Unit
                                     }
                                     3 -> {
                                         val options by model.audio.collectAsStateWithLifecycle()
+                                        if (update) AudioNote("A Disc ganhou uma nova estante, embalagens com abertura e rotação, bandeja móvel e menus de DVD. Escolha a edição ou guarde fotos da sua própria cópia. Sua interface atual permanece até você aplicar outra.")
                                         if (update) WelcomeCollection(model, art, { inspecting = it.id }, { desk = true }) {
                                             model.selectInterface(art.id)
                                             finish()
@@ -199,10 +200,10 @@ private fun WelcomeHero(animated: Boolean) {
             fontWeight = FontWeight.Bold, letterSpacing = 2.sp, textAlign = TextAlign.Center)
         Text("Your music, your universe.", Modifier.padding(top = 6.dp), color = colors.primary,
             style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Text("Dez jeitos de viver a mesma música. Escolha um ponto de partida e crie sua edição no Custom Studio.",
+        Text("The past meets the future. Escolha entre dez interfaces e redescubra seus álbuns na nova Disc.",
             Modifier.widthIn(max = 360.dp).padding(top = 22.dp), color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-        Text("0.0.5   ·   ECLIPSE", Modifier.padding(top = 28.dp), color = colors.primary,
+        Text("0.0.6   ·   NOSTALGIA", Modifier.padding(top = 28.dp), color = colors.primary,
             letterSpacing = 2.sp, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -364,6 +365,7 @@ private fun WelcomeCollection(model: MusicViewModel, art: Identity, pick: (Ident
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(art.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+        if (art == Identity.DISC) InterfaceTheme(art,shelf.design) { NostalgiaProof(playback.current) }
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) {
             samples.forEach { tab ->
                 FilterChip(show == tab, { sample = tab }, { Text(tab.title) })

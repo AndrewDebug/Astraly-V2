@@ -46,12 +46,13 @@ internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDe
     val design = LocalDesign.current
     val care = design.disc
     val finish = design.finish
+    val paper = geometry == Digi || geometry == BoxSet
     val crystal = when (finish) {
         1 -> Color(0xFF736B67)
         2 -> Color(0xFF34568C)
         else -> Color(0xFFC2D5DE)
     }
-    val corner = RoundedCornerShape(3.dp)
+    val corner = RoundedCornerShape(if (geometry == KeepCase) 8.dp else if (paper) 1.dp else 3.dp)
     Box(modifier.aspectRatio(geometry.ratio).clip(corner).background(Color(0xFF14191F)).drawWithCache {
         val pitch = size.width * geometry.pivot
         val depth = size.width * geometry.thickness / geometry.width
@@ -62,11 +63,11 @@ internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDe
         onDrawWithContent {
             drawContent()
             drawRect(edge, size = Size(pitch, size.height))
-            for (i in 1..6) {
+            if (!paper && geometry != KeepCase) for (i in 1..6) {
                 val x = pitch * i / 7f
                 drawLine(crystal.copy(.28f), Offset(x, 0f), Offset(x, size.height), .65f)
             }
-            drawRect(varnish, alpha = .45f + .27f * care.glare)
+            drawRect(varnish, alpha = if (paper) .14f else .45f + .27f * care.glare)
             if (care.wear > 0) {
                 for (i in 1..(care.wear * 3)) {
                     val x = size.width * ((i * 37) % 86 + 5) / 100f
@@ -75,9 +76,11 @@ internal fun Jewel(modifier: Modifier, geometry: CaseGeometry = caseForm(LocalDe
                 }
                 drawRect(Color(0xFFFFCC88).copy(.035f * care.wear))
             }
-            for (y in listOf(.13f, .83f)) drawRoundRect(crystal.copy(.65f),
+            if (!paper) for (y in listOf(.13f, .83f)) drawRoundRect(crystal.copy(.65f),
                 Offset(size.width - depth * .34f, size.height * y), Size(depth * .34f, depth * .66f), CornerRadius(2f))
-            drawRect(crystal.copy(.62f), style = Stroke(1.dp.toPx()))
+            drawRect(crystal.copy(if (paper) .25f else .62f), style = Stroke(1.dp.toPx()))
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(.62f))),
+                topLeft = Offset(size.width - depth*.44f,0f), size = Size(depth*.44f,size.height))
         }
     }.padding(2.dp), Alignment.CenterEnd) {
         art(Modifier.fillMaxWidth(1f - geometry.pivot).fillMaxHeight())
@@ -126,15 +129,15 @@ private fun ListeningRoom.Tray() {
     val ejected = desk?.ejected == true && !state.playing
     LaunchedEffect(state.playing) { if (state.playing) desk?.ejected = false }
     TrayScene(record, vault.selections[record.key], ejected, state.advancing,
-        Modifier.widthIn(max = if (short) 204.dp else 298.dp).fillMaxWidth()) {
+        Modifier.widthIn(max = if (short) 245.dp else 370.dp).fillMaxWidth()) {
         tick()
         if (!ejected && state.playing) model.playback.toggle()
         desk?.ejected = !ejected
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp)) { art(Modifier.fillMaxSize()) }
-        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Estojo") }
-        TextButton({ desk?.go(DiscPage.DECK, record) }) { Text("CD Player") }
+        TextButton({ desk?.go(DiscPage.BOX, record) }) { Text("Álbum") }
+        TextButton({ desk?.go(DiscPage.DECK, record) }) { Text("Faixas") }
         TextButton({ desk?.go(DiscPage.ROOM, record) }) { Text("Sala") }
     }
 }
@@ -149,11 +152,16 @@ internal fun ListeningRoom.DiscPlayer() {
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Key(QUEUE)
         }
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { Tray() }
+        val vault by model.vault.collectAsStateWithLifecycle()
+        CompositionLocalProvider(LocalAlbumPhotos provides vault.photographs) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { Tray() }
+        }
     }, second = {
-        Column(Modifier.fillMaxWidth().padding(top = 10.dp).housing().padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 10.dp).background(
+            Brush.verticalGradient(listOf(c.surfaceContainerHigh,c.surfaceContainerLow)),RoundedCornerShape(18.dp))
+            .border(1.dp,c.outlineVariant.copy(.56f),RoundedCornerShape(18.dp)).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Byline(MaterialTheme.typography.titleLarge, c.onSurface, lines = 1) }
+                Column(Modifier.weight(1f)) { Byline(MaterialTheme.typography.titleLarge.copy(fontFamily=FontFamily.Serif), c.onSurface, lines = 2) }
                 FavoriteButton(model, track)
             }
             Cursor()
@@ -163,62 +171,6 @@ internal fun ListeningRoom.DiscPlayer() {
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) { Key(LYRICS); Key(RADIO); Key(EFFECTS); Key(LAB) }
     })
-}
-
-@Composable
-internal fun DiscShop(desk: DiscoveryDesk) {
-    val c = MaterialTheme.colorScheme
-    val t = MaterialTheme.typography
-    val arrangement = LocalDesign.current.arrangement
-    val gutter = LocalSpacing.current.gutter
-    LazyColumn(Modifier.fillMaxSize(), state = rootListState(), contentPadding = deskPadding(),
-        verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        item {
-            Row(Modifier.padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {
-                Foil(Modifier.size(37.dp))
-                Text(desk.greeting, Modifier.weight(1f).padding(start = 10.dp), style = t.titleLarge)
-                desk.Shortcuts()
-            }
-        }
-        item("store") { StoreCounter(desk, gutter) }
-        desk.chapters.forEachIndexed { index, chapter ->
-            item(chapter.id) {
-                Column {
-                    Row(Modifier.padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {
-                        Text((index + 1).toString().padStart(2, '0'), color = c.primary, style = t.labelLarge)
-                        Text(chapter.title, Modifier.weight(1f).padding(10.dp), style = t.titleMedium)
-                        chapter.Refresh()
-                    }
-                    if (chapter.entries.isEmpty()) chapter.NoEntries() else {
-                        val rail = rememberLazyListState()
-                        val moving = LocalMotion.current == Motion.NORMAL
-                        LazyRow(state = rail, contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                            itemsIndexed(chapter.entries) { i, piece ->
-                                val width = when (arrangement) { 1 -> 213.dp; 2 -> 116.dp; else -> 162.dp }
-                                Column(Modifier.width(width).choose(piece)) {
-                                    Jewel(Modifier.fillMaxWidth().graphicsLayer {
-                                        if (moving) {
-                                            val item = rail.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
-                                            val x = (item?.offset ?: 0).toFloat()
-                                            translationY = -6.dp.toPx() * (1f - (kotlin.math.abs(x) / size.width.coerceAtLeast(1f)).coerceIn(0f,1f))
-                                        }
-                                    }) { piece.Art(it, RectangleShape) }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        piece.Caption(Modifier.weight(1f).padding(top = 9.dp), lines = 2)
-                                        piece.Options()
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.fillMaxWidth().height(6.dp).background(Brush.verticalGradient(
-                            listOf(c.outline, c.surfaceContainerHigh, Color.Black))))
-                    }
-                }
-            }
-            if (index == 1) item("universe") { desk.summary() }
-        }
-    }
 }
 
 @Composable

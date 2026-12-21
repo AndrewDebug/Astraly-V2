@@ -41,7 +41,7 @@ internal enum class Identity(
         Color(0xFFFFAECA), 9, 1, 64),
     LUMEN("lumen", "Lumen", InterfaceGroup.MODERN, "Um jardim de pequenas descobertas. Capas em pétalas, papel tingido e um caderno para ouvir devagar.",
         Color(0xFFA44839), 24, 2, 56, FontFamily.Serif),
-    DISC("disc", "Disc", InterfaceGroup.RETRO, "Explore edições físicas, folheie encartes, crie CDs virtuais e componha uma sala de audição no Disc Studio.",
+    DISC("disc", "Disc", InterfaceGroup.RETRO, "Do estojo à bandeja. Gire o álbum, leia a contracapa, folheie os encartes e guarde fotos da sua edição.",
         Color(0xFF98DFE8), 4, 2, 58);
 
     companion object {

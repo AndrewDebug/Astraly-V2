@@ -1,0 +1,274 @@
+package com.andrewdebug.astraly.ui
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.graphics.drawable.BitmapDrawable
+import android.opengl.EGL14.*
+import android.opengl.EGLConfig
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.view.TextureView
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.andrewdebug.astraly.data.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import java.util.concurrent.atomic.AtomicBoolean
+
+// The window and GL objects are owned exclusively by this render thread.
+// Frame requests coalesce when the GPU is busy. There is no idle render loop.
+private class DiscWindow(
+    private val target: SurfaceTexture, private val form: CaseGeometry,
+    private val design: StudioDesign, private val dye: Int, private val wrap: Boolean, private val onFailure: () -> Unit
+) {
+    private val thread = HandlerThread("Disc surface").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val queued = AtomicBoolean(false)
+    @Volatile private var closed = false
+    @Volatile private var pose = ObjectPose()
+    @Volatile private var width = 0
+    @Volatile private var height = 0
+    private var display = EGL_NO_DISPLAY
+    private var surface = EGL_NO_SURFACE
+    private var context = EGL_NO_CONTEXT
+    private var scene: DiscObject? = null
+    private var failed = false
+
+    private inline fun guarded(action: () -> Unit) {
+        if (closed || failed) return
+        try { action() }
+        catch (_: RuntimeException) { fail() }
+        catch (_: LinkageError) { fail() }
+        catch (_: OutOfMemoryError) { fail() }
+    }
+
+    private fun fail() { failed = true; onFailure() }
+
+    init {
+        handler.post {
+            guarded {
+                display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
+                check(display != EGL_NO_DISPLAY && eglInitialize(display, null, 0, null, 0))
+                val attrs = intArrayOf(EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,
+                    EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE)
+                val configs = arrayOfNulls<EGLConfig>(1)
+                check(eglChooseConfig(display,attrs,0,configs,0,1,IntArray(1),0))
+                val config = checkNotNull(configs[0])
+                context = eglCreateContext(display,config,EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE),0)
+                check(context != EGL_NO_CONTEXT)
+                surface = eglCreateWindowSurface(display,config,target,intArrayOf(EGL_NONE),0)
+                check(surface != EGL_NO_SURFACE && eglMakeCurrent(display,surface,surface,context))
+                scene = DiscObject().also { it.wrapBack = wrap }
+            }
+        }
+    }
+    fun resize(w: Int, h: Int) { width = w; height = h; request() }
+    fun update(value: ObjectPose) { pose = value; request() }
+    fun image(panel: Panel, bitmap: Bitmap) {
+        handler.post { guarded { scene?.upload(panel, bitmap); request() } }
+    }
+    private fun request() {
+        if (closed || !queued.compareAndSet(false,true)) return
+        handler.post {
+            queued.set(false)
+            guarded {
+                val w = width
+                val h = height
+                if (w > 0 && h > 0) {
+                    scene?.frame(w,h,pose,form,design.disc,design.finish,dye)
+                    check(eglSwapBuffers(display,surface))
+                }
+            }
+        }
+    }
+    fun close() {
+        if (closed) return
+        closed = true
+        handler.post {
+            try {
+                if (display != EGL_NO_DISPLAY) {
+                    eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
+                    if (surface != EGL_NO_SURFACE) eglDestroySurface(display,surface)
+                    if (context != EGL_NO_CONTEXT) eglDestroyContext(display,context)
+                    eglReleaseThread()
+                    eglTerminate(display)
+                }
+            } finally {
+                scene = null
+                target.release()
+                thread.quitSafely()
+            }
+        }
+    }
+}
+
+private class AlbumSurface(context: Context, val form: CaseGeometry, val design: StudioDesign, val dye: Int, val wrap: Boolean,
+    val failure: () -> Unit, val ready: () -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
+    private var window: DiscWindow? = null
+    private var pose = ObjectPose()
+    private val images = mutableMapOf<Panel,Bitmap>()
+    fun display(value: ObjectPose) { pose = value; window?.update(value) }
+    fun upload(panel: Panel, image: Bitmap) { images[panel] = image; window?.image(panel,image) }
+    init { isOpaque = false; surfaceTextureListener = this }
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        val next = DiscWindow(surface,form,design,dye,wrap) { post { failure() } }
+        window = next
+        next.update(pose)
+        images.forEach { (key, bitmap) -> next.image(key,bitmap) }
+        next.resize(width,height)
+    }
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        window?.resize(width,height)
+    }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = ready()
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        val old = window ?: return true
+        window = null
+        old.close()
+        return false
+    }
+}
+
+@Composable
+internal fun discEconomy(): Boolean {
+    val context = LocalContext.current
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var saving by remember { mutableStateOf(power?.isPowerSaveMode == true) }
+    DisposableEffect(context) {
+        val observer = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) { saving = power?.isPowerSaveMode == true }
+        }
+        ContextCompat.registerReceiver(context, observer, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(observer) }
+    }
+    var hot by remember { mutableStateOf(false) }
+    if (Build.VERSION.SDK_INT >= 29 && power != null) {
+        DisposableEffect(power) {
+            val listener = PowerManager.OnThermalStatusChangedListener { level ->
+                hot = level >= PowerManager.THERMAL_STATUS_SEVERE
+            }
+            val watching = runCatching { power.addThermalStatusListener(listener) }.isSuccess
+            onDispose { if (watching) runCatching { power.removeThermalStatusListener(listener) } }
+        }
+    }
+    return saving || hot
+}
+
+@Composable
+internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: () -> ObjectPose, modifier: Modifier,
+    deck: Boolean = false, onMode: (Boolean) -> Unit = {}, fallback: @Composable () -> Unit) {
+    val design = LocalDesign.current
+    val options = design.disc
+    val context = LocalContext.current
+    val activity = remember(context) { context.getSystemService(ActivityManager::class.java) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val view = LocalView.current
+    var visible by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val show = visible && LocalWindowInfo.current.isWindowFocused && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val eligible = !failed && options.rendering == 0 && LocalTabVisible.current && view.isHardwareAccelerated &&
+        activity?.isLowRamDevice == false && activity.deviceConfigurationInfo.reqGlEsVersion >= 0x20000
+    val render = eligible && show && !discEconomy()
+    val shape = edition.geometry(options.box)
+    val dye = record?.print?.finish ?: design.detail
+    val localArt = record?.coverTrack?.let { LocalCovers.current[it] }
+    val own = localPrints(record,edition)
+    val photos = remember(own,record?.key,edition) { own + edition?.archive?.scans.orEmpty() }
+    val wrap = shape == JewelBox && photos.firstOrNull { "Back" in it.faces }?.faces?.contains("Spine") == true
+    val sources = remember(record?.key,record?.cover,record?.print,record?.songs?.firstOrNull()?.id,photos,localArt,deck) {
+        fun match(face: String) = photos.firstOrNull { face in it.faces }
+        buildMap<Panel,List<String>> {
+            fun add(face: Panel, scan: PrintScan?) {
+                if (scan != null) put(face,listOf(scan.large,scan.url,scan.original).distinct())
+            }
+            if (!deck) {
+                add(Panel.FRONT,match("Front"))
+                if (!containsKey(Panel.FRONT)) put(Panel.FRONT,listOfNotNull(localArt,record?.cover))
+                add(Panel.BACK, match("Back"))
+                add(Panel.LEFT, match("Left"))
+                add(Panel.RIGHT, match("Right"))
+                add(Panel.LINER, match("Liner") ?: match("Inside"))
+                add(Panel.TRAY, photos.firstOrNull { "Tray" in it.faces && "Front" !in it.faces })
+                add(Panel.LEAF, match("Booklet"))
+            }
+            add(Panel.LABEL, labelPhoto(record,edition,photos))
+            record?.print?.image?.let { put(Panel.LABEL,listOf(it)) }
+        }
+    }
+    Box(modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
+        key(sources,shape,design,dye,render) {
+            var ready by remember { mutableStateOf(false) }
+            val currentPose by rememberUpdatedState(pose)
+            LaunchedEffect(ready) { onMode(ready) }
+            if (!ready) fallback()
+            if (render) {
+                var output by remember { mutableStateOf<AlbumSurface?>(null) }
+                AndroidView(modifier = Modifier.fillMaxSize(),
+                    factory = { owner -> AlbumSurface(owner,shape,design,dye,wrap,{ failed = true },{ ready = true }).also { output = it } })
+                LaunchedEffect(output) {
+                    val target = output ?: return@LaunchedEffect
+                    snapshotFlow { currentPose() }.collect { target.display(it) }
+                }
+                LaunchedEffect(output,ready) {
+                    if (output != null && !ready) { delay(4000); if (!ready) failed = true }
+                }
+                LaunchedEffect(output) {
+                    val target = output ?: return@LaunchedEffect
+                    if (record?.key == "studio:proof" && !deck)
+                        target.upload(Panel.FRONT, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { studioProof() })
+                    for ((face,links) in sources) {
+                        for (link in links) {
+                            val limit = if (deck) 640 else if (face == Panel.FRONT || face == Panel.BACK) 1024 else 640
+                            val request = ImageRequest.Builder(context).data(link).size(limit).allowHardware(false)
+                                .bitmapConfig(Bitmap.Config.ARGB_8888).build()
+                            val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: continue
+                            if (!isActive) return@LaunchedEffect
+                            target.upload(face,bitmap)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Original jacket for the empty Studio sample only. Never attached to a catalogue release.
+private fun studioProof(): Bitmap {
+    val sheet = Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+    val draw = android.graphics.Canvas(sheet)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    draw.drawColor(0xffE7DDC6.toInt())
+    paint.color = 0xff1E2C31.toInt()
+    paint.textSize = 61f
+    paint.typeface = android.graphics.Typeface.SERIF
+    draw.drawText("Astraly",32f,83f,paint)
+    paint.textSize = 15f
+    draw.drawText("N O S T A L G I A",357f,78f,paint)
+    draw.drawLine(32f,105f,480f,105f,paint)
+    draw.clipRect(32f,124f,480f,480f)
+    for (i in 0..17) {
+        paint.color = android.graphics.Color.rgb(34+i*10,56+i*4,71+i*3)
+        draw.drawCircle(276f+i*3f,370f-i*4f,249f-i*12f,paint)
+    }
+    return sheet
+}

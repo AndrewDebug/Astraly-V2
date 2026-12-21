@@ -46,8 +46,7 @@ internal fun StoreCounter(desk: DiscoveryDesk, gutter: Dp) {
     val records = desk.chapters.firstOrNull { it.id == "albums" }?.entries.orEmpty()
     val year = java.time.Year.now().value
     Column(Modifier.padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("RECORD STORE", letterSpacing = 4.sp, style = MaterialTheme.typography.labelLarge)
-        DiscLinks()
+        Text("Outras descobertas", style = MaterialTheme.typography.titleMedium)
         Strip {
             if (records.isNotEmpty()) Button({ records.random().open() }) { Text("Álbum surpresa") }
             listOf("Lançamentos" to "álbuns lançamentos $year", "Edições" to "deluxe edition album",
@@ -81,6 +80,7 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
     var group by rememberSaveable(recipe.group) { mutableIntStateOf(recipe.group) }
     var rack by rememberSaveable(recipe.rack) { mutableIntStateOf(recipe.rack) }
     var query by rememberSaveable { mutableStateOf("") }
+    var tools by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf(0) }
     var custom by rememberSaveable { mutableStateOf<String?>(null) }
     val library by desk.model.library.collectAsStateWithLifecycle()
@@ -106,7 +106,8 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
     LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Arquivo pessoal  /  ${shelf.size}", style = MaterialTheme.typography.headlineSmall)
+                AlbumLine("${shelf.size} discos   ·   ${custom ?: shelfGroups[group]}",tools) { tools = !tools }
+                if (tools) {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Artista, disco, edição ou faixa") })
                 Strip {
@@ -129,6 +130,8 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                     }) { Text("Mystery Disc") }
                     TextButton({ desk.go(DiscPage.PASSPORT, null) }) { Text("Disc Passport") }
                 }
+                }
+                if (!tools && (query.isNotBlank() || custom != null || filter != 0)) TextButton({ query = ""; custom = null; filter = 0 }) { Text("Mostrar coleção completa") }
                 if (filter == 2 && custom == null) vault.wanted.values.filter {
                     it.name.contains(query, true) || it.description.contains(query, true)
                 }.forEach { WishEntry(desk, it) }

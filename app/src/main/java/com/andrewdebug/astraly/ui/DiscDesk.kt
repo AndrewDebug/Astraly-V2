@@ -44,22 +44,24 @@ internal enum class DiscPage(val label: String) {
     PASSPORT("Disc Passport"), ROOM("Listening Room"), DISPLAY("Exposição"), LAB("Audio Lab"), LYRICS("Letras")
 }
 
-internal data class Visit(val page: DiscPage, val record: DiscRecord?) {
-    val id get() = page.name + "/" + record?.key.orEmpty()
+internal data class Visit(val page: DiscPage, val record: DiscRecord?, val preview: DiscEdition? = null) {
+    val id get() = page.name + "/" + record?.key.orEmpty() + "/" + preview?.pressing?.id.orEmpty()
 }
 
 internal class DiscDesk(val model: MusicViewModel) {
     private var path by mutableStateOf(emptyList<Visit>())
     val current get() = path.lastOrNull()
+    val inspect get() = current?.preview
     var mounted by mutableStateOf<DiscRecord?>(null)
     var studio by mutableStateOf(false)
     var duplicate by mutableStateOf(false)
     var ejected by mutableStateOf(false)
     val screenKeys get() = path.map { it.id }
-    fun go(page: DiscPage, record: DiscRecord? = current?.record) {
-        val item = Visit(page, record)
+    fun go(page: DiscPage, record: DiscRecord? = current?.record, preview: DiscEdition? = null) {
+        val retained = inspect?.takeIf { page == DiscPage.BOOK && record?.key == current?.record?.key }
+        val item = Visit(page, record, preview ?: retained)
         if (current == item) return
-        val prior = path.indexOfLast { it.page == page && it.record?.key == record?.key }
+        val prior = path.indexOfLast { it.id == item.id }
         path = if (prior < 0) path.takeLast(10) + item else path.take(prior) + item
     }
     fun close() { path = emptyList(); studio = false; duplicate = false }
@@ -144,6 +146,7 @@ internal fun DiscHost(desk: DiscDesk) {
         }
         val artwork = remember(song?.id) { PlayerArtworkState() }
         CompositionLocalProvider(LocalTabVisible provides true, LocalBottomSpace provides 0.dp,
+            LocalAlbumPhotos provides vault.photographs,
             LocalSharedCovers provides null, LocalGlassSource provides null,
             LocalCatalog provides { desk.close(); open(it) },
             LocalVersions provides { desk.close(); versions(it) }) {
@@ -166,10 +169,10 @@ internal fun DiscHost(desk: DiscDesk) {
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                IconButton({ desk.studio = true }) { Icon(Icons.Rounded.Tune, "Disc Studio") }
+                                DiscDirectory(desk,record,visit.page,song != null)
                                 IconButton(desk::close) { Icon(Icons.Rounded.Close, "Fechar") }
                             }
-                            if (visit.page != DiscPage.BURN) DiscTabs(desk, record, visit.page)
+
                         }
                         val duration = discTime(340)
                         val turn = remember(visit.page) { Animatable(if (duration == 0) 1f else 0f) }
@@ -189,10 +192,10 @@ internal fun DiscHost(desk: DiscDesk) {
                                         TextButton({ desk.go(DiscPage.SHELF, null) }) { Text("Abrir estante") }
                                         TextButton(desk::close) { Text("Fechar") }
                                     }
-                                    visit.page == DiscPage.BOX -> Unbox(desk, record, edition, vault)
+                                    visit.page == DiscPage.BOX -> Unbox(desk, record, desk.inspect ?: edition, vault)
                                     visit.page == DiscPage.DECK -> CDPlayer(desk, record, edition, state)
                                     visit.page == DiscPage.DVD -> DirectorMenu(desk, record, edition)
-                                    visit.page == DiscPage.BOOK -> Booklet(desk, record, edition)
+                                    visit.page == DiscPage.BOOK -> Booklet(desk, record, desk.inspect ?: edition)
                                     visit.page == DiscPage.EDITIONS -> EditionViewer(desk, record, vault)
                                     visit.page == DiscPage.EXTRAS -> DvdExtras(desk, record, edition)
                                     visit.page == DiscPage.DISPLAY || visit.page == DiscPage.ROOM ->
@@ -205,33 +208,6 @@ internal fun DiscHost(desk: DiscDesk) {
                 }
             }
             if (desk.studio) CustomStudio(model, initial = Identity.DISC.id) { desk.studio = false }
-        }
-    }
-}
-
-@Composable
-private fun DiscTabs(desk: DiscDesk, record: DiscRecord?, selected: DiscPage) {
-    val active = desk.model.playback.state.value.current
-    val tabs = buildList {
-        add(DiscPage.SHELF)
-        if (record != null) {
-            add(DiscPage.BOX); add(DiscPage.DECK); add(DiscPage.DVD); add(DiscPage.BOOK)
-            if (record.print == null) add(DiscPage.EDITIONS)
-        }
-        add(DiscPage.CHANGER); add(DiscPage.PASSPORT); add(DiscPage.BURN)
-        if (active != null) { add(DiscPage.ROOM); add(DiscPage.DISPLAY); add(DiscPage.LYRICS); add(DiscPage.LAB) }
-    }
-    val row = rememberLazyListState()
-    LaunchedEffect(tabs, selected) { row.scrollToItem((tabs.indexOf(selected) - 1).coerceAtLeast(0)) }
-    LazyRow(state = row, contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        items(tabs, key = { it.name }) { tab ->
-            FilterChip(selected == tab, {
-                when (tab) {
-                    DiscPage.BURN -> desk.burn(null)
-                    DiscPage.SHELF, DiscPage.PASSPORT, DiscPage.CHANGER -> desk.go(tab, null)
-                    else -> desk.go(tab, record)
-                }
-            }, { Text(tab.label) })
         }
     }
 }

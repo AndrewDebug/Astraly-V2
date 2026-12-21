@@ -30,17 +30,30 @@ import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.launch
 
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import kotlinx.coroutines.isActive
 
 internal fun DiscEdition?.scan(face: String) = this?.archive?.scans?.firstOrNull { face in it.faces }
-internal fun DiscEdition?.geometry(box: Int) = caseForm(if (this?.pressing?.format?.startsWith("DVD") == true) 1 else box)
+internal val Digi = CaseGeometry(139f, 125f, 8f, 3f)
+internal val BoxSet = CaseGeometry(145f, 132f, 30f, 6f)
+
+internal fun DiscEdition?.geometry(box: Int): CaseGeometry {
+    val pack = this?.let { it.archive.packaging.ifBlank { it.pressing.packageName } }.orEmpty().lowercase()
+    return when {
+        pack.contains("digi") || pack.contains("cardboard") -> Digi
+        pack.contains("box") -> BoxSet
+        pack.contains("slim") -> caseForm(2)
+        pack.contains("jewel") -> JewelBox
+        pack.contains("keep case") || this?.pressing?.format?.startsWith("DVD") == true -> KeepCase
+        else -> caseForm(box)
+    }
+}
 
 internal fun caseForm(box: Int): CaseGeometry = when {
     box == 1 -> KeepCase
+    box == 3 -> Digi
+    box == 4 -> BoxSet
     box == 2 -> CaseGeometry(125f, 125f, 5f, 4f)
     else -> JewelBox
 }
@@ -48,25 +61,13 @@ internal fun caseForm(box: Int): CaseGeometry = when {
 @Composable
 internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifier, reverse: Boolean = false,
     interior: Boolean = false) {
-    val face = edition.scan(if (reverse) "Back" else "Front")
+    val face = (localPrints(record,edition) + edition?.archive?.scans.orEmpty()).firstOrNull { (if (reverse) "Back" else "Front") in it.faces }
     Jewel(modifier, edition.geometry(LocalDesign.current.disc.box)) { bounds ->
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
-            reverse -> Liner(record, bounds)
+            reverse -> Box(bounds.background(Color(0xff243239)),Alignment.Center) { Icon(Icons.Rounded.Album, null, tint=Color(0xff7B878A)) }
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
-        }
-    }
-}
-
-@Composable
-private fun Liner(record: DiscRecord, modifier: Modifier) {
-    Column(modifier.background(Color(0xffF5EEDA)).padding(8.dp), Arrangement.spacedBy(4.dp)) {
-        Text(record.title, maxLines = 2, color = Carbon, style = MaterialTheme.typography.titleSmall)
-        HorizontalDivider(color = Carbon)
-        record.songs.take(8).forEachIndexed { index, track ->
-            Text("${index + 1}   ${track.title}", maxLines = 1, color = Carbon,
-                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -84,7 +85,7 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
     val style = LocalDesign.current.disc
     val spin = remember { Animatable(0f) }
     val enabled = moving && discTime(100) > 0
-    val scan = edition.scan("Medium")?.takeIf { edition?.archive?.media?.size == 1 }
+    val scan = labelPhoto(record,edition,localPrints(record,edition) + edition?.archive?.scans.orEmpty())
     val disc = record?.print
     val ink = listOf(Color(0xffAFC6DC), Color(0xffFFD584), Color(0xffAE99E4))[disc?.finish ?: LocalDesign.current.detail]
     LaunchedEffect(enabled) {
@@ -119,13 +120,7 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
                     scan != null -> ScanArt(scan, Modifier.fillMaxSize(.97f).clip(CircleShape))
                     disc?.image != null -> AsyncImage(disc.image, record.title, Modifier.fillMaxSize(.91f)
                         .clip(CircleShape), contentScale = ContentScale.Crop)
-                    record != null -> {
-                        Box(Modifier.fillMaxSize(.86f).background(ink.copy(.77f), CircleShape))
-                        Cover(record.cover, Modifier.fillMaxSize(.60f), record.coverTrack, CircleShape)
-                        Text(record.title, Modifier.align(Alignment.TopCenter).fillMaxWidth(.54f)
-                            .padding(top = 18.dp).background(Carbon.copy(.82f)), maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, color = Color.White, fontSize = 11.sp, textAlign = TextAlign.Center)
-                    }
+                    else -> Box(Modifier.fillMaxSize(.82f).border(1.dp, ink.copy(.72f), CircleShape))
                 }
             }
         }
@@ -133,7 +128,7 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
 }
 
 @Composable
-internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Boolean, playing: Boolean,
+internal fun SimpleTray(record: DiscRecord?, edition: DiscEdition?, ejected: Boolean, playing: Boolean,
     modifier: Modifier, eject: () -> Unit) {
     val style = LocalDesign.current.disc
     val a = animateFloatAsState(if (ejected) 1f else 0f, tween(discTime(760)), label = "Bandeja")
@@ -167,131 +162,6 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
         Spacer(Modifier.fillMaxWidth(.51f).height(2.dp).background(tint.copy(if (playing) .9f else .27f)))
     }
 }
-
-@Composable
-internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, vault: DiscVault) {
-    var face by rememberSaveable { mutableIntStateOf(0) }
-    var angle by remember { mutableFloatStateOf(0f) }
-    var opened by rememberSaveable { mutableStateOf(false) }
-    var out by rememberSaveable { mutableStateOf(false) }
-    var flip by rememberSaveable { mutableStateOf(false) }
-    var leaf by rememberSaveable { mutableStateOf(false) }
-    val tick = mechanicalClick()
-    val pivot = animateFloatAsState(if (opened) 1f else 0f, tween(discTime(800)), label = "Dobradiça")
-    val tilt = animateFloatAsState(if (opened) 0f else face * 90f + angle, tween(discTime(if (angle == 0f) 560 else 65)), label = "Giro")
-    val lift = animateFloatAsState(if (out) 1f else 0f, tween(discTime(660)), label = "Retirada")
-    val pull = animateFloatAsState(if (leaf) 1f else 0f, tween(discTime(680)), label = "Papel")
-    val side = animateFloatAsState(if (flip) 180f else 0f, tween(discTime(590)), label = "Face")
-    val style = LocalDesign.current.disc
-    val form = edition.geometry(style.box)
-    val clicks = { tick(); opened = !opened; face = 0; out = false; flip = false; leaf = false }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
-        Text(record.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Text(record.artist + "  ·  " + record.subtitle, color = MaterialTheme.colorScheme.primary)
-        Box(Modifier.widthIn(max = 412.dp).fillMaxWidth().aspectRatio(1.13f).background(
-            Brush.radialGradient(listOf(MaterialTheme.colorScheme.primary.copy(.07f + style.light * .055f), Color.Transparent)))
-            .pointerInput(opened) {
-                detectHorizontalDragGestures(onDragCancel = { angle = 0f }, onDragEnd = {
-                    if (kotlin.math.abs(angle) > 15f) {
-                        tick()
-                        if (opened) { out = angle > 0; if (!out) flip = false; leaf = false }
-                        else face += if (angle > 0) 1 else -1
-                    }
-                    angle = 0f
-                }) { change, dx -> change.consume(); angle = (angle + dx * 120f / size.width.coerceAtLeast(1)).coerceIn(-80f,80f) }
-            }.clickable(onClickLabel = "Manusear estojo", onClick = clicks), Alignment.Center) {
-            Box(Modifier.fillMaxWidth(if (form == KeepCase) .55f else .88f).aspectRatio(form.ratio)
-                .graphicsLayer {
-                    val f = pivot.value
-                    scaleX = 1f - .47f * f; scaleY = scaleX
-                    translationX = size.width * f * .225f
-                    rotationY = tilt.value
-                    cameraDistance = 18f * density
-                }.shadow(8.dp, RoundedCornerShape(3.dp), clip = false).background(Color(0xff22262B)), Alignment.Center) {
-                val deg = ((tilt.value % 360) + 360) % 360
-                if (deg in 90f..270f && !opened) {
-                    Sleeve(record, edition, Modifier.fillMaxSize().graphicsLayer { scaleX = -1f }, reverse = true)
-                } else {
-                    Optical(record, edition, Modifier.fillMaxWidth(if (form == JewelBox) .78f else .9f)
-                        .graphicsLayer { alpha = if (lift.value > .01f) 0f else 1f })
-                    Box(Modifier.fillMaxSize().graphicsLayer {
-                        transformOrigin = TransformOrigin(form.pivot, .5f)
-                        rotationY = -169f * pivot.value
-                        cameraDistance = 15f * density
-                    }) {
-                        Sleeve(record, edition, Modifier.fillMaxSize(), interior = pivot.value > .53f)
-                        if (pivot.value < .53f && style.glare > 0) Canvas(Modifier.matchParentSize()) {
-                            val pitch = (tilt.value + pivot.value * 114f) * .01745329f
-                            val centerX = size.width * (.24f + .78f * kotlin.math.sin(pitch))
-                            drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(.095f * style.glare),
-                                Color.Transparent), Offset(centerX - size.width * .21f, size.height * .45f),
-                                Offset(centerX + size.width * .21f, size.height * .52f)))
-                        }
-                        if (pivot.value > .53f) Box(Modifier.fillMaxSize().padding(6.dp).graphicsLayer {
-                            scaleX = -1f; alpha = if (pull.value > .01f) 0f else 1f
-                        }) { Liner(record, Modifier.fillMaxSize()) }
-                    }
-                }
-            }
-            if (degSide(tilt.value) && pivot.value < .1f) {
-                val edge = edition.scan("Spine")
-                val fade = 1f - kotlin.math.abs(kotlin.math.abs(tilt.value % 180) - 90) / 16f
-                Box(Modifier.fillMaxWidth(.78f).height(40.dp).graphicsLayer {
-                    alpha = fade
-                    rotationZ = -90f
-                }.background(Brush.verticalGradient(listOf(Color.Gray, Color(0xff17242A), Color.Black))),
-                    Alignment.Center) {
-                    if (edge != null && "Back" !in edge.faces) ScanArt(edge, Modifier.fillMaxSize())
-                    else Text("${record.artist}   /   ${record.title}", maxLines = 1, color = Color.White,
-                        style = MaterialTheme.typography.labelMedium, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (lift.value > .01f) Optical(record, edition, Modifier.fillMaxWidth(.40f).graphicsLayer {
-                val f = lift.value
-                translationX = size.width * .50f * (1f - f)
-                translationY = -size.height * .14f * f
-                scaleX = 1f + f * .78f; scaleY = scaleX
-                rotationZ = 35f * f; rotationY = side.value
-                cameraDistance = 20 * density
-            }, dataSide = side.value > 90f)
-            if (pull.value > .01f) Box(Modifier.fillMaxWidth(.39f).aspectRatio(1f).graphicsLayer {
-                val f = pull.value
-                translationX = -size.width * .48f * (1f - f)
-                scaleX = 1f + f * .87f; scaleY = scaleX; rotationZ = -6f * f
-            }.shadow(9.dp)) {
-                val page = edition.scan("Booklet")
-                if (page == null) Liner(record, Modifier.fillMaxSize()) else ScanArt(page, Modifier.fillMaxSize())
-            }
-        }
-        Text(edition?.let { "Referência · " + it.pressing.description } ?: "Representação ilustrativa  ·  ${record.songs.size} faixas",
-            style = MaterialTheme.typography.labelMedium)
-        if (edition != null) Text("Imagens disponíveis da edição. Partes ausentes são ilustrativas.", style = MaterialTheme.typography.bodySmall)
-        Strip {
-            Button(clicks) { Text(if (opened) "Fechar" else "Abrir caixa") }
-            if (!opened) {
-                TextButton({ face = if (face == 2) 0 else 2; tick() }) { Text("Virar") }
-                TextButton({ face = 1; tick() }) { Text("Lombada") }
-            } else {
-                TextButton({ out = !out; leaf = false; flip = false; tick() }) { Text(if (out) "Recolocar" else "Retirar disco") }
-                if (out) TextButton({ flip = !flip; tick() }) { Text("Virar disco") }
-                TextButton({ leaf = !leaf; out = false; tick() }) { Text(if (leaf) "Guardar encarte" else "Retirar encarte") }
-                if (leaf) TextButton({ desk.go(DiscPage.BOOK, record) }) { Text("Folhear") }
-            }
-        }
-        Strip {
-            FilledTonalButton({ tick(); desk.play(record, journey = true); desk.go(DiscPage.DECK, record) }, enabled = record.songs.isNotEmpty()) {
-                Text(if (record.ordered) "Album Journey · Em ordem" else "Tocar seleção")
-            }
-            if (record.print == null) TextButton({ desk.go(DiscPage.EDITIONS, record) }) { Text("Collector’s Mode") }
-            TextButton({ desk.go(DiscPage.DVD, record) }) { Text("Menu DVD") }
-        }
-        CollectionActions(desk, record, vault)
-        DiscTracks(desk, record)
-    }
-}
-
-private fun degSide(rotation: Float) = kotlin.math.abs(kotlin.math.abs(rotation % 180) - 90) < 16f
 
 @Composable
 internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, state: PlaybackState) {
@@ -328,7 +198,11 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
         FilledTonalButton({ desk.play(record, journey = true) }, enabled = record.songs.isNotEmpty()) {
             Text(if (record.ordered) "Tocar álbum em ordem" else "Tocar seleção em ordem")
         }
-        if (edition != null) MediumSelector(desk, record, edition.archive)
-        DiscTracks(desk, record)
+        var contents by rememberSaveable { mutableStateOf(false) }
+        if (edition != null && edition.archive.media.size > 1) {
+            AlbumLine("Selecionar mídia · ${edition.archive.media.size} discos", contents) { contents = !contents }
+            if (contents) MediumSelector(desk,record,edition.archive)
+        }
+        if (!contents || edition == null) DiscTracks(desk, record)
     }
 }
