@@ -25,8 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -305,7 +303,10 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                     }
                 }
                 LaunchedEffect(output,shape,wrap) { output?.shape(shape,wrap) }
-                LaunchedEffect(output,preview) { preview.forEach { (panel,img) -> output?.upload(panel,img) } }
+                // During a pan or pinch, only the changed proof crosses the GL boundary.
+                preview.forEach { (panel,img) -> key(panel) {
+                    LaunchedEffect(output,img) { output?.upload(panel,img) }
+                } }
                 val activePreview by rememberUpdatedState(preview)
                 LaunchedEffect(output,sources,edition?.pressing?.id,preview.keys) {
                     val target = output ?: return@LaunchedEffect

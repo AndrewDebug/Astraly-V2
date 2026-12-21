@@ -66,9 +66,27 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
-            reverse || edition != null -> Box(bounds.background(Color(0xff243239)),Alignment.Center) { Icon(Icons.Rounded.Album, null, tint=Color(0xff7B878A)) }
+            reverse || edition != null -> PaperStock(bounds)
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
         }
+    }
+}
+
+// Low-cost paper cut for the light renderer and the interval before a scan arrives.
+@Composable
+internal fun PaperStock(modifier: Modifier) {
+    Canvas(modifier.clipToBounds().semantics { contentDescription = "Ilustração da Disc" }) {
+        val paper = Color(0xFF74211B)
+        val ink = Color(0xFFFFAC69)
+        drawRect(paper)
+        val at = Offset(size.width*.72f,size.height*.78f)
+        rotate(-24f,at) {
+            repeat(19) { i ->
+                val radius = size.minDimension*(.42f-i*.022f)
+                drawOval(if(i%2==0) ink else paper, at-Offset(radius,radius*.64f),Size(radius*2f,radius*1.28f))
+            }
+        }
+        drawRect(ink,size=Size(size.width,size.height*.02f))
     }
 }
 
@@ -78,8 +96,11 @@ internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
     var index by remember(scan) { mutableIntStateOf(0) }
     if (index < candidates.size) {
         coil.compose.SubcomposeAsyncImage(candidates[index], scan.label(), modifier,
-            contentScale = ContentScale.Fit, onError = { index++ })
-    } else Box(modifier, Alignment.Center) { Icon(Icons.Rounded.BrokenImage, "Imagem indisponível") }
+            contentScale = ContentScale.Fit, loading = { PaperStock(Modifier.fillMaxSize()) }, onError = { index++ })
+    } else Box(modifier, Alignment.Center) {
+        PaperStock(Modifier.matchParentSize())
+        Icon(Icons.Rounded.BrokenImage, "Imagem indisponível · ilustração",tint=Color.White)
+    }
 }
 
 // Keep the label and hub in object space. The reflected light stays in room space.

@@ -88,7 +88,7 @@ internal object PhysicalEditions {
     }.distinct()
 
     private val mediaSuffix = Regex("""\s*(?:\(|\[)(?:official\s+)?(?:audio|music video|video|lyric video|lyrics?|visuali[sz]er)(?:\)|\])\s*$""",RegexOption.IGNORE_CASE)
-    private fun String.trackKey() = replace(mediaSuffix,"").key()
+    private fun String.trackKey() = replace(mediaSuffix,"").replace('×','x').key()
     private fun JSONObject.sameTrack(song: Track): Boolean {
         val recording = optJSONObject("recording") ?: this
         val title = field("title").ifBlank { recording.field("title") }
@@ -215,7 +215,7 @@ internal object PhysicalEditions {
         }.thenBy { it.year.ifEmpty { "9999" } })
         var best: DiscEdition? = null
         for (p in ordered.take(4)) {
-            val archive = try { open(context,p,record.songs) } catch (error: IOException) {
+            val archive = try { open(context,p,record) } catch (error: IOException) {
                 if (error is Busy) throw error
                 continue
             }
@@ -228,7 +228,7 @@ internal object PhysicalEditions {
         best
     }
 
-    suspend fun open(context: Context, edition: Pressing, songs: List<Track>, refreshArt: Boolean = false): SleeveArchive = withContext(Dispatchers.IO) {
+    suspend fun open(context: Context, edition: Pressing, record: DiscRecord, refreshArt: Boolean = false): SleeveArchive = withContext(Dispatchers.IO) {
         require(edition.id.matches(validId))
         val include = "recordings+artist-credits+release-groups+labels+genres+artist-rels+place-rels+url-rels+recording-level-rels"
         val release = read(context, "$releases/${edition.id}?inc=$include&fmt=json".toHttpUrl())
@@ -237,7 +237,8 @@ internal object PhysicalEditions {
         val group = release.optJSONObject("release-group")
         val note = release.field("disambiguation")
         val actual = (edition.name + " " + note + " " + group?.optJSONArray("secondary-types").toString().orEmpty()).tags()
-        val song = songs.firstOrNull() ?: return@withContext SleeveArchive(false, emptyList())
+        val songs = record.songs
+        val song = record.reference() ?: return@withContext SleeveArchive(false, emptyList())
         val expected = (song.album.orEmpty() + " " + song.title).tags()
         val compatible = (song.album.isNullOrBlank() || song.album.baseTitle() == edition.name.baseTitle()) &&
             (edition.groupId.isBlank() || group?.field("id") == edition.groupId) &&

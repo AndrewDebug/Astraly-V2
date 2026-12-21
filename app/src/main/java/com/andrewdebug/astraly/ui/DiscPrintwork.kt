@@ -148,18 +148,37 @@ internal suspend fun savePrints(context: Context, model: MusicViewModel, record:
         val root = File(context.filesDir,"disc-prints")
         val folder = File(root,UUID.randomUUID().toString())
         if (!folder.mkdirs()) throw IOException()
-        val scans = design.pieces.mapIndexed { i, piece ->
-            ensureActive()
-            val source = piece.image?.let { printPhoto(context,it,2600) ?: throw IOException() }
-            val sheet = design.composePrint(piece,record,source,2400)
-            val output = File(folder,"$i.jpg")
-            try {
-                output.outputStream().buffered().use {
-                    if (!sheet.compress(Bitmap.CompressFormat.JPEG,95,it)) throw IOException()
-                }
-            } finally { sheet.recycle() }
-            PrintScan(listOf(piece.face),Uri.fromFile(output).toString(),caption = "Disc Creator",personal=true,
-                designed=true,box=design.box,material=design.finish)
+        val scans = try {
+            design.pieces.mapIndexed { i, piece ->
+                ensureActive()
+                val source = piece.image?.let { printPhoto(context,it,2600) ?: throw IOException() }
+                val sheet = design.composePrint(piece,record,source,2400)
+                val output = File(folder,"$i.jpg")
+                try {
+                    output.outputStream().buffered().use {
+                        if (!sheet.compress(Bitmap.CompressFormat.JPEG,95,it)) throw IOException()
+                    }
+                } finally { sheet.recycle() }
+                PrintScan(listOf(piece.face),Uri.fromFile(output).toString(),caption = "Disc Creator",personal=true,
+                    designed=true,box=design.box,material=design.finish)
+            }
+        } catch (error: Exception) {
+            folder.listFiles()?.forEach { it.delete() }
+            folder.delete()
+            throw error
         }
-        model.storeJacket(record, design.copy(scans=scans))
+        // Only retire our own numbered renders after DataStore commits the replacement.
+        // Personal source photographs and archive scans never enter this directory.
+        val retired = model.storeJacket(record, design.copy(scans=scans))
+        retired.forEach { url ->
+            val uri = Uri.parse(url)
+            if (uri.scheme != "file") return@forEach
+            val file = File(uri.path ?: return@forEach)
+            val parent = file.parentFile ?: return@forEach
+            if (parent.parentFile == root && parent != folder && file.name.matches(Regex("[0-9]+[.]jpg")) &&
+                runCatching { UUID.fromString(parent.name) }.isSuccess) {
+                file.delete()
+                parent.delete() // succeeds only when empty
+            }
+        }
     }

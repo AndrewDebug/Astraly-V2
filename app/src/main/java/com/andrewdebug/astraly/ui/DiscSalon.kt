@@ -52,7 +52,7 @@ internal fun DiscDirectory(desk: DiscDesk, record: DiscRecord?, selected: DiscPa
             val groups = listOf(
                 listOf(DiscPage.SHELF, DiscPage.CHANGER, DiscPage.BURN, DiscPage.PASSPORT),
                 if (record != null) listOfNotNull(DiscPage.BOX, DiscPage.DECK, DiscPage.DVD, DiscPage.BOOK, DiscPage.CREATOR,
-                    DiscPage.EDITIONS.takeIf { record.print == null }) else emptyList(),
+                    DiscPage.EDITIONS.takeIf { record.reference() != null }) else emptyList(),
                 if (playing) listOf(DiscPage.ROOM,DiscPage.DISPLAY,DiscPage.LYRICS,DiscPage.LAB) else emptyList()
             )
             var expanded by remember { mutableIntStateOf(-1) }

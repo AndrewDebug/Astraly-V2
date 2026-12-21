@@ -367,7 +367,7 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
                 }) {
                     if (p.open < .54f) Sleeve(record,edition,Modifier.fillMaxSize())
                     else Box(Modifier.fillMaxSize().background(Color(0xffE7DEC7)).graphicsLayer { scaleX=-1f }) {
-                        scans.firstOrNull { "Liner" in it.faces || "Booklet" in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) }
+                        scans.firstOrNull { "Liner" in it.faces || "Booklet" in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) } ?: PaperStock(Modifier.fillMaxSize())
                     }
                 }
             }
@@ -384,7 +384,7 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
             translationX = -size.width*.48f*(1f-p.paper)
             scaleX = 1f + .58f*p.paper; scaleY=scaleX; rotationZ=-4f*p.paper
         }.background(Color(0xffE5D4BD))) {
-            scans.firstOrNull { "Booklet" in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) }
+            scans.firstOrNull { "Booklet" in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) } ?: PaperStock(Modifier.fillMaxSize())
         }
     }
 }

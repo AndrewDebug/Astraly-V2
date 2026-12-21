@@ -81,7 +81,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
             if (selected != null) {
                 val previous = archive
                 if (previous == null || previous.unavailable || retry > 0) {
-                    val fresh = PhysicalEditions.open(context, selected, record.songs, refreshArt = retry > 0)
+                    val fresh = PhysicalEditions.open(context, selected, record, refreshArt = retry > 0)
                     if (previous != null && previous.scans.isNotEmpty() && fresh.scans.isEmpty()) {
                         failed = true // Offline or archive unavailable. Keep the last known photos.
                     } else {

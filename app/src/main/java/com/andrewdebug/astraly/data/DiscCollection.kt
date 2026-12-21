@@ -54,7 +54,14 @@ internal fun discFrom(song: Track, songs: List<Track> = listOf(song)) =
 internal fun DiscRecord.reference(): Track? {
     if (print != null || key.startsWith("playlist:")) return null
     val first = songs.firstOrNull() ?: return null
-    return first.copy(album = first.album?.takeIf { it.isNotBlank() } ?: title.takeIf { ordered && it.isNotBlank() })
+    // A lone search result may repeat its song title in the album field.
+    // Without a release ID, let the recording establish its album in this case.
+    val album = when {
+        ordered && title.isNotBlank() -> title
+        songs.size==1 && first.albumId.isNullOrBlank() && first.album?.trim().equals(first.title.trim(),true) -> null
+        else -> first.album?.takeIf { it.isNotBlank() }
+    }
+    return first.copy(album=album)
 }
 
 @Serializable

@@ -137,7 +137,8 @@ internal fun DiscHost(desk: DiscDesk) {
     val full = visit.page == DiscPage.DISPLAY
     val open = LocalCatalog.current
     val versions = LocalVersions.current
-    Dialog(desk::back, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    var cancelCreator by remember(visit.id) { mutableStateOf(false) }
+    Dialog({ if (visit.page == DiscPage.CREATOR) cancelCreator = true else desk.back() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         DisposableEffect(view, full) {
             val window = (view.parent as? DialogWindowProvider)?.window
@@ -159,7 +160,7 @@ internal fun DiscHost(desk: DiscDesk) {
                     visit.page == DiscPage.LYRICS && song != null -> LyricsScreen(model, state, song, artwork, desk::back)
                     visit.page == DiscPage.LAB && song != null -> AudioLab(model, state, song, artwork, desk::back)
                     else -> Column(Modifier.fillMaxSize().discSafeBounds()) {
-                        if (!full) {
+                        if (!full && visit.page != DiscPage.CREATOR) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(desk::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
                                 Column(Modifier.weight(1f)) {
@@ -168,7 +169,9 @@ internal fun DiscHost(desk: DiscDesk) {
                                         DiscPage.SHELF -> "Coleção virtual"
                                         DiscPage.CHANGER -> "Cinco posições"
                                         DiscPage.PASSPORT, DiscPage.BURN -> visit.record?.title ?: "Minha coleção"
-                                        else -> record?.title ?: "Disc"
+                                        else -> desk.inspect?.pressing?.name ?: edition?.pressing?.name
+                                            ?: record?.takeIf { it.key in vault.personal }?.let { vault.jackets[it.key]?.title }
+                                            ?: record?.title ?: "Disc"
                                     },
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -196,7 +199,7 @@ internal fun DiscHost(desk: DiscDesk) {
                                         TextButton({ desk.go(DiscPage.SHELF, null) }) { Text("Abrir estante") }
                                         TextButton(desk::close) { Text("Fechar") }
                                     }
-                                    visit.page == DiscPage.CREATOR -> DiscCreator(desk, record, vault)
+                                    visit.page == DiscPage.CREATOR -> DiscCreator(desk, record, vault, cancelCreator) { cancelCreator = false }
                                     visit.page == DiscPage.BOX -> Unbox(desk, record, desk.inspect ?: edition, vault)
                                     visit.page == DiscPage.DECK -> CDPlayer(desk, record, edition, state)
                                     visit.page == DiscPage.DVD -> DirectorMenu(desk, record, desk.inspect ?: edition)
