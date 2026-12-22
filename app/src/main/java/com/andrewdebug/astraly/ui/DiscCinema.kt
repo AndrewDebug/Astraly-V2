@@ -153,41 +153,13 @@ internal fun Booklet(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?) 
     var pagesOnly by remember { mutableStateOf(false) }
     val leaves = bookletPages(scans)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-        if (leaves.isNotEmpty()) {
-            HandleAlbum(record,edition,scans,bookOnly=true) {}
+        HandleAlbum(record,edition,scans,bookOnly=true) {}
+        if (scans.isNotEmpty()) {
             AlbumLine("Todas as fotos da edição",pagesOnly) { pagesOnly=!pagesOnly }
+            if (pagesOnly) PhotoLeaves(scans)
         }
-        if (scans.isNotEmpty() && (leaves.isEmpty() || pagesOnly)) PhotoLeaves(scans)
         if (desk.inspect == null) PhotoDrawer(desk,record,edition)
-        if (leaves.isEmpty() && edition != null) Text("Não há páginas de encarte disponíveis para esta tiragem.")
-        if (leaves.isEmpty() && edition == null) {
-            Text(if (record.print == null) "Encarte ilustrativo do Astraly" else "Encarte pessoal")
-            val pages = remember(record) { record.songs.chunked(6) }
-            val motion = discTime(450) > 0
-            val pager = androidx.compose.foundation.pager.rememberPagerState { 1 + pages.size }
-            androidx.compose.foundation.pager.HorizontalPager(state = pager, pageSpacing = 10.dp,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 245.dp)) { page ->
-                Column(Modifier.fillMaxWidth().graphicsLayer {
-                    if (motion) {
-                        val shift = pager.currentPage - page + pager.currentPageOffsetFraction
-                        transformOrigin = TransformOrigin(0f, .5f)
-                        rotationY = shift * 63f; cameraDistance = density * 13f
-                    }
-                }.background(Brush.horizontalGradient(listOf(Color(0xffCEBFA7), Color(0xffF6EEDB), Color(0xffF0E9DB))))
-                    .padding(20.dp), Arrangement.spacedBy(8.dp)) {
-                    Text("${page + 1}  /  ${pages.size + 1}", color = Carbon, fontFamily = FontFamily.Monospace)
-                    if (page == 0) {
-                        Cover(record.cover, Modifier.size(144.dp), record.coverTrack, RectangleShape)
-                        Text(record.title, color = Carbon, style = MaterialTheme.typography.headlineSmall)
-                        Text(record.artist, color = Carbon)
-                    } else pages[page - 1].forEachIndexed { i, track ->
-                        val index = (page - 1) * 6 + i
-                        Text("${index + 1}   ${track.title}   /   ${track.artist}", Modifier.fillMaxWidth()
-                            .clickable { desk.play(record, index) }.padding(vertical = 8.dp), color = Carbon)
-                    }
-                }
-            }
-        }
+        if (leaves.isEmpty()) Text("Encarte digital criado com os dados disponíveis.")
         if (record.note.isNotBlank()) Text(record.note)
         if (edition != null) { EditionFacts(edition); Credits(edition.archive) }
         else if (record.print == null) OutlinedButton({ desk.go(DiscPage.EDITIONS) }) { Text("Buscar encarte original") }

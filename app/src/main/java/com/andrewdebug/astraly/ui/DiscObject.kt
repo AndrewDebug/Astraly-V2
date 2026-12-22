@@ -18,7 +18,8 @@ internal data class ObjectPose(
     val paper: Float = 0f, val focused: Boolean = true, val deck: Boolean = false,
     val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2,
     val position: Float = 0f, val reading: Boolean = false, val twist: Float = 0f,
-    val incline: Float = 0f, val dock: Float = 0f, val empty: Boolean = false
+    val incline: Float = 0f, val dock: Float = 0f, val empty: Boolean = false,
+    val loose: Float = 0f, val rpm: Int = 60, val motion: Boolean = true, val braking: Boolean = false
 )
 
 private fun deckHalf(aspect: Float, open: Float) = max(1.29f,1.62f/aspect) + .10f*open
@@ -562,7 +563,8 @@ internal class DiscObject {
         val take = max(p.lift,p.paper)
         push()
         val center = -hinge*angle
-        move(center-4.5f*p.dock,-.12f*take-3.6f*p.paper*p.paper,-.38f*take)
+        val slide = ((p.dock-.15f)/.7f).coerceIn(0f,1f)
+        move(center-4.5f*slide*slide*(3f-2f*slide),-.12f*take-3.6f*p.paper*p.paper,-.38f*take)
         shadow(w*1.26f,h*1.31f,-depth*.38f,.63f)
         block(w,h,depth*.65f,base)
         push(); turn(180f,0f,1f,0f)
@@ -622,8 +624,11 @@ internal class DiscObject {
             }
             pop()
         }
+        // The loose disc rests on the spring fingers (.043 + .042/2).
+        // Only an explicit press lowers it to the locked position.
+        val rest = .024f + .049f*p.loose
         if (p.lift < .001f && p.dock == 0f) {
-            push(); move(0f,0f,.024f); disc(spindle,dye); pop()
+            push(); move(0f,0f,rest); disc(spindle,dye); pop()
         }
         if (!paper) for (s in -1..1 step 2) {
             push(); move(hinge-.045f,s*(h*.46f),.034f); block(.089f,.12f,.07f,base); pop()
@@ -654,15 +659,21 @@ internal class DiscObject {
         if (p.paper < .001f && (ratios[Panel.LEAF.ordinal] > 0f || ratios[Panel.LINER.ordinal] == 0f))
             face(plane,lid-.09f,min(lid,h)-.09f,.019f,0xF8F4EC,.12f,Panel.LEAF)
         pop(); pop()
-        if (p.lift >= .001f) {
+        if (p.lift >= .001f || p.dock > 0f) {
             // No scale transform on the CD. The case retreats behind it. The
             // first third clears the hub before translation or rotation begins.
             val t = ((p.lift-.28f)/.72f).coerceIn(0f,1f)
             val out = t*t*(3f-2f*t)
             push()
-            val seat = ((p.dock-.55f)/.45f).coerceIn(0f,1f)
-            val z = depth*.33f+.024f+.17f*p.lift+.30f*out
-            move(center*(1f-out)-.17f*p.dock,0f,z+(.048f-z)*seat*seat*(3f-2f*seat))
+            // Lift vertically before the case and machine exchange places.
+            // The same rigid mesh travels backwards on reinsertion.
+            val path = ((p.dock-.18f)/.64f).coerceIn(0f,1f)
+            val travel = path*path*(3f-2f*path)
+            val arc = sin(PI*p.dock).toFloat()
+            val z = depth*.33f+rest+.17f*p.lift+.30f*out
+            move(center*(1f-out)*(1f-travel)-.17f*travel, .061f*arc,
+                z+(.048f-z)*travel+.37f*arc)
+            turn(-7f*arc,1f,0f,0f)
             turn(-p.flip*out,0f,1f,0f)
             turn(p.twist*out,0f,1f,0f)
             turn(p.incline*out,1f,0f,0f)
@@ -766,7 +777,8 @@ internal class DiscObject {
         val body = when(finishIndex) { 1 -> 0x373735; 2 -> 0x797D75; else -> 0xA8AAA8 }
         if (p.deck || p.dock >= 1f) deck(p,design,dye) else {
             if (p.dock > 0f) {
-                push(); move(3.8f*(1f-p.dock),0f,0f); deck(p.copy(empty=true),design,dye); pop()
+                val slide = ((1f-p.dock-.15f)/.7f).coerceIn(0f,1f)
+                push(); move(3.8f*slide*slide*(3f-2f*slide),0f,0f); deck(p.copy(empty=true),design,dye); pop()
             }
             jacket(p,shape,body,dye)
         }

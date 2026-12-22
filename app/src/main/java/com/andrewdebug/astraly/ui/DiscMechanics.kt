@@ -66,7 +66,7 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
             face != null -> ScanArt(face, bounds)
-            reverse || edition != null -> PaperStock(bounds,record)
+            reverse || record.cover==null -> PaperStock(bounds,record)
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
         }
     }
@@ -95,6 +95,17 @@ internal fun PaperStock(modifier: Modifier, record: DiscRecord? = null) {
 }
 
 @Composable
+internal fun DigitalImage(record: DiscRecord, edition: DiscEdition?, form: CaseGeometry,
+    face: String, page: Int, modifier: Modifier) {
+    val image by produceState<android.graphics.Bitmap?>(null,record,edition,face,page) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            digitalPrint(record,edition,form,face,null,page)
+        }
+    }
+    image?.let { Image(it.asImageBitmap(),"Ilustração · ${record.title}",modifier,contentScale=ContentScale.Fit) }
+}
+
+@Composable
 internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
     val candidates = remember(scan) { listOf(scan.url, scan.large, scan.original).distinct() }
     var index by remember(scan) { mutableIntStateOf(0) }
@@ -118,9 +129,9 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
     val scan = labelPhoto(record,edition,localPrints(record,edition) + edition?.archive?.scans.orEmpty())
     val disc = record?.print
     val ink = listOf(Color(0xffAFC6DC), Color(0xffFFD584), Color(0xffAE99E4))[disc?.finish ?: LocalDesign.current.detail]
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled,style.rpm) {
         if (enabled) while (isActive) {
-            spin.animateTo(360f, tween(((360f - spin.value) * 19f).toInt().coerceAtLeast(1), easing = LinearEasing))
+            spin.animateTo(360f, tween(((360f - spin.value) * 1000f / (6f*style.rpm)).toInt().coerceAtLeast(1), easing = LinearEasing))
             spin.snapTo(0f)
             withFrameNanos { }
         }
@@ -150,6 +161,7 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
                     scan != null -> ScanArt(scan, Modifier.fillMaxSize(.97f).clip(CircleShape))
                     disc?.image != null -> AsyncImage(disc.image, record.title, Modifier.fillMaxSize(.91f)
                         .clip(CircleShape), contentScale = ContentScale.Crop)
+                    record!=null -> DigitalImage(record,edition,JewelBox,"Medium",0,Modifier.fillMaxSize(.97f))
                     else -> Box(Modifier.fillMaxSize(.82f).border(1.dp, ink.copy(.72f), CircleShape))
                 }
             }
@@ -201,23 +213,24 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
     val index = record.songs.indexOfFirst { it.id == state.current?.id }
     val active = index >= 0
     val tick = mechanicalClick()
-    LaunchedEffect(state.playing) { if (active && state.playing) desk.ejected = false }
+    val ejected = desk.returnedKey == record.key
+    LaunchedEffect(active,state.playing) { if (active && state.playing) desk.returnedKey = null }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp),
         Alignment.CenterHorizontally) {
-        TrayScene(record, edition, desk.ejected, active && state.advancing, Modifier.widthIn(max = 420.dp).fillMaxWidth(),onKey = { k ->
+        TrayScene(record, edition, ejected, active && state.advancing, Modifier.widthIn(max = 420.dp).fillMaxWidth(),onKey = { k ->
             tick()
             if (!active) desk.play(record) else when(k) { -1 -> audio.previous(); 1 -> audio.next(); else -> audio.toggle() }
         }) {
             tick()
-            if (!desk.ejected && active && state.playing) audio.toggle()
-            desk.ejected = !desk.ejected
+            if (!ejected && active && state.playing) audio.toggle()
+            desk.returnedKey = if (ejected) null else record.key
         }
         Text(when {
-            desk.ejected -> "Ejetado · toque na bandeja para inserir"
+            ejected -> "Disco no estojo"
             !active -> "Escolha uma faixa de ${record.title}"
             else -> "${index + 1} / ${record.songs.size}   ·   ${state.current?.title}"
         }, style = MaterialTheme.typography.titleMedium)
-        if (active && !desk.ejected) {
+        if (active && !ejected) {
             SeekBar(desk.model, state, playerMotionEnabled())
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                 IconToggleButton(state.shuffle, { audio.shuffle() }) { Icon(Icons.Rounded.Shuffle, "Aleatório") }

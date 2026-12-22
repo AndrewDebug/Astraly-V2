@@ -127,15 +127,15 @@ private fun ListeningRoom.Tray() {
     val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
     val tick = mechanicalClick()
     locatePressing(desk,record,vault,desk?.current == null)
-    val ejected = desk?.ejected == true && !state.playing
-    LaunchedEffect(state.playing) { if (state.playing) desk?.ejected = false }
+    val ejected = desk?.returnedKey == record.key
+    LaunchedEffect(state.playing,track.id) { if (state.playing) desk?.returnedKey = null }
     TrayScene(record, vault.edition(record.key), ejected, state.advancing,
         Modifier.widthIn(max = if (short) 259.dp else 422.dp).fillMaxWidth(),onKey = { action ->
             when(action) { -1 -> previous(); 1 -> next(); else -> { tick(); player.toggle() } }
         }) {
         tick()
         if (!ejected && state.playing) model.playback.toggle()
-        desk?.ejected = !ejected
+        desk?.returnedKey = if (ejected) null else record.key
     }
 
 }

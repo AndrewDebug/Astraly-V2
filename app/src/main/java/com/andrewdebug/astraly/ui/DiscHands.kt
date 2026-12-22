@@ -43,7 +43,17 @@ import kotlinx.coroutines.delay
 internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Boolean, playing: Boolean,
     modifier: Modifier, onKey: ((Int) -> Unit)? = null, eject: () -> Unit) {
     val duration = discTime(950)
-    val drawer = animateFloatAsState(if (ejected) 1f else 0f, tween(duration), label="Encaixe")
+    var handling by remember(record?.key,ejected) { mutableStateOf(Handling.REST) }
+    var flipped by remember(record?.key,ejected) { mutableStateOf(false) }
+    val examining = ejected && handling == Handling.DISC
+    var twist by remember(examining) { mutableFloatStateOf(0f) }
+    var tilt by remember(examining) { mutableFloatStateOf(0f) }
+    val flip = animateFloatAsState(if (examining && flipped) 180f else 0f,tween(duration/2),label="Leitura")
+    val lift = animateFloatAsState(if (examining) 1f else 0f,tween(duration*3/4),label="Examinar")
+    val loose = animateFloatAsState(if (handling==Handling.REST || examining) 1f else 0f,tween(duration/3),label="Apoio")
+    val lid = animateFloatAsState(if (handling==Handling.CLOSED) 0f else 1f,tween(duration*3/4),label="Tampa")
+    var turning by remember(record?.key) { mutableStateOf(false) }
+    val drawer = animateFloatAsState(if (ejected && !turning) 1f else 0f, tween(duration), label="Encaixe")
     val insert = remember(record?.key) { Animatable(if (duration > 0 && !ejected) .91f else 0f) }
     val animate = playing && !ejected && duration > 0
     val saving = discEconomy()
@@ -67,56 +77,91 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
         if (!native) delay(370)
         insert.animateTo(0f, tween(duration))
     }
-    val title = if (ejected) "Inserir disco" else "Ejetar disco"
+    val title = if (ejected) "Examinar disco" else "Ejetar disco"
     val trackId = LocalDiscDesk.current?.model?.playback?.state?.collectAsStateWithLifecycle()?.value?.current?.id
     val medium = remember(record,trackId) {
         val active = record?.songs?.firstOrNull { it.id == trackId }
         if (record != null && active != null) record.copy(songs = listOf(active)) else record
     }
-    fun pose() = ObjectPose(deck=true, pitch=up.value, yaw=angle.value,
-        eject=max(drawer.value,insert.value), empty=record==null, lit=playing && !ejected,press=pressed)
+    val returning by remember(drawer) { derivedStateOf { drawer.value > 0f } }
+    val free = animateFloatAsState(twist,tween(if (examining) min(50,duration) else duration/3),label="Giro")
+    val lean = animateFloatAsState(tilt,tween(if (examining) min(50,duration) else duration/3),label="Ângulo")
+    fun pose(): ObjectPose {
+        val t = drawer.value
+        return ObjectPose(deck=t==0f, pitch=up.value*(1f-t)-9f*t, yaw=angle.value*(1f-t),
+            braking=ejected,dock=1f-t,open=lid.value,loose=loose.value,lift=lift.value,flip=flip.value,
+            twist=free.value,incline=lean.value,eject=insert.value,empty=record==null,lit=playing && !ejected,press=pressed)
+    }
+    fun examine() {
+        flipped = false
+        handling = when (handling) {
+            Handling.CLOSED -> Handling.OPEN
+            Handling.DISC -> Handling.REST
+            else -> Handling.DISC
+        }
+    }
+    val scans = localPrints(medium,edition) + edition?.archive?.scans.orEmpty()
+    val form = scans.firstOrNull()?.box?.let(::caseForm) ?: edition.geometry(LocalDesign.current.disc.box)
     Column(modifier,horizontalAlignment=Alignment.CenterHorizontally) {
         Plinth(Modifier.fillMaxWidth().aspectRatio(1.19f)) {
-            PhysicalObject(medium,edition,::pose,Modifier.fillMaxSize()
+            PhysicalObject(medium,edition,{ pose() },Modifier.fillMaxSize()
                 .onGloballyPositioned { inSight = !it.boundsInWindow().isEmpty }
-                .pointerInput(native) {
-                    if (native) detectTransformGestures { _, delta,_,_ ->
+                .pointerInput(native,examining,ejected) {
+                    if (examining) detectTransformGestures { _,delta,_,_ ->
+                        twist += 220f*delta.x/size.width
+                        tilt = (tilt-160f*delta.y/size.height).coerceIn(-82f,82f)
+                    } else if (native && !ejected) detectTransformGestures { _, delta,_,_ ->
                         yaw = (yaw + 135f*delta.x / size.width).coerceIn(-66f,66f)
                         pitch = (pitch - 120f*delta.y / size.height).coerceIn(-68f,14f)
                     }
-                }.pointerInput(native, framing,insert) {
-                    if (native) detectTapGestures(onTap = { point ->
+                }.pointerInput(native, framing,insert,ejected,handling) {
+                    if (ejected) detectTapGestures { if (!turning) examine() }
+                    else if (native) detectTapGestures(onTap = { point ->
                         val k = deckButton(pose(),framing,size.width,size.height,point.x,point.y)
                         if (k == null || currentKey == null) {
                             if (ejected || point.x < size.width*.73f) currentEject()
                         }
                         else { pressed = k; currentKey?.invoke(k) }
                     })
-                }.semantics { contentDescription = title; onClick(title) { currentEject(); true } },
-                deck=true,deckRecord=record,onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
-                SimpleTray(medium,edition,ejected,running && !saving,Modifier.fillMaxWidth(),eject)
+                }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } },
+                deck=!returning,deckRecord=record,onMotor={ turning=it },onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
+                if (ejected && medium!=null) FlatAlbum(medium,edition,form,scans,pose())
+                else SimpleTray(medium,edition,false,running && !saving,Modifier.fillMaxWidth(),eject)
             }
         }
-        val scans = localPrints(medium,edition) + edition?.archive?.scans.orEmpty()
         val source = when {
             native && Panel.LABEL !in surfaces -> "Disco ilustrativo"
             scans.any { it.designed } -> "Minha edição"
+            labelPhoto(medium,edition,scans)?.sourceEdition?.isNotBlank()==true -> "Disco · arte complementar"
             labelPhoto(medium,edition,scans) != null -> "Arte da mídia"
             medium?.print?.image != null -> "CD pessoal"
             else -> "Disco ilustrativo"
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+        if (ejected && turning) {
+            Text("Parando…",style=MaterialTheme.typography.labelMedium)
+        } else if (ejected) Strip {
+            TextButton({ examine() }) { Text(when (handling) {
+                Handling.DISC -> "Apoiar"; Handling.CLOSED -> "Abrir"; else -> "Examinar"
+            }) }
+            when (handling) {
+                Handling.REST -> TextButton({ handling=Handling.OPEN }) { Text("Encaixar") }
+                Handling.OPEN -> TextButton({ handling=Handling.CLOSED }) { Text("Fechar") }
+                Handling.DISC -> TextButton({ flipped=!flipped }) { Text("Virar") }
+                else -> Unit
+            }
+            if (handling!=Handling.CLOSED) TextButton(eject) { Text("Inserir") }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Text(if (native) source else "$source · Vista leve",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(eject) {
                 Icon(Icons.Rounded.Eject,null,Modifier.size(17.dp))
-                Text(if (ejected) " Inserir" else " Ejetar")
+                Text(" Ejetar")
             }
         }
     }
 }
 
-private enum class Handling { CLOSED, OPEN, DISC, PAPER, LISTEN }
+private enum class Handling { CLOSED, OPEN, REST, DISC, PAPER, LISTEN }
 
 // Never interleave a personal booklet with archive leaves from another printing.
 internal fun bookletPages(scans: List<PrintScan>): List<PrintScan> {
@@ -188,7 +233,10 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                 }
                 if (!preview && record.reference() != null)
                     ArtReport(record,edition,my || own.isNotEmpty()) { run++ }
-                if (!my && !preview) PhotoDrawer(desk,record,edition)
+                if (!my && !preview) {
+                    OtherPrints(desk,record,vault)
+                    PhotoDrawer(desk,record,edition)
+                }
             }
             if (desk.inspect == null) {
                 AlbumLine("${record.songs.size} faixas   ·   ${record.subtitle}", tracks) { tracks = !tracks }
@@ -229,19 +277,26 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     val shape = scans.firstOrNull()?.box?.let(::caseForm) ?: edition.geometry(d.box)
     val id = record.key
     val desk = LocalDiscDesk.current
-    val pages = remember(scans) { bookletPages(scans) }
+    val pages = remember(scans,record,edition) {
+        bookletPages(scans).ifEmpty {
+            digitalLeaves(record,edition).mapIndexed { i,_ -> PrintScan(listOf("Booklet"),"",caption="Digital $i") }
+        }
+    }
     val proof = id == "studio:proof"
-    var page by rememberSaveable(id,pages) { mutableIntStateOf(0) }
+    var cursor by rememberSaveable(id) { mutableIntStateOf(0) }
+    val page = cursor.coerceIn(0,pages.lastIndex.coerceAtLeast(0))
     var pull by remember(id,pages) { mutableFloatStateOf(0f) }
     var twist by rememberSaveable(id) { mutableFloatStateOf(0f) }
     var incline by rememberSaveable(id) { mutableFloatStateOf(0f) }
     var mode by rememberSaveable(id) { mutableStateOf(if (bookOnly) Handling.PAPER else Handling.CLOSED) }
-    val docked = mode == Handling.LISTEN
+    var turning by remember(id) { mutableStateOf(false) }
+    val braking = mode==Handling.REST && turning
+    val docked = mode == Handling.LISTEN || braking
     val reading = mode == Handling.PAPER && pages.isNotEmpty()
     val audio = desk?.model?.playback
-    val current = if (docked) audio?.state?.collectAsStateWithLifecycle()?.value else null
+    val current = audio?.state?.collectAsStateWithLifecycle()?.value
     val inPlayer = current != null && record.songs.any { it.id == current.current?.id }
-    val playing = inPlayer && current?.advancing == true
+    val playing = docked && !braking && current?.drives(record) == true
     val dock = animateFloatAsState(if (docked) 1f else 0f,tween(motion),label="Inserção")
     var yaw by rememberSaveable(id) { mutableFloatStateOf(if (bookOnly) 0f else -18f) }
     var pitch by rememberSaveable(id) { mutableFloatStateOf(if (bookOnly) 0f else -11f) }
@@ -255,7 +310,8 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     if (sheet in scans.indices) ScanViewer(scans,sheet) { sheet = -1 }
     val open = mode != Handling.CLOSED
     val a = animateFloatAsState(if (open) 1f else 0f,tween(motion),label="Dobradiça")
-    val lift = animateFloatAsState(if (mode == Handling.DISC || docked) 1f else 0f,tween(motion*4/5),label="Disco")
+    val loose = animateFloatAsState(if (mode==Handling.REST || docked || mode==Handling.DISC) 1f else 0f,tween(motion/3),label="Apoio")
+    val lift = animateFloatAsState(if (mode == Handling.DISC) 1f else 0f,tween(motion*4/5),label="Disco")
     val leaf = animateFloatAsState(if (mode == Handling.PAPER) 1f else 0f,tween(motion*4/5),label="Encarte")
     val spin = animateFloatAsState(if (reflective) 180f else 0f,tween(motion*3/4),label="Reflexo")
     val ease = if (drag) min(54,motion) else motion*2/3
@@ -271,11 +327,15 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         yaw += ((target - yaw) % 360f + 540f) % 360f - 180f
         pitch = -4f; zoom = 1f; tick()
     }
+    LaunchedEffect(braking,mode) {
+        if (mode==Handling.REST && !braking) { yaw=0f; pitch=-4f; zoom=1f }
+    }
     fun action(target: Handling) {
         if (docked && inPlayer && current?.playing == true) audio?.toggle()
         mode = target
         reflective = false
-        twist = 0f; incline = 0f; pull = 0f; page = 0
+        twist = 0f; incline = 0f; pull = 0f; cursor = 0
+        if (target==Handling.REST && turning) { tick(); return }
         rotate(when(target) { Handling.CLOSED -> -16f; Handling.LISTEN -> -18f; else -> 0f })
         pitch = if (target == Handling.LISTEN) -38f else -4f
     }
@@ -283,7 +343,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     val side = listOf("Front","Left","Back","Right")[nearest]
     val focus = when(mode) {
         Handling.CLOSED -> side
-        Handling.OPEN -> "Tray"
+        Handling.OPEN, Handling.REST -> "Tray"
         Handling.DISC -> "Medium"
         Handling.PAPER -> "Booklet"
         Handling.LISTEN -> "Medium"
@@ -292,28 +352,32 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         else scans.firstOrNull { focus in it.faces && !(focus=="Tray" && ("Front" in it.faces || "Back" in it.faces)) }
             ?: if (focus in listOf("Left","Right")) scans.firstOrNull { "Spine" in it.faces } else null
     val height = if (compact) 214.dp else (LocalConfiguration.current.screenHeightDp.dp*.414f).coerceIn(235.dp,435.dp)
-    val title = if (!open) "Abrir estojo" else if (mode==Handling.OPEN) "Retirar disco" else if (docked) "Ejetar" else "Recolocar"
+    val title = if (!open) "Abrir estojo" else if (mode==Handling.REST) "Examinar" else if (mode==Handling.OPEN) "Retirar disco" else if (docked) "Ejetar" else "Recolocar"
     fun turn(step: Int) {
-        if (page+step in pages.indices) { page += step; tick() }
+        if (page+step in pages.indices) { cursor = page+step; tick() }
     }
     fun transport(k: Int) {
         if (!inPlayer) desk?.play(record,journey=true)
         else when (k) { -1 -> audio?.previous(); 1 -> audio?.next(); else -> audio?.toggle() }
     }
     val tap: () -> Unit = {
-        if (reading && bookOnly) turn(1) else action(when(mode) {
+        if (braking) Unit else if (reading && bookOnly) turn(1) else action(when(mode) {
             Handling.CLOSED -> Handling.OPEN
-            Handling.OPEN -> Handling.DISC
-            Handling.LISTEN -> Handling.DISC
+            Handling.OPEN, Handling.REST -> Handling.DISC
+            Handling.LISTEN, Handling.DISC -> Handling.REST
             else -> Handling.OPEN
         })
     }
     Plinth(Modifier.fillMaxWidth().height(height)) {
         val pose = { ObjectPose(x.value,y.value,z.value,a.value,lift.value,spin.value,leaf.value,
-            lit=playing,position=turns.value,reading=pages.isNotEmpty(),
-            twist=rx.value,incline=ry.value,dock=dock.value) }
+            lit=playing,braking=braking,position=turns.value,reading=pages.isNotEmpty(),
+            twist=rx.value,incline=ry.value,dock=dock.value,loose=loose.value) }
         val latestTap by rememberUpdatedState(tap)
         val keyHit by rememberUpdatedState<(Int)->Unit>({ transport(it) })
+        val matched = remember(current?.current?.id,record,edition?.archive?.media) {
+            val song = record.songs.firstOrNull { it.id==current?.current?.id }
+            if (song==null || (edition?.archive?.media?.size ?: 0)<2) record else record.copy(songs=listOf(song))
+        }
         PhysicalObject(record,edition,pose,Modifier.fillMaxSize().clipToBounds()
             .pointerInput(id,mode,pages.size,motion) {
                 awaitEachGesture {
@@ -364,7 +428,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                 contentDescription = "${record.title}, ${faceLabels[focus]}"
                 onClick(if(reading) "Próxima página" else title) { if(reading) turn(1) else tap(); true }
             },
-            deckRecord=record.takeIf { docked },pages=if(reading) pages else emptyList(),pageIndex=showing,
+            onMotor={ turning=it },medium=matched,deckRecord=record.takeIf { docked },pages=if(reading) pages else emptyList(),pageIndex=showing,
             refresh = refresh, missingBack = missingBack, onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
             if (docked) SimpleTray(record,edition,false,playing,Modifier.fillMaxWidth(),tap)
             else FlatAlbum(record,edition,shape,scans,pose())
@@ -382,6 +446,8 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             else -> if(reading) pagePanel(page) else Panel.LEAF
         }
         val label = when {
+            reading && match?.url=="" -> "Encarte digital · ${page+1} / ${pages.size}"
+            match!=null && match.sourceEdition.isNotBlank() -> "Arte complementar · ${match.sourceLabel}"
             reading && proof -> "Prévia ilustrativa · ${page+1} / ${pages.size}"
             reading -> "${page+1} / ${pages.size}   ·   " + when { match?.designed==true -> "Disc Creator"; match?.personal==true -> "Foto pessoal"; else -> "Encarte da edição" }
             mode==Handling.DISC && reflective -> "Face refletiva ilustrativa"
@@ -395,11 +461,12 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         }
         Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign=TextAlign.Center)
-        if (reading) {
+        if (braking) Text("Parando…",style=MaterialTheme.typography.labelMedium)
+        else if (reading) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 IconButton({ turn(-1) },enabled=page>0) { Icon(Icons.Rounded.ChevronLeft,"Página anterior") }
-                TextButton({ if (proof) { zoom = if (zoom>1f) 1f else 1.46f } else sheet=scans.indexOf(match) }) {
-                    Text(if (proof && zoom>1f) "Afastar" else "Ampliar página")
+                TextButton({ if (proof || match?.url=="") { zoom = if (zoom>1f) 1f else 1.46f } else sheet=scans.indexOf(match) }) {
+                    Text(if ((proof || match?.url=="") && zoom>1f) "Afastar" else "Ampliar página")
                 }
                 IconButton({ turn(1) },enabled=page<pages.lastIndex) { Icon(Icons.Rounded.ChevronRight,"Próxima página") }
             }
@@ -408,8 +475,16 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             Strip {
                 if (!open) TextButton({ rotate(if (nearest==2) 0f else 180f) }) { Text(if(nearest==2) "Frente" else "Ver verso") }
                 FilledTonalButton(tap) { Text(title) }
-                if (mode==Handling.DISC && !compact && desk!=null && record.songs.isNotEmpty()) {
-                    TextButton({ action(Handling.LISTEN); desk.play(record,journey=true) }) { Text("Inserir e ouvir") }
+                if (mode==Handling.REST) TextButton({ action(Handling.OPEN) }) { Text("Encaixar") }
+                if ((mode==Handling.DISC || mode==Handling.REST) && !compact && desk!=null && record.songs.isNotEmpty()) {
+                    TextButton({
+                        action(Handling.LISTEN)
+                        val state = desk.model.playback.state.value
+                        if (record.songs.any { it.id == state.current?.id }) {
+                            desk.returnedKey=null
+                            if (!state.playing) desk.model.playback.toggle()
+                        } else desk.play(record,journey=true)
+                    }) { Text("Inserir e ouvir") }
                 }
                 if (docked) {
                     IconButton({ transport(0) }) { Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Reproduzir ou pausar") }
@@ -475,7 +550,12 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
             if (record.key=="studio:proof") {
                 val n = p.position.roundToInt()+1
                 Image(remember(n) { studioProof(n) }.asImageBitmap(),"Página de exemplo",Modifier.fillMaxSize())
-            } else bookletPages(scans).getOrNull(p.position.roundToInt())?.let { ScanArt(it,Modifier.fillMaxSize()) } ?: PaperStock(Modifier.fillMaxSize())
+            } else {
+                val index = p.position.roundToInt()
+                val scan = bookletPages(scans).getOrNull(index)
+                if (scan!=null) ScanArt(scan,Modifier.fillMaxSize())
+                else DigitalImage(record,edition,shape,"Booklet",index,Modifier.fillMaxSize())
+            }
         }
     }
 }

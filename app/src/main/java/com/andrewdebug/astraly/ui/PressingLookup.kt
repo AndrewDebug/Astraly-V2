@@ -13,6 +13,11 @@ import com.andrewdebug.astraly.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.IOException
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -54,6 +59,16 @@ internal fun Modifier.discSafeBounds(): Modifier {
     return padding(edges).consumeWindowInsets(edges).padding(bottom=12.dp)
 }
 
+// Share discovery during player / sleeve handoff. A brief grace period
+// avoids aborting an in-flight manifest each time a dialog takes focus.
+internal class SleeveTask {
+    var message by mutableStateOf<String?>(null)
+    var alternatives by mutableStateOf(emptyList<DiscEdition>())
+    var readers = 0
+    var job: Job? = null
+    var retire: Job? = null
+}
+
 @Composable
 internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVault,
     enabled: Boolean = true, run: Int = 0, failedBacks: Set<String> = emptySet(),
@@ -64,58 +79,99 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
     val id = record.key
     val saved = vault.selections[id]
     val trace = remember(id) { ArtTrace.album(id) }
-    var message by remember(id, run) { mutableStateOf<String?>(null) }
+    val task = remember(desk,id) { desk.lookups.getOrPut(id) { SleeveTask() } }
+    val scope = desk.model.viewModelScope
+    DisposableEffect(task) {
+        task.retire?.cancel()
+        task.readers++
+        onDispose {
+            if (--task.readers==0) task.retire = scope.launch {
+                delay(5000)
+                if (task.readers==0) {
+                    task.job?.cancel()
+                    desk.lookups.remove(id,task)
+                }
+            }
+        }
+    }
     val visible = id !in vault.personal && id !in vault.manualOnly &&
         vault.photographs[record.photoKey(null)].isNullOrEmpty()
     val force = run > 0 && failedBacks.isEmpty()
     val pinned = saved != null && (id !in vault.automatic ||
-        !vault.photographs[record.photoKey(saved)].isNullOrEmpty())
-    LaunchedEffect(id, reference, run, failedBacks, visible, if (pinned) saved?.pressing?.id else null) {
-        message = null
-        val stale = saved != null && !pinned && saved.archive.scans.none { "Back" in it.faces } &&
-            System.currentTimeMillis() - saved.archive.artChecked !in 0 until PhysicalEditions.NEGATIVE_TTL
+        !vault.photographs[record.photoKey(saved)].isNullOrEmpty() ||
+        !vault.additions[record.photoKey(saved)].isNullOrEmpty())
+    val pin = if (pinned) saved?.pressing else null
+    LaunchedEffect(task,reference,run,failedBacks,visible,pin) {
+        if (!visible) { task.job?.cancel(); task.message=null; return@LaunchedEffect }
         val nextBack = saved != null && saved.pressing.id in failedBacks && !pinned
-        if (!force && (!visible || (saved != null && !stale && !nextBack))) return@LaunchedEffect
-        if (!force) delay(480)
-        val lookup = PhysicalEditions.Lookup(trace,force) { message = it }
-        if (!nextBack) trace.reset()
-        message = "Localizando a edição física…"
-        try {
-            val choice = if (pinned && saved != null) {
-                trace.note("Escolha preservada",saved.pressing.id)
-                val fresh = PhysicalEditions.art(context,saved.pressing,lookup)
-                if (fresh.scans.isEmpty()) null else saved.copy(archive=saved.archive.copy(
-                    scans=fresh.scans,detailsPending=true,artChecked=fresh.artChecked,unavailable=false))
-            } else PhysicalEditions.discover(context,record,lookup,failedBacks)
-            if (choice == null || (saved?.archive?.scans?.any { "Back" in it.faces } == true &&
-                    choice.archive.scans.none { "Back" in it.faces })) {
-                message = "Nenhuma nova arte confirmada. Confira as tiragens."
-                return@LaunchedEffect
-            }
-            trace.note("Tiragem localizada",choice.pressing.id)
-            if (force && visible) refresh(choice.pressing.id)
-            message = null
-            desk.model.collectDisc {
-                // Never replace a selection or a photo chosen while a request was in flight.
-                if (selections[id]?.pressing?.id != saved?.pressing?.id || id in personal || id in manualOnly ||
-                    !photographs[record.photoKey(null)].isNullOrEmpty() ||
-                    (saved != null && saved.pressing.id != choice.pressing.id &&
-                        (id !in automatic || !photographs[record.photoKey(saved)].isNullOrEmpty()))) this
-                else if (pinned) copy(selections=selections+(id to choice))
-                else {
-                    val next = (automatic-id).toList().takeLast(31).toSet() + id
-                    val expired = (automatic-next).filter { key ->
-                        key !in personal && photographs.keys.none { it.startsWith("$key|") }
+        val recent = System.currentTimeMillis()-(vault.compared[id] ?: 0L) in 0 until PhysicalEditions.NEGATIVE_TTL
+        if (!force && !nextBack && (task.job?.isActive==true || recent && saved!=null &&
+                (task.alternatives.isNotEmpty() || PhysicalEditions.richness(saved.archive.scans)>=140))) return@LaunchedEffect
+        task.job?.cancel()
+        task.job = scope.launch {
+            if (!force) delay(480)
+            if (!nextBack) trace.reset()
+            var first: String? = null
+            fun publish(candidate: DiscEdition, partial: Boolean) {
+                desk.model.collectDisc {
+                    val old = selections[id]
+                    val same = old?.pressing?.id == candidate.pressing.id
+                    if (id in personal || id in manualOnly || !photographs[record.photoKey(null)].isNullOrEmpty() ||
+                        (old!=null && old.pressing.id!=saved?.pressing?.id && old.pressing.id!=first) ||
+                        (saved!=null && old==null) || (old!=null && !same &&
+                            (id !in automatic || !photographs[record.photoKey(old)].isNullOrEmpty() ||
+                                !additions[record.photoKey(old)].isNullOrEmpty()))) return@collectDisc this
+                    val chosen = when {
+                        partial -> candidate.copy(archive=candidate.archive.copy(artChecked=0,detailsPending=false))
+                        same && old!=null -> old.copy(archive=old.archive.copy(
+                            scans=(candidate.archive.scans+old.archive.scans).distinctBy { it.original },
+                            artChecked=candidate.archive.artChecked, detailsPending=old.archive.detailsPending ||
+                                old.archive.media.isEmpty() || force,unavailable=false))
+                        else -> candidate
                     }
-                    copy(automatic=next,selections=(selections-expired)+(id to choice))
+                    val auto = if (pinned || old!=null && id !in automatic) automatic
+                        else (automatic-id).toList().takeLast(31).toSet()+id
+                    val expire = (automatic-auto).filter { key -> key !in personal &&
+                        photographs.keys.none { it.startsWith("$key|") } && additions.keys.none { it.startsWith("$key|") } }
+                    copy(automatic=auto,selections=(selections-expire)+(id to chosen),
+                        compared=if (partial || chosen.archive.artChecked==0L) compared-id
+                            else (compared-expire)+(id to System.currentTimeMillis()))
                 }
             }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (busy: ArtBusy) { message = "${busy.provider} em espera. Tente em ${(busy.waitMs+999)/1000} s." }
-        catch (_: IOException) { message = "Falha ao consultar as artes. Confira o diagnóstico." }
-        catch (error: Exception) {
-            trace.note("Consulta",error.javaClass.simpleName)
-            message = "Não foi possível conferir esta edição."
+            task.message="Localizando a edição física…"
+            val alternatives = mutableListOf<DiscEdition>()
+            val lookup = PhysicalEditions.Lookup(trace,force) { task.message=it }
+            try {
+                val choice = PhysicalEditions.discover(context,record,lookup,failedBacks,pin,alternatives) { provisional ->
+                    if (saved==null) {
+                        first=provisional.pressing.id
+                        publish(provisional,true)
+                    }
+                } ?: if (pin!=null) {
+                    val result = PhysicalEditions.art(context,pin,lookup)
+                    if (result.scans.isEmpty()) null else DiscEdition(pin,result)
+                } else null
+                currentCoroutineContext().ensureActive()
+                task.alternatives=alternatives.toList()
+                val retain = saved!=null && choice!=null && !nextBack && saved.pressing.id!=choice.pressing.id &&
+                    (PhysicalEditions.richness(saved.archive.scans)>=PhysicalEditions.richness(choice.archive.scans) ||
+                        saved.archive.scans.any { "Back" in it.faces } && choice.archive.scans.none { "Back" in it.faces })
+                val picked = if (retain) saved else choice
+                if (picked==null) {
+                    task.message="Nenhuma nova arte confirmada. Confira as tiragens."
+                } else {
+                    trace.note("Tiragem localizada",picked.pressing.id)
+                    if (force && task.readers>0) refresh(picked.pressing.id)
+                    publish(picked,false)
+                    task.message=null
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (busy: ArtBusy) { task.message="${busy.provider} em espera após as retomadas automáticas." }
+            catch (_: IOException) { task.message="Consulta interrompida. As artes salvas foram preservadas." }
+            catch (error: Exception) {
+                trace.note("Consulta",error.javaClass.simpleName)
+                task.message="Não foi possível conferir esta edição."
+            }
         }
     }
 
@@ -133,7 +189,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
             catch (error: Exception) { trace.note("Detalhes pendentes",error.javaClass.simpleName) }
         }
     }
-    return message
+    return task.message
 }
 
 @Composable
@@ -143,6 +199,8 @@ internal fun ArtReport(record: DiscRecord, edition: DiscEdition?, personalArt: B
     if (!open) return
     val trace = remember(record.key) { ArtTrace.album(record.key) }
     val lines by trace.lines.collectAsState()
+    val personal = localPrints(record,edition)
+    val scans = edition?.archive?.scans.orEmpty()
     AlertDialog(onDismissRequest={ open=false }, title={ Text("Artes físicas") },
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
@@ -150,6 +208,20 @@ internal fun ArtReport(record: DiscRecord, edition: DiscEdition?, personalArt: B
                 if (edition != null) {
                     Text("MBID  ${edition.pressing.id}\nreleaseGroupId  ${edition.pressing.groupId.ifBlank { "—" }}")
                     if (edition.archive.detailsPending) Text("Detalhes da gravação pendentes")
+                }
+                Text("Álbum consultado · ${record.title} / ${record.artist}")
+                for (face in listOf("Front","Back","Medium","Left","Right","Booklet","Liner","Tray")) {
+                    val scan = scans.firstOrNull { face in it.faces }
+                    val source = when {
+                        personal.any { face in it.faces && it.designed } -> "Disc Creator"
+                        personal.any { face in it.faces } -> "Fotografia pessoal"
+                        scan!=null && scan.sourceEdition.isNotBlank() -> "Complemento · ${scan.sourceLabel}"
+                        scan!=null -> "Digitalização da edição"
+                        face=="Front" && record.cover!=null -> "Capa do catálogo"
+                        face=="Booklet" -> "Encarte digital ou interior"
+                        else -> "Ilustração / material"
+                    }
+                    Text("${faceLabels[face]} · $source",style=MaterialTheme.typography.bodySmall)
                 }
                 if (personalArt) Text("Sua edição pessoal e suas fotos têm prioridade. A consulta não as substitui.")
                 if (lines.isEmpty()) Text("Sem medições nesta sessão.")

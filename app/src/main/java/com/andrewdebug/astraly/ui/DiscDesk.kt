@@ -52,10 +52,11 @@ internal class DiscDesk(val model: MusicViewModel) {
     private var path by mutableStateOf(emptyList<Visit>())
     val current get() = path.lastOrNull()
     val inspect get() = current?.preview
+    val lookups = mutableMapOf<String, SleeveTask>()
     var mounted by mutableStateOf<DiscRecord?>(null)
     var studio by mutableStateOf(false)
     var duplicate by mutableStateOf(false)
-    var ejected by mutableStateOf(false)
+    var returnedKey by mutableStateOf<String?>(null)
     val screenKeys get() = path.map { it.id }
     fun go(page: DiscPage, record: DiscRecord? = current?.record, preview: DiscEdition? = null) {
         // Keep the inspected pressing through its artwork and credits, never across albums.
@@ -82,13 +83,13 @@ internal class DiscDesk(val model: MusicViewModel) {
             if (audio.state.value.repeat == Player.REPEAT_MODE_ONE) audio.repeat()
         }
         mounted = record
-        ejected = false
+        returnedKey = null
         audio.playAll(record.songs, start)
     }
     fun playing(song: Track, shelf: List<DiscRecord>): DiscRecord =
         mounted?.takeIf { record -> record.songs.any { it.id == song.id } }
             ?: shelf.firstOrNull { it.key == song.discKey() && it.songs.any { t -> t.id == song.id } }
-            ?: shelf.firstOrNull { it.ordered && it.songs.any { t -> t.id == song.id } }
+            ?: shelf.filter { it.ordered && song.albumId.isNullOrBlank() && it.songs.any { t -> t.id == song.id } }.singleOrNull()
             ?: discFrom(song)
 }
 

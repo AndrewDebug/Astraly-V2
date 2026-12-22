@@ -163,7 +163,7 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                             onError = { failed++ })
                     } else TextButton({ failed = 0 }) { Text("Imagem indisponível · tentar novamente") }
                 }
-                Text(if (scan.designed) "Disc Creator · edição pessoal" else if (scan.personal) "Foto pessoal" else "Cover Art Archive   ·   ${scan.caption}",
+                Text(if (scan.sourceEdition.isNotBlank()) "Complemento · ${scan.sourceLabel} · ${scan.sourceEdition}" else if (scan.designed) "Disc Creator · edição pessoal" else if (scan.personal) "Foto pessoal" else "Cover Art Archive   ·   ${scan.caption}",
                     Modifier.padding(horizontal=16.dp),color=Color.LightGray,style=MaterialTheme.typography.bodySmall,maxLines=3)
                 Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
                     IconButton({ page-- },enabled = page>0) { Icon(Icons.Rounded.ChevronLeft,"Anterior",tint = Color.White) }
@@ -173,6 +173,66 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                     }
                     IconButton({ page++ },enabled = page<scans.lastIndex) { Icon(Icons.Rounded.ChevronRight,"Próxima",tint=Color.White) }
                 }
+            }
+        }
+    }
+}
+
+// Supplements are opt-in per target pressing. Nothing is written into its CAA manifest.
+@Composable
+internal fun OtherPrints(desk: DiscDesk, record: DiscRecord, vault: DiscVault) {
+    val base = vault.selections[record.key] ?: return
+    val target = base.pressing
+    val key = record.photoKey(base)
+    val extras = vault.additions[key].orEmpty()
+    val found = desk.lookups[record.key]?.alternatives.orEmpty()
+    val candidates = remember(found,base,vault.photographs[key]) {
+        val covered = (base.archive.scans+vault.photographs[key].orEmpty()).flatMap { it.faces }.toSet()
+        val allowed = setOf("Front","Back","Left","Right","Medium","Booklet","Liner","Tray","Inside")
+        found.filter {
+            val p = it.pressing
+            p.id!=target.id && target.groupId.isNotEmpty() && p.groupId==target.groupId &&
+                p.format==target.format && (p.tracks==0 || target.tracks==0 || p.tracks==target.tracks)
+        }.flatMap { alt ->
+            val p = alt.pressing
+            val name = listOf(p.year,p.country,p.format,p.barcode,p.id.take(8)).filter { it.isNotBlank() }.joinToString(" · ")
+            alt.archive.scans.mapNotNull { scan ->
+                val face = scan.faces.firstOrNull { it in allowed && it !in covered } ?: return@mapNotNull null
+                if (face=="Medium" && base.archive.media.size>1 && scan.discNumber==null) return@mapNotNull null
+                scan.copy(faces=listOf(face),sourceEdition=p.id,sourceLabel=name)
+            }
+        }.distinctBy { it.original }
+    }
+    if (extras.isEmpty() && candidates.isEmpty()) return
+    var expanded by remember(key) { mutableStateOf(false) }
+    var inspect by remember(key) { mutableStateOf<PrintScan?>(null) }
+    AlbumLine("Artes de outras tiragens · ${extras.size} em uso",expanded) { expanded=!expanded }
+    if (!expanded) return
+    Text("Escolha uma imagem para completar a apresentação. Ela continua identificada pela tiragem de origem.",
+        style=MaterialTheme.typography.bodySmall)
+    val rows = (extras+candidates).distinctBy { it.original }
+    inspect?.let { scan -> ScanViewer(rows,rows.indexOf(scan).coerceAtLeast(0)) { inspect=null } }
+    LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        items(rows.size) { i ->
+            val scan = rows[i]
+            val active = extras.any { it.original==scan.original }
+            Column(Modifier.width(166.dp)) {
+                ScanArt(scan,Modifier.fillMaxWidth().height(113.dp).clickable { inspect=scan })
+                Text(scan.label(),style=MaterialTheme.typography.labelMedium)
+                Text(scan.sourceLabel,style=MaterialTheme.typography.bodySmall)
+                TextButton({
+                    desk.model.collectDisc {
+                        if (selections[record.key]?.pressing?.id!=target.id) return@collectDisc this
+                        val old = additions[key].orEmpty()
+                        val next = if (active) old.filterNot { it.original==scan.original }
+                        else {
+                            val group = if ("Booklet" in scan.faces)
+                                candidates.filter { "Booklet" in it.faces && it.sourceEdition==scan.sourceEdition } else listOf(scan)
+                            old.filterNot { it.faces==scan.faces && it.discNumber==scan.discNumber } + group
+                        }
+                        copy(additions=if (next.isEmpty()) additions-key else additions+(key to next))
+                    }
+                }) { Text(if (active) "Remover" else if ("Booklet" in scan.faces) "Usar encarte" else "Usar imagem") }
             }
         }
     }

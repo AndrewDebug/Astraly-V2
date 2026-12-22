@@ -24,13 +24,76 @@ internal val stocks = listOf(
     0xFF1A191A.toInt() to 0xFFE7E6DB.toInt()
 )
 
-internal fun newJacket(record: DiscRecord, box: Int, finish: Int) =
+internal fun newJacket(record: DiscRecord, box: Int, finish: Int, edition: DiscEdition? = null) =
     Jacket(record.title,record.artist,box,finish,listOf(
         PrintLayout("Front",title=true), PrintLayout("Back",title=true,tracks=true,motif=2),
         PrintLayout("Left",title=true,motif=2), PrintLayout("Right",title=true,motif=2),
-        PrintLayout("Medium",motif=1), PrintLayout("Liner",title=true,motif=1),
-        PrintLayout("Tray",motif=0), PrintLayout("Booklet",title=true, text=record.note)
-    ).map { it.copy(palette=6, motif=if(it.motif==0) 3 else it.motif) })
+        PrintLayout("Medium",title=true,motif=3,top=.18f), PrintLayout("Liner",title=true,motif=3),
+        PrintLayout("Tray",motif=3), PrintLayout("Booklet",title=true, text=record.note)
+    ).plus(digitalLeaves(record,edition).drop(1)).map { it.copy(palette=6, motif=if(it.motif==0) 3 else it.motif) })
+
+// Virtual liner notes use the same editable text layers as Disc Creator.
+internal fun digitalLeaves(record: DiscRecord, edition: DiscEdition?): List<PrintLayout> {
+    val archive = edition?.archive
+    val tracks = archive?.media.orEmpty().flatMap { m -> m.tracks.map { "${it.number}   ${it.title}" } }
+        .ifEmpty { record.songs.mapIndexed { i,t -> "${i+1}   ${t.title}   /   ${t.artist}" } }
+    return buildList {
+        add(PrintLayout("Booklet",title=true,text=record.note,palette=6,motif=3))
+        tracks.chunked(9).forEach {
+            add(PrintLayout("Booklet",text=it.joinToString("\n"),size=.66f,palette=6,motif=3))
+        }
+        (archive?.labels.orEmpty()+archive?.credits.orEmpty()).distinct().chunked(7).forEach {
+            add(PrintLayout("Booklet",text=it.joinToString("\n"),size=.65f,palette=6,motif=3))
+        }
+    }
+}
+
+internal fun digitalPrint(record: DiscRecord, edition: DiscEdition?, form: CaseGeometry,
+    face: String, cover: Bitmap?, page: Int = 0, limit: Int = 512): Bitmap {
+    val title = edition?.pressing?.name ?: record.title
+    val box = when (form) { KeepCase -> 1; Digi -> 3; BoxSet -> 4; JewelBox -> 0; else -> 2 }
+    val layout = if (face=="Booklet") digitalLeaves(record,edition).getOrNull(page)
+        ?: PrintLayout(face,title=true,motif=3,palette=6)
+        else PrintLayout(face,title=true,motif=3,palette=6,top=if(face=="Medium") .18f else .11f)
+    val jacket = Jacket(title,record.artist,box,0,listOf(layout))
+    val print = cover?.takeUnless { it.isRecycled }
+    if (face=="Front" && print!=null) return print
+    val output = jacket.composePrint(layout,record,null,limit)
+    if (face!="Medium" && face!="Booklet" && face!="Front") return output
+    val c = Canvas(output)
+    val w = output.width.toFloat()
+    val h = output.height.toFloat()
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    if (face=="Medium") {
+        // A narrow panoramic crop under the hub, with a separate typographic
+        // area. Never stretch the square sleeve to the diameter of the CD.
+        val tint = print?.getPixel(print.width/3,print.height/3) ?:
+            Color.HSVToColor(floatArrayOf(title.hashCode().mod(360).toFloat(),.36f,.62f))
+        ink.color=tint
+        c.drawRect(0f,h*.65f,w,h*.80f,ink)
+        if (print!=null) {
+            val scale = max(w/print.width,h*.15f/print.height)
+            val half = print.height*scale/2f
+            c.save()
+            c.clipRect(0f,h*.65f,w,h*.80f)
+            c.drawBitmap(print,null,RectF(0f,h*.725f-half,print.width*scale,h*.725f+half),ink)
+            c.restore()
+        }
+    } else if (page==0 && print!=null && record.note.isBlank()) {
+        val rect = RectF(0f,0f,print.width.toFloat(),print.height.toFloat())
+        Matrix().apply {
+            setRectToRect(rect,RectF(w*.085f,h*.40f,w*.58f,h*.89f),Matrix.ScaleToFit.START)
+            mapRect(rect)
+        }
+        c.drawBitmap(print,null,rect,ink)
+    }
+    ink.color=0xFFE7E6DB.toInt()
+    ink.textSize=w*.023f
+    ink.textAlign=Paint.Align.CENTER
+    c.drawText(if(face=="Booklet") "ENCARTE DIGITAL    /    ${page+1}" else "ASTRALY    /    ILUSTRAÇÃO",
+        w*.5f,h*(if(face=="Medium") .87f else .962f),ink)
+    return output
+}
 
 internal data class Trim(val w: Int, val h: Int, val spine: Boolean) {
     val ratio get() = w.toFloat()/h

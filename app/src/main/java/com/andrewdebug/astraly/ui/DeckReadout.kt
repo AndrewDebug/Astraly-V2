@@ -81,7 +81,7 @@ internal fun DeckReadout(record: DiscRecord, edition: DiscEdition?, upload: (Pan
     LaunchedEffect(line) {
         upload(Panel.LEGEND,withContext(Dispatchers.Default) { inscription(line) })
     }
-    val playing = state?.advancing == true
+    val playing = state?.drives(record) == true
     val waiting = state?.buffering == true
     LaunchedEffect(audio,track?.id,playing,waiting) {
         if (audio == null || track == null) {

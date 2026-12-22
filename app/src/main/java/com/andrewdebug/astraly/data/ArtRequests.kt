@@ -70,8 +70,8 @@ internal suspend fun <T> resumeArt(trace: ArtTrace?, key: String,
         } catch (error: IOException) {
             val busy = error as? ArtBusy
             val transient = error is java.io.InterruptedIOException || error is java.net.SocketException ||
-                error is java.net.UnknownHostException || error.message in listOf("HTTP 408","HTTP 500","HTTP 502","HTTP 504")
-            if (busy == null && !transient || retries >= (if (busy != null) 3 else 2)) throw error
+                error is java.net.UnknownHostException || error is java.io.EOFException || error.message in listOf("HTTP 408","HTTP 500","HTTP 502","HTTP 504")
+            if (busy == null && !transient || retries >= (if (busy != null) 4 else 2)) throw error
             val wait = maxOf(busy?.waitMs ?: 0L, 1500L shl retries) + 100L
             retries++
             val provider = busy?.provider ?: "Conexão"

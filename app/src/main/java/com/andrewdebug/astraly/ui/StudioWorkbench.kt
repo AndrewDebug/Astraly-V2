@@ -298,7 +298,7 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
             ListeningSet(d.room, d.light, Modifier.fillMaxSize())
             if (transport) {
                 val tick = mechanicalClick()
-                TrayScene(DiscRecord("studio:proof","Astraly","Nostalgia",null,emptyList()), null, tray, false, Modifier.width(177.dp)) { tray = !tray; tick() }
+                TrayScene(DiscRecord("studio:proof","Astraly","Nostalgia",null,emptyList()), null, tray, !tray, Modifier.width(177.dp)) { tray = !tray; tick() }
             } else {
                 if (d.exhibit != 1) Jewel(Modifier.width(128.dp).offset(x = if (d.exhibit == 0) (-26).dp else 0.dp),
                     geometry = caseForm(d.box)) { bounds ->
@@ -326,6 +326,10 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     ScalePicker("Exposição", listOf("Conjunto", "Disco", "Capa"), d.exhibit) { set(d.copy(exhibit = it)) }
     ScalePicker("Director’s Menu", directorTitles, d.director) { set(d.copy(director = it)) }
     ScalePicker("Leitor de CD", listOf("Grafite", "Acetinado", "Porcelana"), d.transport) { proof = false; transport = true; set(d.copy(transport = it)) }
+    ScalePicker("Rotação visual · ${d.rpm} RPM", listOf("Suave", "Natural", "Rápida"), d.rotation) {
+        tray = false; proof = false; transport = true; set(d.copy(rotation=it))
+    }
+    Note("A velocidade do disco é apenas visual. A economia de bateria e a redução de movimento pausam o giro.")
     ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
     ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
     ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }

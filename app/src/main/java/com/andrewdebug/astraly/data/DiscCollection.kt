@@ -24,9 +24,10 @@ internal data class DiscArt(
     val light: Int = 1, val room: Int = 0, val director: Int = 0,
     val rack: Int = 0, val group: Int = 0, val transport: Int = 0,
     val sounds: Boolean = false, val exhibit: Int = 0, val tempo: Int = 0,
-    val rendering: Int = 0, val stage: Int = 0, val framing: Int = 0
+    val rendering: Int = 0, val stage: Int = 0, val framing: Int = 0, val rotation: Int = 1
 ) {
-    fun safe() = copy(box = box.coerceIn(0, 4), rendering = rendering.coerceIn(0, 1),
+    val rpm get() = when (rotation) { 0 -> 30; 2 -> 90; else -> 60 }
+    fun safe() = copy(rotation = rotation.coerceIn(0,2), box = box.coerceIn(0, 4), rendering = rendering.coerceIn(0, 1),
         stage = stage.coerceIn(0, 2), framing = framing.coerceIn(0, 2), wear = wear.coerceIn(0, 2), glare = glare.coerceIn(0, 2),
         light = light.coerceIn(0, 2), room = room.coerceIn(0, 6), director = director.coerceIn(0, 3),
         rack = rack.coerceIn(0, 2), group = group.coerceIn(0, 5), transport = transport.coerceIn(0, 2),
@@ -82,9 +83,16 @@ internal data class DiscVault(
     val pressings: Map<String, List<Pressing>> = emptyMap(),
     val groups: Map<String, List<String>> = emptyMap(),
     val slots: List<String> = emptyList(),
-    val sets: Map<String, List<String>> = emptyMap()
+    val sets: Map<String, List<String>> = emptyMap(),
+    val additions: Map<String,List<PrintScan>> = emptyMap(),
+    val compared: Map<String,Long> = emptyMap()
 ) {
-    fun edition(key: String) = selections[key]?.takeUnless { key in personal }
+    fun edition(key: String): DiscEdition? {
+        val item = selections[key]?.takeUnless { key in personal } ?: return null
+        val extras = additions["$key|${item.pressing.id}"].orEmpty()
+        if (extras.isEmpty()) return item
+        return item.copy(archive=item.archive.copy(scans=extras+item.archive.scans))
+    }
     fun artwork(): Map<String,List<PrintScan>> = if (personal.isEmpty()) photographs else buildMap {
         putAll(photographs)
         personal.forEach { key -> jackets[key]?.let { put("$key|personal", it.scans) } }
@@ -97,7 +105,7 @@ internal data class DiscVault(
         return copy(records = records + (item.key to item.copy(songs = songs, added = old?.added ?: System.currentTimeMillis())))
     }
 
-    fun remove(id: String) = copy(jackets = jackets - id, personal = personal - id,
+    fun remove(id: String) = copy(compared=compared-id, additions=additions.filterKeys { !it.startsWith("$id|") }, jackets = jackets - id, personal = personal - id,
         automatic = automatic - id, manualOnly = manualOnly - id, photographs = photographs.filterKeys { !it.startsWith("$id|") }, records = records - id, selections = selections - id,
         stars = stars - id, wishes = wishes - id, slots = slots - id, pressings = pressings - id,
         sets = sets.mapValues { it.value - id }, groups = groups.mapValues { it.value - id })

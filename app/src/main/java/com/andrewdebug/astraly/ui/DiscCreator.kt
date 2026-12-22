@@ -57,7 +57,7 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
     val pressing = vault.selections[record.key]?.takeIf { it.archive.matches }
     val initial = remember(record.key) {
         vault.jackets[record.key]?.copy(scans=emptyList()) ?: newJacket(
-            record.copy(title = pressing?.pressing?.name ?: record.title), style.disc.box, style.finish)
+            record.copy(title = pressing?.pressing?.name ?: record.title), style.disc.box, style.finish,pressing)
     }
     var draft by rememberSaveable(record.key,stateSaver=jacketSaver) { mutableStateOf(initial) }
     var index by rememberSaveable { mutableIntStateOf(0) }
