@@ -10,12 +10,12 @@ import kotlin.math.*
 import com.andrewdebug.astraly.data.DiscArt
 
 // Object coordinates: x across the jacket, y up, z toward the viewer. A CD is 1.69 units wide.
-internal enum class Panel { FRONT, BACK, LEFT, RIGHT, LINER, TRAY, LABEL, LEAF, PROOF, PAGE_A, PAGE_B, PAGE_C }
+internal enum class Panel { FRONT, BACK, LEFT, RIGHT, LINER, TRAY, LABEL, LEAF, PROOF, PAGE_A, PAGE_B, PAGE_C, LEGEND, CLOCK }
 internal fun pagePanel(index: Int) = Panel.entries[Panel.PAGE_A.ordinal + index.mod(3)]
 internal data class ObjectPose(
     val yaw: Float = 0f, val pitch: Float = -8f, val zoom: Float = 1f,
     val open: Float = 0f, val lift: Float = 0f, val flip: Float = 0f,
-    val paper: Float = 0f, val spin: Float = 0f, val deck: Boolean = false,
+    val paper: Float = 0f, val focused: Boolean = true, val deck: Boolean = false,
     val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2,
     val position: Float = 0f, val reading: Boolean = false, val twist: Float = 0f,
     val incline: Float = 0f, val dock: Float = 0f, val empty: Boolean = false
@@ -57,10 +57,12 @@ attribute vec2 coord;
 varying mediump vec3 p;
 varying mediump vec3 n;
 varying mediump vec2 uv;
+varying mediump vec3 radial;
 void main(){
     vec4 w = model * vec4(position,1.);
     p=w.xyz;
     n=normalize(mat3(model)*normal);
+    radial=mat3(model)*vec3(position.xy,0.);
     uv=coord;
     gl_Position=projection*w;
 }
@@ -70,6 +72,7 @@ precision mediump float;
 varying mediump vec3 p;
 varying mediump vec3 n;
 varying mediump vec2 uv;
+varying mediump vec3 radial;
 uniform sampler2D art;
 uniform vec4 ink;
 uniform vec4 surface; // polish, optical coating, image aspect correction, brushed metal
@@ -83,6 +86,12 @@ void main(){
     if(!gl_FrontFacing) N=-N;
     vec3 L=normalize(lamp);
     vec3 R=reflect(-eye,N);
+    if(paper.x>3.5){
+        vec3 signal=texture2D(art,vec2(crop.x+uv.x*crop.y,uv.y)).rgb;
+        float reflection=smoothstep(.45,.97,dot(R,L));
+        gl_FragColor=vec4(signal*(.94+.06*abs(N.z))+vec3(.036,.044,.040)*reflection,1.);
+        return;
+    }
     vec3 base=ink.rgb;
     vec2 q=uv-.5;
     if(paper.x>0. && paper.y<1.){
@@ -97,7 +106,6 @@ void main(){
             base=mix(base,printColor.rgb+base*(1.-printColor.a),paper.y);
         }
     }
-    float radius=length(q);
     float side=dot(R,vec3(.84,.36,.18));
     float edge=pow(1.-clamp(dot(eye,N),0.,1.),3.);
     float strip=smoothstep(.0,.025,side+.16)*(1.-smoothstep(-.11,.19,side));
@@ -121,12 +129,19 @@ void main(){
         return;
     }
     if(surface.y>.5){
-        vec2 tangent=normalize(q);
-        float ray=dot(tangent,normalize(R.xy+vec2(.35,-.20)));
-        float fan=pow(abs(ray),8.);
-        vec3 prism=.55+.45*cos(vec3(0.,2.1,4.2)+ray*11.+radius*4.+p.y*.55);
-        color=base*(.33+.50*abs(ray)) + fan*prism*.34 + .11*prism;
-        color+=.035*cos(radius*485.);
+        // Smooth aluminium with a broad softbox reflection. The diffraction
+        // axis follows the local radius in view space, not a painted hue wheel.
+        vec3 axis=normalize(radial);
+        vec3 slit=cross(N,axis);
+        float order=dot(L+eye,axis);
+        float spread=dot(L+eye,slit);
+        float fan=exp(-6.*spread*spread);
+        float sky=smoothstep(-.55,.68,dot(R,normalize(vec3(-.8,.5,.24))));
+        float gloss=pow(max(0.,dot(R,normalize(vec3(.22,.72,.66)))),9.);
+        vec3 dispersion=.5+.5*cos(vec3(.15,2.24,4.34)+order*11.+R.y*2.);
+        float tilt=dot(normalize(q),vec2(.58,.81));
+        color=base*(.56+.32*sky+.06*tilt)+vec3(.14*gloss);
+        color+=fan*(dispersion-.28)*.22;
     }
     if(surface.w>.5){
         color*=.968+.032*sin(uv.y*460.+sin(uv.y*121.));
@@ -267,6 +282,7 @@ internal class DiscObject {
     private val rounded = geometry(40, corner = .16f)
     private val edge = geometry(40, corner = .16f, walls = true)
     private val media = geometry(96, .124f)
+    private val silver = geometry(96, .230f)
     private val rim = geometry(96, .124f, walls = true)
     private val hub = geometry(64, .53f)
     private val rimLight = geometry(96, .989f)
@@ -288,6 +304,8 @@ internal class DiscObject {
     private val paperUniform: Int
     private val arrived = LongArray(tex.size)
     private var now = 0L
+    private var spindle = 0f
+    private var scrollTime = 0f
     var blend = true
     var blending = false
         private set
@@ -337,9 +355,12 @@ internal class DiscObject {
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GL_TEXTURE_2D,0,image,0)
+        if (panel == Panel.CLOCK && ratios[i] > 0f)
+            GLUtils.texSubImage2D(GL_TEXTURE_2D,0,0,0,image)
+        else GLUtils.texImage2D(GL_TEXTURE_2D,0,image,0)
+        if (panel == Panel.LEGEND) scrollTime = 0f
         check(glGetError() == GL_NO_ERROR)
-        arrived[i] = if (blend && ratios[i] == 0f) android.os.SystemClock.uptimeMillis() else 0L
+        arrived[i] = if (blend && ratios[i] == 0f && panel != Panel.CLOCK && panel != Panel.LEGEND) android.os.SystemClock.uptimeMillis() else 0L
         ratios[i] = image.width.toFloat() / image.height
     }
 
@@ -372,6 +393,7 @@ internal class DiscObject {
         val mix = if (page && image) 1f else if (!image) 0f else ((now-arrived[source!!.ordinal])/310f).coerceIn(0f,1f)
         if (image && mix < 1f) blending = true
         val sheet = if (page) 3f else when(panel) {
+            Panel.LEGEND, Panel.CLOCK -> if (image) 4f else 0f
             Panel.FRONT, Panel.LEAF, Panel.LABEL -> 1f
             null -> 0f
             else -> 2f
@@ -398,15 +420,19 @@ internal class DiscObject {
         val tint = when (finish) { 1 -> 0xEDC786; 2 -> 0xB3ABED; else -> 0xC5D0D6 }
         push()
         turn(-spin,0f,0f,1f)
-        face(rim,1.69f,1.69f,0f,0xA8AFC4,1f,depth=.019f)
+        face(rim,1.69f,1.69f,0f,0xA8ADB1,.78f,depth=.017f)
         for (side in 0..1) {
             if (side == 1) turn(180f,0f,1f,0f)
             val printed = side == 0 && ratios[Panel.LABEL.ordinal] > 0f
-            face(media,1.69f,1.69f,.010f,tint,.78f,if (printed) Panel.LABEL else null, foil = !printed)
-            face(rimLight,1.69f,1.69f,.011f,0xECEAF2,1f)
-            face(hub,.39f,.39f,.0115f,0x9299A0,.88f)
-            face(groove,.318f,.318f,.012f,0xF4F8FB,1f)
-            if (!printed) face(rimLight,1.55f,1.55f,.011f,tint,.9f)
+            if (printed) {
+                face(media,1.69f,1.69f,.009f,tint,.78f,Panel.LABEL)
+            } else {
+                face(silver,1.69f,1.69f,.009f,if (side == 1) 0xD0D2D4 else tint,.52f,foil=true)
+                glEnable(GL_BLEND)
+                face(hub,.39f,.39f,.009f,0xC7D1D5,.73f,alpha=.29f)
+                glDisable(GL_BLEND)
+            }
+            face(rimLight,1.69f,1.69f,.0095f,0xC8CED0,.68f)
         }
         pop()
     }
@@ -445,6 +471,30 @@ internal class DiscObject {
         glDepthMask(true); glDisable(GL_BLEND)
     }
 
+    // A shallow, inclined window on the front edge of the chassis. Both
+    // emissive strips stay in model space and share its depth and occlusion.
+    private fun readout() {
+        push()
+        move(-.08f,-1.035f,-.027f)
+        turn(68f,1f,0f,0f)
+        block(1.93f,.208f,.094f,0x20211F,true)
+        face(rounded,1.89f,.184f,.049f,0x080E0C,.22f)
+        val width = ratios[Panel.LEGEND.ordinal]
+        val span = max(0f,width-LEGEND_ASPECT)
+        val travel = span/1.42f
+        val cycle = 2f*(travel+1.25f)
+        val phase = scrollTime % cycle
+        val x = (min(phase,cycle-phase)-.625f).coerceIn(0f,travel)
+        val offset = if (span > 0f) x*1.42f/width else 0f
+        push(); move(-.294f,0f,0f)
+        face(plane,1.275f,.15f,.051f,0x080E0C,0f,Panel.LEGEND,
+            cropStart=offset,cropWidth=LEGEND_ASPECT/max(width,LEGEND_ASPECT))
+        pop()
+        move(.644f,0f,0f)
+        face(plane,.575f,.15f,.051f,0x080E0C,0f,Panel.CLOCK)
+        pop()
+    }
+
     private fun deck(p: ObjectPose, d: DiscArt, dye: Int) {
         val alloy = d.transport == 1
         val ivory = d.transport == 2
@@ -471,6 +521,7 @@ internal class DiscObject {
                 face(rounded,.018f,.157f,0f,0x343430,.1f); pop()
             }
         }
+        readout()
         for (i in -1..1) button(i,p,if (i == 0 && !ivory) 0xE0DED6 else keyColor)
         push(); move(.964f,-.776f,.108f)
         face(rounded,.114f,.021f,0f,0x101010)
@@ -492,7 +543,7 @@ internal class DiscObject {
             push()
             move(.20f*lift*lift,-.16f*lift*lift,.048f+.56f*lift)
             turn(18f*lift*lift,1f,0f,0f); turn(-13f*lift*lift,0f,1f,0f)
-            disc(p.spin+lift*14f,dye)
+            disc(spindle+lift*14f,dye)
             pop()
         }
         pop()
@@ -572,7 +623,7 @@ internal class DiscObject {
             pop()
         }
         if (p.lift < .001f && p.dock == 0f) {
-            push(); move(0f,0f,.024f); disc(0f,dye); pop()
+            push(); move(0f,0f,.024f); disc(spindle,dye); pop()
         }
         if (!paper) for (s in -1..1 step 2) {
             push(); move(hinge-.045f,s*(h*.46f),.034f); block(.089f,.12f,.07f,base); pop()
@@ -615,7 +666,7 @@ internal class DiscObject {
             turn(-p.flip*out,0f,1f,0f)
             turn(p.twist*out,0f,1f,0f)
             turn(p.incline*out,1f,0f,0f)
-            disc(p.spin,dye)
+            disc(spindle,dye)
             pop()
         }
         if (p.paper > 0f) {
@@ -687,7 +738,9 @@ internal class DiscObject {
     }
 
     fun frame(width: Int, height: Int, p: ObjectPose, shape: CaseGeometry, design: DiscArt,
-        finishIndex: Int, dye: Int) {
+        finishIndex: Int, dye: Int, rotation: Float, elapsed: Float) {
+        spindle = rotation
+        scrollTime += elapsed
         glViewport(0,0,width,height)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         val aspect = width.toFloat()/height
@@ -711,7 +764,7 @@ internal class DiscObject {
         size(scale,scale,scale)
         turn(p.pitch,1f,0f,0f); turn(p.yaw,0f,1f,0f)
         val body = when(finishIndex) { 1 -> 0x373735; 2 -> 0x797D75; else -> 0xA8AAA8 }
-        if (p.deck) deck(p,design,dye) else {
+        if (p.deck || p.dock >= 1f) deck(p,design,dye) else {
             if (p.dock > 0f) {
                 push(); move(3.8f*(1f-p.dock),0f,0f); deck(p.copy(empty=true),design,dye); pop()
             }

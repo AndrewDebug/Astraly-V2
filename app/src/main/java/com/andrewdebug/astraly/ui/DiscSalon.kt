@@ -202,7 +202,7 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                                         ObjectPose(-12f+fraction*43f,-7f,zoom=ratio/.725f)
                                     },Modifier.fillMaxSize().clickable(onClickLabel="Abrir estojo") {
                                         tick(); navigator.go(DiscPage.BOX,record)
-                                    }) { Box(Modifier.fillMaxSize(),Alignment.Center) { Sleeve(record,selected,pose) } }
+                                    },closedPreview=true) { Box(Modifier.fillMaxSize(),Alignment.Center) { Sleeve(record,selected,pose) } }
                                 } else if (record!=null) Sleeve(record,selected,pose.clickable { navigator?.go(DiscPage.BOX,record) }) else if (entry != null) Jewel(pose.choose(entry), form) { entry.Art(it, RectangleShape) }
                             }
                         }

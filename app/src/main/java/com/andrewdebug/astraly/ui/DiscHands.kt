@@ -38,7 +38,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import kotlin.math.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 @Composable
 internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Boolean, playing: Boolean,
@@ -46,7 +45,6 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
     val duration = discTime(950)
     val drawer = animateFloatAsState(if (ejected) 1f else 0f, tween(duration), label="Encaixe")
     val insert = remember(record?.key) { Animatable(if (duration > 0 && !ejected) .91f else 0f) }
-    val spin = remember(record?.key) { mutableFloatStateOf(0f) }
     val animate = playing && !ejected && duration > 0
     val saving = discEconomy()
     var inSight by remember { mutableStateOf(false) }
@@ -69,24 +67,13 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
         if (!native) delay(370)
         insert.animateTo(0f, tween(duration))
     }
-    LaunchedEffect(running,native,saving) {
-        if (native && running) {
-            var last = withFrameNanos { it }
-            while (isActive) {
-                delay(if (saving) 75L else 25L)
-                val now = withFrameNanos { it }
-                spin.floatValue = (spin.floatValue + (now - last).coerceAtMost(110000000L)*.000000071f) % 360f
-                last = now
-            }
-        }
-    }
     val title = if (ejected) "Inserir disco" else "Ejetar disco"
     val trackId = LocalDiscDesk.current?.model?.playback?.state?.collectAsStateWithLifecycle()?.value?.current?.id
     val medium = remember(record,trackId) {
         val active = record?.songs?.firstOrNull { it.id == trackId }
         if (record != null && active != null) record.copy(songs = listOf(active)) else record
     }
-    fun pose() = ObjectPose(deck=true, pitch=up.value, yaw=angle.value, spin=spin.floatValue,
+    fun pose() = ObjectPose(deck=true, pitch=up.value, yaw=angle.value,
         eject=max(drawer.value,insert.value), empty=record==null, lit=playing && !ejected,press=pressed)
     Column(modifier,horizontalAlignment=Alignment.CenterHorizontally) {
         Plinth(Modifier.fillMaxWidth().aspectRatio(1.19f)) {
@@ -106,7 +93,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                         else { pressed = k; currentKey?.invoke(k) }
                     })
                 }.semantics { contentDescription = title; onClick(title) { currentEject(); true } },
-                deck=true,onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
+                deck=true,deckRecord=record,onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
                 SimpleTray(medium,edition,ejected,running && !saving,Modifier.fillMaxWidth(),eject)
             }
         }
@@ -256,22 +243,6 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     val inPlayer = current != null && record.songs.any { it.id == current.current?.id }
     val playing = inPlayer && current?.advancing == true
     val dock = animateFloatAsState(if (docked) 1f else 0f,tween(motion),label="Inserção")
-    val spinAngle = remember(id) { mutableFloatStateOf(0f) }
-    val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    var visible by remember { mutableStateOf(false) }
-    val active = playing && visible && motion>0 && !discEconomy() && LocalTabVisible.current &&
-        androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused && lifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-    LaunchedEffect(active) {
-        if (active) {
-            var last = withFrameNanos { it }
-            while (isActive) {
-                delay(25)
-                val now = withFrameNanos { it }
-                if (dock.value >= .99f) spinAngle.floatValue = (spinAngle.floatValue+(now-last).coerceAtMost(110000000L)*.000000071f)%360f
-                last = now
-            }
-        }
-    }
     var yaw by rememberSaveable(id) { mutableFloatStateOf(if (bookOnly) 0f else -18f) }
     var pitch by rememberSaveable(id) { mutableFloatStateOf(if (bookOnly) 0f else -11f) }
     var zoom by rememberSaveable(id) { mutableFloatStateOf(1f) }
@@ -339,12 +310,11 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     }
     Plinth(Modifier.fillMaxWidth().height(height)) {
         val pose = { ObjectPose(x.value,y.value,z.value,a.value,lift.value,spin.value,leaf.value,
-            spin=spinAngle.floatValue,lit=playing,position=turns.value,reading=pages.isNotEmpty(),
+            lit=playing,position=turns.value,reading=pages.isNotEmpty(),
             twist=rx.value,incline=ry.value,dock=dock.value) }
         val latestTap by rememberUpdatedState(tap)
         val keyHit by rememberUpdatedState<(Int)->Unit>({ transport(it) })
         PhysicalObject(record,edition,pose,Modifier.fillMaxSize().clipToBounds()
-            .onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
             .pointerInput(id,mode,pages.size,motion) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed=false)
@@ -394,7 +364,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                 contentDescription = "${record.title}, ${faceLabels[focus]}"
                 onClick(if(reading) "Próxima página" else title) { if(reading) turn(1) else tap(); true }
             },
-            pages=if(reading) pages else emptyList(),pageIndex=showing,
+            deckRecord=record.takeIf { docked },pages=if(reading) pages else emptyList(),pageIndex=showing,
             refresh = refresh, missingBack = missingBack, onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
             if (docked) SimpleTray(record,edition,false,playing,Modifier.fillMaxWidth(),tap)
             else FlatAlbum(record,edition,shape,scans,pose())
