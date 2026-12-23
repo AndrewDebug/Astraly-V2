@@ -36,7 +36,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import kotlin.math.abs
 
 @Composable
-internal fun DiscDirectory(desk: DiscDesk, record: DiscRecord?, selected: DiscPage, playing: Boolean) {
+internal fun DiscDirectory(desk: DiscDesk, record: DiscRecord?, selected: DiscPage, playing: Boolean, dvd: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton({ open = true }) { Icon(Icons.Rounded.MoreHoriz, "Mais opções da Disc") }
@@ -51,7 +51,7 @@ internal fun DiscDirectory(desk: DiscDesk, record: DiscRecord?, selected: DiscPa
             }
             val groups = listOf(
                 listOf(DiscPage.SHELF, DiscPage.CHANGER, DiscPage.BURN, DiscPage.PASSPORT),
-                if (record != null) listOfNotNull(DiscPage.BOX, DiscPage.DECK, DiscPage.DVD, DiscPage.BOOK, DiscPage.CREATOR,
+                if (record != null) listOfNotNull(DiscPage.BOX, DiscPage.DECK, DiscPage.DVD.takeIf { dvd }, DiscPage.BOOK, DiscPage.CREATOR,
                     DiscPage.EDITIONS.takeIf { record.reference() != null }) else emptyList(),
                 if (playing) listOf(DiscPage.ROOM,DiscPage.DISPLAY,DiscPage.LYRICS,DiscPage.LAB) else emptyList()
             )
@@ -163,7 +163,7 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                         }
                     }
                     TextButton({ store=!store }) { Text(if (store) "Coleção" else "Loja") }
-                    if (navigator != null) DiscDirectory(navigator,album,DiscPage.BOX,state.current!=null)
+                    if (navigator != null) DiscDirectory(navigator,album,DiscPage.BOX,state.current!=null,album?.let { vault.edition(it.key) }.hasDvd())
                 }
             }
             if (capacity == 0) item {
@@ -261,9 +261,11 @@ internal fun DiscShop(desk: DiscoveryDesk, model: MusicViewModel) {
                             }
                         }
                     }
-                    Row(Modifier.padding(horizontal=spacing).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-                        if (local) TextButton({ navigator?.go(DiscPage.BOX,shelf.random()) }) { Text("Disco surpresa") }
-                        TextButton({ navigator?.burn(null) }) { Text("Criar CD") }
+                    Box(Modifier.padding(horizontal=spacing)) {
+                        Strip {
+                            if (local) TextButton({ navigator?.go(DiscPage.BOX,shelf.random()) }) { Text("Disco surpresa") }
+                            TextButton({ navigator?.burn(null) }) { Text("Criar CD") }
+                        }
                     }
                 }
             }

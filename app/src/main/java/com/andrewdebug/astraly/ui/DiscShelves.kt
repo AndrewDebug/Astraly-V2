@@ -34,10 +34,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.text.DateFormat
 import java.util.Date
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Strip(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically, content)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp),
+        verticalArrangement=Arrangement.spacedBy(2.dp)) { content() }
 }
 
 @Composable

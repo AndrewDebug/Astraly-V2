@@ -177,8 +177,7 @@ internal fun ListeningRoom.DiscPlayer() {
                 TextButton({ desk?.go(DiscPage.DECK,record) }) { Text("Faixas") }
                 TextButton({ desk?.go(DiscPage.ROOM,record) }) { Text("Sala") }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment=Alignment.CenterVertically) {
+            Strip {
                 Key(LYRICS,legend=true); Key(LAB,legend=true); Key(EFFECTS,legend=true); Key(RADIO,legend=true)
             }
             Spacer(Modifier.height(12.dp))

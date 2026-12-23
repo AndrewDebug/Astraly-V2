@@ -30,7 +30,7 @@ internal data class Pressing(
 @Serializable
 internal data class PrintScan(val faces: List<String>, val url: String, val large: String = url, val caption: String = "",
     val original: String = large, val personal: Boolean = false, val discNumber: Int? = null, val designed: Boolean = false, val box: Int? = null, val material: Int? = null,
-    val sourceEdition: String = "", val sourceLabel: String = "")
+    val sourceEdition: String = "", val sourceLabel: String = "", val reported: List<String> = emptyList())
 
 @Serializable
 internal data class PressTrack(
@@ -57,24 +57,44 @@ internal object PhysicalEditions {
     internal val artwork = ArtRequests(true)
     const val NEGATIVE_TTL = 12*60*60*1000L
     private const val AGENT = "Astraly/0.0.6 (https://github.com/AndrewDebug/Astraly-V2)"
-    internal class Lookup(val trace: ArtTrace, val force: Boolean = false, val waiting: (String) -> Unit = {})
-    // A rear inlay is valuable, but does not define a complete sleeve.
-    fun richness(scans: List<PrintScan>): Int {
-        val faces = scans.flatMap { it.faces }.toSet()
-        return (if ("Back" in faces) 48 else 0) + (if ("Front" in faces) 18 else 0) +
-            (if ("Medium" in faces) 32 else 0) + (if ("Booklet" in faces) 26 else 0) +
-            (if ("Liner" in faces || "Inside" in faces) 9 else 0) +
-            (if ("Spine" in faces || "Left" in faces || "Right" in faces) 9 else 0) +
-            (if ("Tray" in faces) 8 else 0) + scans.size.coerceAtMost(10)
+    internal class Lookup(val trace: ArtTrace, val force: Boolean = false, val waiting: (String) -> Unit = {}) {
+        var sample: (suspend (PrintScan,String) -> ScanFit?)? = null
     }
+    private val weights = linkedMapOf("Medium" to 32,"Back" to 48,"Booklet" to 26,"Front" to 18,
+        "Liner" to 9,"Left" to 5,"Right" to 5,"Tray" to 8)
+
+    // A tag is only a lead. A validated scan earns the full weight, a
+    // rejected crop earns nothing. Temporary failures stay undecided.
+    suspend fun quality(context: Context, scans: List<PrintScan>, lookup: Lookup? = null): Int =
+        withContext(Dispatchers.IO) {
+            var score=0
+            for ((role,weight) in weights) {
+                var best=0
+                for (scan in scans.filter { role in it.roles() }.sortedBy { it.faces.size }.take(4)) {
+                    ensureActive()
+                    val known = ScanNormalizer.known(context,scan,role)
+                    val result = if (known!=null && lookup?.force!=true) known
+                        else lookup?.sample?.invoke(scan,role) ?: known
+                    val value = when {
+                        result==null -> if ("Medium" in scan.faces && scan.roles().size>1) weight/4 else weight*2/3
+                        !result.accepted -> 0
+                        else -> weight + if (minOf(result.w,result.h)>=700) 2 else 0
+                    }
+                    best=maxOf(best,value)
+                    if (best>=weight) break
+                }
+                score+=best
+            }
+            score
+        }
 
     private val validId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val marks = Regex("\\p{M}+")
     private val punctuation = Regex("[^\\p{L}\\p{N}]+")
-    private val versions = Regex("\\b(live|ao vivo|acoustic|acustic[oa]|remaster(?:ed)?|deluxe|anniversary|expanded|remix|special edition|unplugged)\\b")
+    private val versions = Regex("\\b(live|ao vivo|acoustic|acustic[oa]|remaster(?:ed|izad[oa])?|deluxe|anniversary|expanded|remix|special edition|unplugged)\\b")
     private fun String.key() = Normalizer.normalize(this, Normalizer.Form.NFD)
         .lowercase(Locale.ROOT).replace(marks, "").replace(punctuation, " ").trim()
-    private fun String.tags() = versions.findAll(key()).map { it.value.removeSuffix("ed") }.toSet()
+    private fun String.tags() = versions.findAll(key()).map { if (it.value.startsWith("remaster")) "remaster" else it.value.removeSuffix("ed") }.toSet()
     private fun JSONObject.field(name: String) = optString(name).takeUnless { it == "null" }.orEmpty()
     private fun JSONObject.objects(name: String): List<JSONObject> {
         val a = optJSONArray(name) ?: return emptyList()
@@ -87,7 +107,7 @@ internal object PhysicalEditions {
         val f = it.field("format").uppercase(Locale.ROOT)
         f == "CD" || f.startsWith("CD-") || f.contains("DVD") || f == "SACD" || f == "ENHANCED CD"
     }
-    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:remaster(?:ed)?|deluxe|expanded|special edition|anniversary|collector s edition|edition deluxe)\b.*""")
+    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:remaster(?:ed|izad[oa])?|deluxe|expanded|special edition|anniversary|collector s edition|edition deluxe)\b.*""")
     private fun String.baseTitle() = key().replace(editionSuffix, "").trim().ifBlank { key() }
     private fun JSONObject.credits() = objects("relations").mapNotNull {
         val party = (it.optJSONObject("artist") ?: it.optJSONObject("place"))?.field("name")
@@ -98,7 +118,7 @@ internal object PhysicalEditions {
     }.distinct()
 
     private val mediaSuffix = Regex("""\s*(?:\(|\[)(?:official\s+)?(?:audio|music video|video|lyric video|lyrics?|visuali[sz]er)(?:\)|\])\s*$""",RegexOption.IGNORE_CASE)
-    private fun String.artistKey() = removeSuffix(" - Topic").removeSuffix(" - Tópico").key()
+    private fun String.artistKey() = replace(Regex("""(?i)\s*[-–—]\s*(topic|tópico)\s*$"""),"").key()
     private fun String.trackKey() = replace(mediaSuffix,"").replace('×','x').key()
     private fun JSONObject.sameTrack(song: Track): Boolean {
         val recording = optJSONObject("recording") ?: this
@@ -196,6 +216,19 @@ internal object PhysicalEditions {
                 validId.matches(it.field("id")) && it.field("primary-type")=="Album" }
             .map { it.field("id") }.distinct()
         if (exact.isEmpty()) direct.singleOrNull()?.let { return it }
+        // Punctuation such as a hyphen may be indexed as one word or two.
+        // Only exact token agreement with the credited artist can resolve it.
+        if (direct.isEmpty() && exact.isEmpty() && title.length>=6 && ' ' in title) {
+            val words = title.split(' ').filter { it.length>2 }.distinct().take(5)
+            if (words.size>=2) {
+                val terms = words.joinToString(" AND ") { "releasegroup:$it" }
+                val broad = query(context,"release-group","$terms AND artist:\"$artist\" AND primarytype:album",0,32,lookup)
+                val same = broad.objects("release-groups").filter { it.credit(artist) &&
+                    it.field("primary-type")=="Album" && it.field("id").matches(validId) &&
+                    it.field("title").baseTitle().replace(" ","")==title.replace(" ","") }
+                if (broad.optInt("count")<=32) same.singleOrNull()?.let { return it.field("id") }
+            }
+        }
         val votes = mutableMapOf<String,Int>()
         var supported=false
         val originals = (listOf(song)+record.songs).distinctBy { it.id }.take(3)
@@ -203,7 +236,8 @@ internal object PhysicalEditions {
             if (track.artist.artistKey()!=artist) continue
             val matches = groupsFor(context,track,lookup).filter { (id,name) ->
                 val base = name.baseTitle()
-                val shortened = title.length>=8 && title.contains(' ') && base.startsWith("$title ")
+                val shortened = title.length>=8 && title.contains(' ') &&
+                    (base.startsWith("$title ") || (base.length>=8 && title.startsWith("$base ")))
                 val repeated = title==track.title.trackKey() && track.albumId.isNullOrBlank()
                 (title.isBlank() || base==title || shortened || repeated) &&
                     (exact.isEmpty() || id in exact) && (direct.isEmpty() || id in direct)
@@ -255,9 +289,12 @@ internal object PhysicalEditions {
                 if (!credit || !p.official || art?.optBoolean("artwork") != true) continue
                 val tags = (p.name+" "+p.note).tags()
                 if (!expected.containsAll(tags) || !tags.containsAll(song.album.orEmpty().tags())) continue
+                if (pinned!=null && tags!=(pinned.name+" "+pinned.note).tags()) continue
                 if (pinned != null && (p.format != pinned.format ||
                         (pinned.tracks>0 && p.tracks>0 && p.tracks!=pinned.tracks))) continue
-                val score = (if (back) 60 else 0) + (if (art.optBoolean("front")) 35 else 0) +
+                val score = (if (p.format.startsWith("CD") || p.format=="Enhanced CD") 9 else 0) +
+                    (if (p.packageName.isNotBlank() && !p.packageName.equals("Other",true)) 3 else 0) +
+                    (if (back) 60 else 0) + (if (art.optBoolean("front")) 35 else 0) +
                     art.optInt("count").coerceIn(0,20)*3 +
                     (if (p.year == record.year && p.year.isNotBlank()) 12 else 0) +
                     (if (p.tracks == record.songs.size && record.ordered) 25 else 0)
@@ -266,7 +303,7 @@ internal object PhysicalEditions {
             trace.note("Edições", "$total de ${batch.optInt("release-count",total)} · $backs com back · ${ranked.size} compatíveis com arte")
             trace.note("pressing() / credit()", fields.mapIndexed { i,f -> "$f   ✓ ${passed[i]}   × ${total-passed[i]}" }.joinToString("\n"))
             offset += rows.size
-        } while (rows.isNotEmpty() && offset < minOf(300,batch.optInt("release-count")) && ranked.count { it.second >= 105 } < 4)
+        } while (rows.isNotEmpty() && offset < minOf(300,batch.optInt("release-count")))
         val ordered = ranked.sortedWith(compareByDescending<Pair<Pressing,Int>> { it.second }
             .thenBy { it.first.year.ifEmpty { "9999" } }).distinctBy { it.first.id }
         var best: DiscEdition? = null
@@ -288,18 +325,17 @@ internal object PhysicalEditions {
             if (archive.scans.isEmpty()) continue
             val option = DiscEdition(p,archive)
             alternatives += option
-            val faces = archive.scans.flatMap { it.faces }.toSet()
-            val score = richness(archive.scans) +
+            if (pinned==null && alternatives.size==1) provisional(option)
+            val score = quality(context,archive.scans,lookup) +
                 (if (p.year==record.year && p.year.isNotBlank()) 4 else 0) +
                 (if (record.ordered && p.tracks==record.songs.size) 9 else 0)
             if (pinned==null && score>top || pinned?.id==p.id) {
-                if (best==null && pinned==null) provisional(option)
                 best = option
                 top = score
             }
-            if (pinned==null && faces.containsAll(listOf("Front","Back","Medium","Booklet")) &&
-                richness(archive.scans)>=140) break
-            if (alternatives.size>=6 && alternatives.any { a -> a.archive.scans.any { "Back" in it.faces } }) break
+            trace.note("Compatibilidade · ${p.id}","$score pontos · ${archive.scans.flatMap { it.roles() }.distinct().joinToString()}")
+            if (pinned==null && top>=134 && alternatives.size>=2) break
+            if (alternatives.size>=6 && top>=78) break
         }
         if (best == null && transient != null) throw transient
         if (transient != null) best = best?.let { it.copy(archive=it.archive.copy(artChecked=0)) }
@@ -428,7 +464,9 @@ internal object PhysicalEditions {
         val incomplete = id != null && cached != null && !cached.objects("images").any {
             it.optBoolean("approved") && it.optJSONArray("types")?.toString()?.contains("Medium")==true
         }
-        val ttl = if (negative || incomplete) NEGATIVE_TTL else 604800000L
+        val emptySearch = id == null && cached!=null && (cached.optInt("count",-1)==0 ||
+            cached.optInt("release-count",-1)==0)
+        val ttl = if (negative || incomplete || emptySearch) NEGATIVE_TTL else 604800000L
         val stamp = saved.lastModified()
         if (cached != null && System.currentTimeMillis() - stamp in 0 until ttl) {
             val status = if (negative) "HIT_NEG" else "HIT_POS"

@@ -186,9 +186,17 @@ internal fun OtherPrints(desk: DiscDesk, record: DiscRecord, vault: DiscVault) {
     val key = record.photoKey(base)
     val extras = vault.additions[key].orEmpty()
     val found = desk.lookups[record.key]?.alternatives.orEmpty()
-    val candidates = remember(found,base,vault.photographs[key]) {
-        val covered = (base.archive.scans+vault.photographs[key].orEmpty()).flatMap { it.faces }.toSet()
-        val allowed = setOf("Front","Back","Left","Right","Medium","Booklet","Liner","Tray","Inside")
+    val context=LocalContext.current
+    val notices by remember(record.key) { ArtTrace.album(record.key) }.lines.collectAsState()
+    val reviewed=notices.filterKeys { it.startsWith("Análise ·") }
+    val covered by produceState(emptySet<String>(),base,vault.photographs[key],reviewed) {
+        value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            (base.archive.scans+vault.photographs[key].orEmpty()).flatMap { scan ->
+                scan.roles().filter { side -> scan.personal || ScanNormalizer.known(context,scan,side)?.accepted!=false }
+            }.toSet()
+        }
+    }
+    val candidates = remember(found,base,covered) {
         found.filter {
             val p = it.pressing
             p.id!=target.id && target.groupId.isNotEmpty() && p.groupId==target.groupId &&
@@ -197,9 +205,9 @@ internal fun OtherPrints(desk: DiscDesk, record: DiscRecord, vault: DiscVault) {
             val p = alt.pressing
             val name = listOf(p.year,p.country,p.format,p.barcode,p.id.take(8)).filter { it.isNotBlank() }.joinToString(" · ")
             alt.archive.scans.mapNotNull { scan ->
-                val face = scan.faces.firstOrNull { it in allowed && it !in covered } ?: return@mapNotNull null
+                val face = scan.roles().firstOrNull { it !in covered } ?: return@mapNotNull null
                 if (face=="Medium" && base.archive.media.size>1 && scan.discNumber==null) return@mapNotNull null
-                scan.copy(faces=listOf(face),sourceEdition=p.id,sourceLabel=name)
+                scan.copy(faces=listOf(face),reported=scan.faces,sourceEdition=p.id,sourceLabel=name)
             }
         }.distinctBy { it.original }
     }

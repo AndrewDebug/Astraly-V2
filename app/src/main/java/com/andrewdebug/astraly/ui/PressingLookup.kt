@@ -106,7 +106,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
         val nextBack = saved != null && saved.pressing.id in failedBacks && !pinned
         val recent = System.currentTimeMillis()-(vault.compared[id] ?: 0L) in 0 until PhysicalEditions.NEGATIVE_TTL
         if (!force && !nextBack && (task.job?.isActive==true || recent && saved!=null &&
-                (task.alternatives.isNotEmpty() || PhysicalEditions.richness(saved.archive.scans)>=140))) return@LaunchedEffect
+                task.alternatives.isNotEmpty())) return@LaunchedEffect
         task.job?.cancel()
         task.job = scope.launch {
             if (!force) delay(480)
@@ -138,9 +138,26 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                             else (compared-expire)+(id to System.currentTimeMillis()))
                 }
             }
-            task.message="Localizando a edição física…"
+            task.message="Localizando edição física…"
             val alternatives = mutableListOf<DiscEdition>()
             val lookup = PhysicalEditions.Lookup(trace,force) { task.message=it }
+            // Shortlist only. Never hold back the provisional sleeve for probes.
+            val budget = kotlinx.coroutines.sync.Semaphore(1)
+            var remaining=4
+            lookup.sample = probe@{ scan,role ->
+                if (remaining<=0 || role !in listOf("Medium","Booklet","Back") || pinned) return@probe null
+                remaining--
+                val face=when(role) { "Medium" -> Panel.LABEL; "Back" -> Panel.BACK; else -> Panel.LEAF }
+                val bitmap=kotlinx.coroutines.withTimeoutOrNull(3200) {
+                    loadPrint(context,scan.url,512,face,null,false,budget) {}
+                } ?: return@probe null
+                try { ScanNormalizer.analyze(context,scan,role,bitmap,trace,force) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (error:Exception) {
+                    trace.note("Amostra · $role","Falha local · ${error.javaClass.simpleName}")
+                    null
+                }
+            }
             try {
                 val choice = PhysicalEditions.discover(context,record,lookup,failedBacks,pin,alternatives) { provisional ->
                     if (saved==null) {
@@ -154,19 +171,21 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                 currentCoroutineContext().ensureActive()
                 task.alternatives=alternatives.toList()
                 val retain = saved!=null && choice!=null && !nextBack && saved.pressing.id!=choice.pressing.id &&
-                    (PhysicalEditions.richness(saved.archive.scans)>=PhysicalEditions.richness(choice.archive.scans) ||
-                        saved.archive.scans.any { "Back" in it.faces } && choice.archive.scans.none { "Back" in it.faces })
+                    PhysicalEditions.quality(context,saved.archive.scans)>=PhysicalEditions.quality(context,choice.archive.scans)
                 val picked = if (retain) saved else choice
                 if (picked==null) {
-                    task.message="Nenhuma nova arte confirmada. Confira as tiragens."
+                    task.message="Algumas artes não foram encontradas."
                 } else {
                     trace.note("Tiragem localizada",picked.pressing.id)
                     if (force && task.readers>0) refresh(picked.pressing.id)
                     publish(picked,false)
-                    task.message=null
+                    task.message=if (picked.archive.artChecked==0L) "Algumas artes não foram encontradas." else null
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (busy: ArtBusy) { task.message="${busy.provider} em espera após as retomadas automáticas." }
+            catch (busy: ArtBusy) {
+                trace.note("Espera","${busy.provider} · ${busy.waitMs} ms · limite de tentativas")
+                task.message="Algumas artes não foram encontradas."
+            }
             catch (_: IOException) { task.message="Consulta interrompida. As artes salvas foram preservadas." }
             catch (error: Exception) {
                 trace.note("Consulta",error.javaClass.simpleName)
@@ -208,15 +227,16 @@ internal fun ArtReport(record: DiscRecord, edition: DiscEdition?, personalArt: B
                 if (edition != null) {
                     Text("MBID  ${edition.pressing.id}\nreleaseGroupId  ${edition.pressing.groupId.ifBlank { "—" }}")
                     if (edition.archive.detailsPending) Text("Detalhes da gravação pendentes")
+                    Text("Manifesto · ${scans.size} imagens · ${scans.count { it.roles().isEmpty() }} apenas na galeria")
                 }
                 Text("Álbum consultado · ${record.title} / ${record.artist}")
                 for (face in listOf("Front","Back","Medium","Left","Right","Booklet","Liner","Tray")) {
-                    val scan = scans.firstOrNull { face in it.faces }
+                    val scan = scans.firstOrNull { face in it.roles() }
                     val source = when {
                         personal.any { face in it.faces && it.designed } -> "Disc Creator"
                         personal.any { face in it.faces } -> "Fotografia pessoal"
                         scan!=null && scan.sourceEdition.isNotBlank() -> "Complemento · ${scan.sourceLabel}"
-                        scan!=null -> "Digitalização da edição"
+                        scan!=null -> "Candidata da edição"
                         face=="Front" && record.cover!=null -> "Capa do catálogo"
                         face=="Booklet" -> "Encarte digital ou interior"
                         else -> "Ilustração / material"

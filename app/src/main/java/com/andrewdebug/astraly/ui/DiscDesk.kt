@@ -177,7 +177,7 @@ internal fun DiscHost(desk: DiscDesk) {
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                DiscDirectory(desk,record,visit.page,song != null)
+                                DiscDirectory(desk,record,visit.page,song != null,(desk.inspect ?: edition).hasDvd())
                                 IconButton(desk::close) { Icon(Icons.Rounded.Close, "Fechar") }
                             }
 

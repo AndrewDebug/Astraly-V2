@@ -76,9 +76,9 @@ internal suspend fun <T> resumeArt(trace: ArtTrace?, key: String,
             retries++
             val provider = busy?.provider ?: "Conexão"
             trace?.note("Retomada · $key","$provider · $wait ms · tentativa $retries")
-            waiting("$provider · retomada automática em ${(wait+999)/1000} s…")
+            waiting("Buscando artes do álbum…")
             delay(wait)
-            waiting("Consultando as artes…")
+            waiting("Buscando artes do álbum…")
         }
     }
 }

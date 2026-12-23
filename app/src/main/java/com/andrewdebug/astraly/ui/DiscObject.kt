@@ -161,6 +161,12 @@ void main(){
     }
     // The edges of the clear lid catch the room lights at grazing angles.
     float opacity=ink.a;
+    if(paper.x>2.1 && paper.x<2.5){
+        // Let the tray show through clear polycarbonate. Keep printed
+        // lettering and coloured rings under the label at full density.
+        float clear=(1.-smoothstep(.084,.114,length(q)))*smoothstep(.69,.96,min(base.r,min(base.g,base.b)));
+        opacity*=1.-.68*clear;
+    }
     if(opacity<.99){
         float reflection=smoothstep(.25,.27,side)*(1.-smoothstep(.28,.54,side));
         opacity+=.26*edge+.135*reflection+.17*spot;
@@ -298,6 +304,7 @@ internal class DiscObject {
     private val program = glCreateProgram()
     private val tex = IntArray(Panel.entries.size)
     private val ratios = FloatArray(tex.size)
+    val folds = FloatArray(tex.size)
     private val stack = Array(12) { FloatArray(16) }
     private var level = 0
     private val m get() = stack[level]
@@ -361,7 +368,7 @@ internal class DiscObject {
         else GLUtils.texImage2D(GL_TEXTURE_2D,0,image,0)
         if (panel == Panel.LEGEND) scrollTime = 0f
         check(glGetError() == GL_NO_ERROR)
-        arrived[i] = if (blend && ratios[i] == 0f && panel != Panel.CLOCK && panel != Panel.LEGEND) android.os.SystemClock.uptimeMillis() else 0L
+        arrived[i] = if (blend && panel != Panel.CLOCK && panel != Panel.LEGEND && (ratios[i]==0f || panel==Panel.LABEL || panel==Panel.LINER)) android.os.SystemClock.uptimeMillis() else 0L
         ratios[i] = image.width.toFloat() / image.height
     }
 
@@ -395,7 +402,8 @@ internal class DiscObject {
         if (image && mix < 1f) blending = true
         val sheet = if (page) 3f else when(panel) {
             Panel.LEGEND, Panel.CLOCK -> if (image) 4f else 0f
-            Panel.FRONT, Panel.LEAF, Panel.LABEL -> 1f
+            Panel.LABEL -> 2.25f
+            Panel.FRONT, Panel.LEAF -> 1f
             null -> 0f
             else -> 2f
         }
@@ -426,7 +434,9 @@ internal class DiscObject {
             if (side == 1) turn(180f,0f,1f,0f)
             val printed = side == 0 && ratios[Panel.LABEL.ordinal] > 0f
             if (printed) {
-                face(media,1.69f,1.69f,.009f,tint,.78f,Panel.LABEL)
+                glEnable(GL_BLEND)
+                face(media,1.69f,1.69f,.009f,tint,.47f,Panel.LABEL)
+                glDisable(GL_BLEND)
             } else {
                 face(silver,1.69f,1.69f,.009f,if (side == 1) 0xD0D2D4 else tint,.52f,foil=true)
                 glEnable(GL_BLEND)
@@ -655,9 +665,10 @@ internal class DiscObject {
             face(plane,.016f,.113f,0f,0xD0DBDF,.85f); pop()
         }
         turn(180f,0f,1f,0f)
-        face(plane,lid-border,h-border,.016f,0xE8E1CF,.18f,Panel.LINER)
-        if (p.paper < .001f && (ratios[Panel.LEAF.ordinal] > 0f || ratios[Panel.LINER.ordinal] == 0f))
-            face(plane,lid-.09f,min(lid,h)-.09f,.019f,0xF8F4EC,.12f,Panel.LEAF)
+        face(plane,lid-border,h-border,.016f,0x343434,.18f,Panel.LINER)
+        if (p.paper < .001f && ratios[Panel.LEAF.ordinal] > 0f)
+            face(plane,lid-.09f,min(lid,h)-.09f,.019f,0x373634,.12f,Panel.LEAF,
+                cropWidth=if (ratios[Panel.LEAF.ordinal]>1.38f) seam(Panel.LEAF) else 1f)
         pop(); pop()
         if (p.lift >= .001f || p.dock > 0f) {
             // No scale transform on the CD. The case retreats behind it. The
@@ -695,6 +706,8 @@ internal class DiscObject {
         }
     }
 
+    private fun seam(panel: Panel) = folds[panel.ordinal].takeIf { it in .45f.. .55f } ?: .5f
+
     // A wide scan is one open spread, split exactly once at its fold.
     // A single scan occupies the recto; the unprinted side is plain paper.
     private fun publication(p: ObjectPose) {
@@ -704,20 +717,21 @@ internal class DiscObject {
         val step = p.position-index
         val wide = ratios[first.ordinal] > 1.38f
         val spread = ratios[next.ordinal] > 1.38f
-        val prior = pagePanel(index-1)
-        val hasLeft = index>0 && ratios[prior.ordinal] in .1f..1.38f
-        val hasNextLeft = ratios[first.ordinal] in .1f..1.38f
-        val handoff = ((step-.78f)/.22f).coerceIn(0f,1f)
-        val offset = (if (wide || hasLeft) 0f else .80f)*(1f-step) +
-            (if (spread || hasNextLeft) 0f else .80f)*handoff
+        // A single scan says nothing about its verso. Do not print it again
+        // there. Centre that page and show both halves only on actual spreads.
+        val handoff = step*step*(3f-2f*step)
+        val start = (1f-step*3f).coerceIn(0f,1f)
+        val end = ((step-.82f)/.18f).coerceIn(0f,1f)
+        val offset = (if (wide) 0f else .80f)*start*start*(3f-2f*start) +
+            (if (spread) 0f else .80f)*end*end*(3f-2f*end)
         val fold = p.paper*p.paper
         move(.8f*(1f-fold)-offset*fold,0f,0f)
-        if (wide || hasLeft) {
-            val shrink = if (spread || hasNextLeft) 1f else 1f-handoff
+        if (wide) {
+            val shrink = if (spread) 1f else 1f-handoff
             push(); turn(-165f*(1f-shrink),0f,1f,0f); move(-.80f,0f,0f)
             block(1.61f,1.61f,.031f,0xBBB8AF)
-            face(plane,1.6f,1.6f,.018f,0xDFDCD5,.16f,if(wide) first else prior,
-                cropWidth=if (wide) .5f else 1f,page=true)
+            face(plane,1.6f,1.6f,.018f,0xDFDCD5,.16f,first,
+                cropWidth=seam(first),page=true)
             pop()
         }
         push()
@@ -725,27 +739,81 @@ internal class DiscObject {
         move(.80f,0f,0f)
         block(1.61f,1.61f,.026f,0xBBB8AF)
         push(); turn(180f,0f,1f,0f)
-        face(plane,1.60f,1.60f,.015f,0xF3F2EA,.15f,Panel.LEAF)
+        face(plane,1.60f,1.60f,.015f,0xD8D6CD,.15f,Panel.LEAF,
+            cropWidth=if (ratios[Panel.LEAF.ordinal]>1.38f) seam(Panel.LEAF) else 1f)
         pop()
         if (step > .001f) {
             face(plane,1.60f,1.60f,.016f,0xE5E3DA,.12f,next,
-                cropStart=if (spread) .5f else 0f,cropWidth=if (spread) .5f else 1f,page=true)
+                cropStart=if (spread) seam(next) else 0f,cropWidth=if (spread) 1f-seam(next) else 1f,page=true)
             glEnable(GL_BLEND)
             face(plane,1.6f,1.6f,.019f,0x191815,0f,alpha=.18f*(1f-step))
             glDisable(GL_BLEND)
         }
         leaf.curl(step)
         face(leaf,1.6f,1.6f,.023f,0xF0EDE7,.14f,first,depth=1.6f,
-            cropStart=if (wide) .5f else 0f,cropWidth=if(wide) .5f else 1f,page=true)
+            cropStart=if (wide) seam(first) else 0f,cropWidth=if(wide) 1f-seam(first) else 1f,page=true)
         if (step > 0f) {
             glCullFace(GL_FRONT)
-            val left = if (spread) next else if (hasNextLeft) first else null
-            val span = if (spread) .5f else 1f
-            face(leaf,1.6f,1.6f,.023f,0xDFDCD5,.12f,left,depth=1.6f,
-                cropStart=span,cropWidth=-span,page=true)
+            val span = if (spread) seam(next) else 1f
+            if (!spread) glEnable(GL_BLEND)
+            face(leaf,1.6f,1.6f,.023f,0xDFDCD5,.12f,if (spread) next else null,depth=1.6f,
+                cropStart=span,cropWidth=-span,page=true,
+                alpha=if (spread) 1f else ((.82f-step)*4f).coerceIn(0f,1f))
+            if (!spread) glDisable(GL_BLEND)
             glCullFace(GL_BACK)
         }
         pop()
+    }
+
+    // Project the corners through the same Y then X rotations as jacket().
+    // Fit the opened lid at every hinge angle, before applying the user's zoom.
+    private fun caseFit(p: ObjectPose, form: CaseGeometry, aspect: Float, scale: Float): Float {
+        val x = form.width/142f
+        val y = form.height/142f
+        val depth = form.thickness/58f
+        val hinge = -x+form.hinge/71f
+        val center = -hinge*p.open
+        val take = max(p.lift,p.paper)
+        val a = p.yaw*PI/180
+        val b = p.pitch*PI/180
+        val ca = cos(a).toFloat(); val sa = sin(a).toFloat()
+        val cb = cos(b).toFloat(); val sb = sin(b).toFloat()
+        var fit = 0f
+        fun include(u: Float,v: Float,z: Float) {
+            val lateral = ca*u+sa*z
+            val depthAfterYaw = ca*z-sa*u
+            val up = cb*v-sb*depthAfterYaw
+            val distance = 6f-scale*(sb*v+cb*depthAfterYaw)
+            fit = max(fit, max(abs(lateral)/aspect,abs(up))*scale*6f/distance.coerceAtLeast(1.8f))
+        }
+        val lid = -169*p.open*PI/180
+        val co = cos(lid).toFloat(); val si = sin(lid).toFloat()
+        // Do not chase the departing box down the screen when the reader opens.
+        for (side in -1..1 step 2) for (vertical in -1..1 step 2) for (back in -1..1 step 2) {
+            val v = vertical*(y+.012f)-.12f*take
+            include(center+side*(x+.012f),v,back*(depth*.34f+.02f)-.38f*take)
+            val arm = if (side<0) -.01f else x-hinge+.01f
+            val offset = .015f+back*.03f
+            include(center+hinge+co*arm+si*offset,v,depth*.33f+.039f-si*arm+co*offset-.38f*take)
+        }
+        val box = max(fit/.925f,max(1.08f,1.17f/aspect))
+        if (p.paper<=0f) return box
+        // The open spread pivots at its gutter. Bound the full leaf arc,
+        // including raised paper during a turn, without pumping on each swipe.
+        fit=0f
+        val twist=p.twist*PI/180
+        val incline=p.incline*PI/180
+        val ct=cos(twist).toFloat(); val st=sin(twist).toFloat()
+        val ci=cos(incline).toFloat(); val si2=sin(incline).toFloat()
+        for (i in 0..16) for (edge in -1..1 step 2) {
+            val u=1.62f*cos(i*PI/16).toFloat()
+            val v=.82f*edge
+            val z=1.62f*sin(i*PI/16).toFloat()
+            val d=si2*v+ci*z
+            include(ct*u+st*d,.04f+ci*v-si2*z,.67f-st*u+ct*d)
+        }
+        val t=p.paper*p.paper*(3f-2f*p.paper)
+        return box*(1f-t)+fit/.93f*t
     }
 
     fun frame(width: Int, height: Int, p: ObjectPose, shape: CaseGeometry, design: DiscArt,
@@ -757,9 +825,7 @@ internal class DiscObject {
         val aspect = width.toFloat()/height
         now = android.os.SystemClock.uptimeMillis()
         blending = false
-        val closed = max(if (shape == KeepCase) 1.61f else 1.21f,1.33f/aspect)
-        val unfolded = max(if (shape == KeepCase) 1.75f else 1.38f,2.20f/aspect)
-        val caseHalf = closed+(unfolded-closed)*p.open + .06f*p.paper
+        val caseHalf = if (p.deck) 0f else caseFit(p,shape,aspect,frameScale(design.framing))
         val half = (if (p.deck) deckHalf(aspect,p.eject)
             else caseHalf*(1f-p.dock)+deckHalf(aspect,0f)*p.dock) / p.zoom
         // Keep the depth range tight on 16-bit EGL surfaces (thin printed layers).

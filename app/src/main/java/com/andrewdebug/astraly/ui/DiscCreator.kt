@@ -10,6 +10,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -77,17 +78,19 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) try {
             context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            update(part.copy(image=uri.toString(),x=0f,y=0f,zoom=1f,turn=0f,motif=3))
+            update(part.copy(image=uri.toString(),crop=null,x=0f,y=0f,zoom=1f,turn=0f,motif=3))
             message=""
         } catch (_: SecurityException) { message="A imagem precisa permitir acesso permanente." }
     }
+    val archive = vault.selections[record.key]?.archive?.scans.orEmpty()
+    val sourceScan = archive.firstOrNull { part.image!=null && part.image in listOf(it.large,it.original,it.url) }
     var photo by remember(part.image) { mutableStateOf<Bitmap?>(null) }
     var bounds by remember(part.image) { mutableStateOf("") }
     var iw by remember(part.image) { mutableIntStateOf(0) }
     var ih by remember(part.image) { mutableIntStateOf(0) }
     LaunchedEffect(part.image) {
         val uri = part.image ?: return@LaunchedEffect
-        val size = withContext(Dispatchers.IO) {
+        val size = if (uri.startsWith("https://")) null else withContext(Dispatchers.IO) {
             runCatching {
                 val opts=BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
@@ -103,7 +106,10 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
             iw = if (swapped) size.second else size.first
             ih = if (swapped) size.first else size.second
             bounds = "Foto  $iw × $ih px"
-        } else bounds=if (result==null) "Foto inacessível. Escolha outra." else "Resolução não informada"
+        } else if (result!=null) {
+            iw=result.width; ih=result.height
+            bounds="Prévia  $iw × $ih px"
+        } else bounds="Foto inacessível. Escolha outra."
     }
     var proof by remember(index,draft.box) { mutableStateOf<Bitmap?>(null) }
     val prints = remember(draft.box) { mutableStateMapOf<Panel,Bitmap>() }
@@ -180,21 +186,22 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
     Column(Modifier.fillMaxSize().padding(horizontal=12.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             IconButton(::requestExit,enabled=!saving) { Icon(Icons.Rounded.Close, "Fechar editor") }
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
-                TextButton({ orbit=!orbit }) { Text(if(orbit) "Editar molde" else "Estojo 3D") }
-                Button({
-                    val copy=draft
-                    saving=true
-                    scope.launch {
-                        try {
-                            savePrints(context,desk.model,record,copy)
-                            desk.go(DiscPage.BOX,record)
-                        } catch (cancelled:CancellationException) { throw cancelled }
-                        catch (_:Exception) { message="Falha ao salvar. Confira as imagens e o espaço disponível." }
-                        finally { saving=false }
-                    }
-                },enabled=!saving && draft.title.isNotBlank()) { Text(if(saving) "Imprimindo…" else "Salvar") }
+            Box(Modifier.weight(1f)) {
+                Strip {
+                    TextButton({ orbit=!orbit }) { Text(if(orbit) "Editar molde" else "Estojo 3D") }
+                    Button({
+                        val copy=draft
+                        saving=true
+                        scope.launch {
+                            try {
+                                savePrints(context,desk.model,record,copy)
+                                desk.go(DiscPage.BOX,record)
+                            } catch (cancelled:CancellationException) { throw cancelled }
+                            catch (_:Exception) { message="Falha ao salvar. Confira as imagens e o espaço disponível." }
+                            finally { saving=false }
+                        }
+                    },enabled=!saving && draft.title.isNotBlank()) { Text(if(saving) "Imprimindo…" else "Salvar") }
+                }
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -250,12 +257,43 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
                     0 -> {
                         Strip {
                             FilledTonalButton({ pick.launch(arrayOf("image/*")) }) { Text("Escolher foto") }
-                            if (part.image!=null) TextButton({ update(part.copy(image=null)) }) { Text("Retirar") }
+                            if (archive.isNotEmpty()) {
+                                var menu by remember(index) { mutableStateOf(false) }
+                                Box {
+                                    TextButton({ menu=true }) { Text("Fotos da edição") }
+                                    if (menu) AlertDialog(onDismissRequest={ menu=false },
+                                        title={ Text("Fotos da edição") },
+                                        text={
+                                            val sorted=remember(archive,part.face) {
+                                                archive.sortedByDescending { part.face in it.roles() }
+                                            }
+                                            LazyColumn(Modifier.fillMaxWidth().heightIn(max=330.dp)) {
+                                                items(sorted.size) { i ->
+                                                    val scan=sorted[i]
+                                                    DropdownMenuItem(text={ Text(scan.label(),maxLines=3) },
+                                                        leadingIcon={ ScanArt(scan,Modifier.size(48.dp)) },
+                                                        onClick={
+                                                            menu=false
+                                                            update(part.copy(image=scan.large,crop=PrintCrop(),turn=0f,x=0f,y=0f,
+                                                                zoom=1f,motif=3,shade=0f,title=false,text="",tracks=false))
+                                                        })
+                                                }
+                                            }
+                                        },confirmButton={ TextButton({ menu=false }) { Text("Cancelar") } })
+                                }
+                            }
+                            if (part.image!=null) TextButton({ update(part.copy(image=null,crop=null)) }) { Text("Retirar") }
                         }
                         if (part.image!=null) {
                             Strip {
                                 TextButton({ update(part.copy(turn=(part.turn+90f)%360f)) }) { Text("Girar 90°") }
                                 TextButton({ update(part.copy(zoom=1f,x=0f,y=0f,turn=0f)) }) { Text("Centralizar") }
+                            }
+                            ScanAdjustments(part,sourceScan,photo,draft.pieces.size<39,update) { left,right ->
+                                draft=draft.copy(pieces=draft.pieces.toMutableList().apply {
+                                    set(index,left)
+                                    add(index+1,right)
+                                })
                             }
                             Text("Ampliação"); Slider(part.zoom,{ update(part.copy(zoom=it)) },valueRange=.3f..5f)
                             Text("Rotação"); Slider(part.turn,{ update(part.copy(turn=it)) },valueRange=-360f..360f)
@@ -348,5 +386,77 @@ private fun CreatorObject(design: Jacket, panel: Panel, prints: Map<Panel,Bitmap
             }
         }
         Text(if(renderer.startsWith("Vista leve")) renderer else "Arraste para girar",style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScanAdjustments(part: PrintLayout, source: PrintScan?, photo: Bitmap?, canSplit: Boolean,
+    update: (PrintLayout)->Unit, split: (PrintLayout,PrintLayout)->Unit) {
+    val context=LocalContext.current
+    var expanded by remember(part.face,part.image) { mutableStateOf(false) }
+    var divider by remember(part.image) { mutableFloatStateOf(.5f) }
+    var fit by remember(part.face,photo,source) { mutableStateOf<ScanFit?>(null) }
+    TextButton({ expanded=!expanded }) { Text(if (expanded) "Fechar ajustes" else "Recorte e alinhamento") }
+    if (!expanded || photo==null) return
+    LaunchedEffect(photo,source,part.face) {
+        val scan=source ?: PrintScan(listOf(part.face),part.image.orEmpty(),personal=true)
+        fit=try { ScanNormalizer.analyze(context,scan,part.face,photo,null) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_:Exception) { null }
+        divider=fit?.fold?.takeIf { it>0f } ?: .5f
+    }
+    fun restored(region: PrintCrop, angle: Float = 0f) =
+        part.copy(crop=region,turn=angle,zoom=1f,x=0f,y=0f)
+    val auto=fit
+    Strip {
+        TextButton({ update(restored(PrintCrop())) }) { Text("Imagem original") }
+        TextButton({
+            if (auto!=null && auto.accepted) {
+                val region=PrintCrop(auto.x.toFloat()/auto.width,auto.y.toFloat()/auto.height,
+                    (auto.x+auto.w).toFloat()/auto.width,(auto.y+auto.h).toFloat()/auto.height)
+                val turn=auto.rotation.toFloat()+when(part.face) { "Left" -> 90f; "Right" -> -90f; else -> 0f }
+                update(restored(region,turn))
+            }
+        },enabled=auto?.accepted==true) { Text("Recorte automático") }
+    }
+    if (auto!=null && !auto.accepted) Text(auto.rejection,style=MaterialTheme.typography.bodySmall)
+    val box=part.crop ?: PrintCrop()
+    Text("Margens horizontais")
+    RangeSlider(box.left..box.right,{ if (it.endInclusive-it.start>.04f)
+        update(part.copy(crop=box.copy(left=it.start,right=it.endInclusive))) })
+    Text("Margens verticais")
+    RangeSlider(box.top..box.bottom,{ if (it.endInclusive-it.start>.04f)
+        update(part.copy(crop=box.copy(top=it.start,bottom=it.endInclusive))) })
+    if (part.face=="Medium") {
+        Text("Alinhar o furo · horizontal")
+        Slider(part.x,{ update(part.copy(x=it)) },valueRange=-1f..1f)
+        Text("Alinhar o furo · vertical")
+        Slider(part.y,{ update(part.copy(y=it)) },valueRange=-1f..1f)
+    }
+    if (part.face=="Booklet") {
+        val vertical=abs(sin(part.turn*PI/180))>0.7
+        val inverted=if (vertical) sin(part.turn*PI/180)>0 else cos(part.turn*PI/180)<0
+        val cut=if (vertical) box.top+box.height*divider else box.left+box.width*divider
+        val first=if (vertical) box.copy(bottom=cut) else box.copy(right=cut)
+        val second=if (vertical) box.copy(top=cut) else box.copy(left=cut)
+        Text("Dobra da página dupla · ${(divider*100).roundToInt()}%")
+        Slider(divider,{ divider=it },valueRange=.25f.. .75f)
+        Box(Modifier.widthIn(max=340.dp).heightIn(max=165.dp).aspectRatio(photo.width.toFloat()/photo.height)) {
+            Image(photo.asImageBitmap(),"Posição da dobra",Modifier.fillMaxSize(),
+                contentScale=androidx.compose.ui.layout.ContentScale.FillBounds)
+            Canvas(Modifier.matchParentSize()) {
+                val start=if (vertical) androidx.compose.ui.geometry.Offset(0f,size.height*cut)
+                    else androidx.compose.ui.geometry.Offset(size.width*cut,0f)
+                val end=if (vertical) start.copy(x=size.width) else start.copy(y=size.height)
+                drawLine(Color.Black,start,end,4.dp.toPx())
+                drawLine(Color.White,start,end,2.dp.toPx())
+            }
+        }
+        TextButton({
+            val a=restored(first,part.turn)
+            val b=restored(second,part.turn)
+            if (inverted) split(b,a) else split(a,b)
+        },enabled=canSplit) { Text("Separar em duas páginas") }
     }
 }

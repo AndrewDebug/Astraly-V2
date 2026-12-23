@@ -165,8 +165,9 @@ private enum class Handling { CLOSED, OPEN, REST, DISC, PAPER, LISTEN }
 
 // Never interleave a personal booklet with archive leaves from another printing.
 internal fun bookletPages(scans: List<PrintScan>): List<PrintScan> {
-    val pages = scans.filter { "Booklet" in it.faces }.ifEmpty { scans.filter { "Liner" in it.faces } }
-    return pages.filter { it.designed }.ifEmpty { pages.filter { it.personal } }.ifEmpty { pages }
+    val pages = scans.distinctBy { it.original }.filter { "Booklet" in it.roles() }
+        .ifEmpty { scans.filter { "Liner" in it.roles() } }
+    return pages.filter { it.designed }.ifEmpty { pages.filter { it.personal } }.ifEmpty { pages.filter { it.sourceEdition.isNotBlank() } }.ifEmpty { pages }
 }
 
 @Composable
@@ -248,10 +249,7 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                 MediumSelector(desk,record,edition.archive)
                 Credits(edition.archive)
             }
-            Strip {
-                TextButton({ desk.go(DiscPage.BOOK,record) }) { Text("Encarte") }
-                TextButton({ desk.go(DiscPage.DVD,record) }) { Text("Menu DVD") }
-            }
+            if (edition.hasDvd()) TextButton({ desk.go(DiscPage.DVD,record) }) { Text("Menu DVD") }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -325,10 +323,10 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
     val ry = animateFloatAsState(incline,tween(ease),label="Inclinação livre")
     fun rotate(target: Float) {
         yaw += ((target - yaw) % 360f + 540f) % 360f - 180f
-        pitch = -4f; zoom = 1f; tick()
+        pitch = -4f; tick()
     }
     LaunchedEffect(braking,mode) {
-        if (mode==Handling.REST && !braking) { yaw=0f; pitch=-4f; zoom=1f }
+        if (mode==Handling.REST && !braking) { yaw=0f; pitch=-4f }
     }
     fun action(target: Handling) {
         if (docked && inPlayer && current?.playing == true) audio?.toggle()
@@ -446,13 +444,14 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             else -> if(reading) pagePanel(page) else Panel.LEAF
         }
         val label = when {
+            mode==Handling.DISC && reflective -> "Face refletiva ilustrativa"
             reading && match?.url=="" -> "Encarte digital · ${page+1} / ${pages.size}"
-            match!=null && match.sourceEdition.isNotBlank() -> "Arte complementar · ${match.sourceLabel}"
+            reading && !proof && gpu && expected !in surfaces -> "Encarte digital · ${page+1} / ${pages.size}"
+            match!=null && match.sourceEdition.isNotBlank() && expected in surfaces -> "Arte complementar · ${match.sourceLabel}"
             reading && proof -> "Prévia ilustrativa · ${page+1} / ${pages.size}"
             reading -> "${page+1} / ${pages.size}   ·   " + when { match?.designed==true -> "Disc Creator"; match?.personal==true -> "Foto pessoal"; else -> "Encarte da edição" }
-            mode==Handling.DISC && reflective -> "Face refletiva ilustrativa"
             real && focus in listOf("Left","Right") && match?.faces?.contains("Back") == true -> "Lombadas na contracapa · veja a foto integral"
-            real && gpu && expected !in surfaces -> "${faceLabels[focus]} ilustrativa · consulte a foto"
+            real && gpu && expected !in surfaces -> "${faceLabels[focus]} · representação ilustrativa"
             real && match?.designed == true -> "${match.label()} · Disc Creator"
             real && match?.personal == true -> "${match.label()} · foto pessoal"
             real -> "${match?.label()} · arquivo da edição"
@@ -522,7 +521,7 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
         }.background(Color(0xff313C41)),Alignment.Center) {
             if (reverse) Sleeve(record,edition,Modifier.fillMaxSize().graphicsLayer { scaleX=-1f },reverse=true)
             else {
-                scans.firstOrNull { "Tray" in it.faces && "Front" !in it.faces && "Back" !in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) }
+                scans.firstOrNull { "Tray" in it.roles() }?.let { FlatPrint(it,"Tray",Panel.TRAY,Modifier.fillMaxSize()) {} }
                 if (p.lift < .01f) Optical(record,edition, Modifier.fillMaxWidth(.82f))
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     transformOrigin=TransformOrigin(shape.pivot,.5f); rotationY=-168f*p.open
@@ -530,7 +529,11 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
                 }) {
                     if (p.open < .54f) Sleeve(record,edition,Modifier.fillMaxSize())
                     else Box(Modifier.fillMaxSize().background(Color(0xffE7DEC7)).graphicsLayer { scaleX=-1f }) {
-                        scans.firstOrNull { "Liner" in it.faces || "Booklet" in it.faces }?.let { ScanArt(it,Modifier.fillMaxSize()) } ?: PaperStock(Modifier.fillMaxSize())
+                        val inside=scans.firstOrNull { "Liner" in it.roles() || "Booklet" in it.roles() }
+                        FlatPrint(inside,if (inside?.roles()?.contains("Liner")==true) "Liner" else "Booklet",
+                            Panel.LEAF,Modifier.fillMaxSize()) {
+                            DigitalImage(record,edition,shape,"Liner",0,Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
@@ -553,8 +556,10 @@ private fun FlatAlbum(record: DiscRecord, edition: DiscEdition?, shape: CaseGeom
             } else {
                 val index = p.position.roundToInt()
                 val scan = bookletPages(scans).getOrNull(index)
-                if (scan!=null) ScanArt(scan,Modifier.fillMaxSize())
-                else DigitalImage(record,edition,shape,"Booklet",index,Modifier.fillMaxSize())
+                FlatPrint(scan,if (scan?.roles()?.contains("Liner")==true) "Liner" else "Booklet",
+                    pagePanel(index),Modifier.fillMaxSize()) {
+                    DigitalImage(record,edition,shape,"Booklet",index,Modifier.fillMaxSize())
+                }
             }
         }
     }

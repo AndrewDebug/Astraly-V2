@@ -40,6 +40,8 @@ import coil.request.ImageRequest
 import com.andrewdebug.astraly.data.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.exp
 import kotlinx.coroutines.launch
@@ -106,6 +108,9 @@ private class DiscWindow(
         onFailure("$phase · $error · EGL ${eglGetError().toString(16)}")
     }
     fun chip() = gpu
+    @Volatile var maxTexture = 1024
+        private set
+    private val seams = FloatArray(Panel.entries.size)
 
     init {
         handler.post {
@@ -128,6 +133,9 @@ private class DiscWindow(
                 check(surface != EGL_NO_SURFACE && eglMakeCurrent(display,surface,surface,context))
                 phase = "Programa gráfico"
                 gpu = GLES20.glGetString(GLES20.GL_RENDERER) ?: "OpenGL ES"
+                val caps = IntArray(1)
+                GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,caps,0)
+                maxTexture = caps[0].coerceAtLeast(1)
                 scene = DiscObject()
                 phase = "Desenho"
             }
@@ -162,8 +170,10 @@ private class DiscWindow(
         queued=false
         request()
     }
-    fun image(panel: Panel, bitmap: Bitmap?) {
+    fun image(panel: Panel, bitmap: Bitmap?, fold: Float = 0f) {
         handler.post { guarded {
+            seams[panel.ordinal] = fold
+            scene?.folds?.set(panel.ordinal,fold)
             if (bitmap == null) {
                 textures.remove(panel)
                 scene?.clear(panel)
@@ -202,6 +212,7 @@ private class DiscWindow(
         check(context!=EGL_NO_CONTEXT && eglMakeCurrent(display,surface,surface,context))
         scene=DiscObject().also { next ->
             next.wrapBack=wrap
+            seams.copyInto(next.folds)
             next.blend=false
             textures.forEach { (panel,bitmap) -> next.upload(panel,bitmap) }
             next.blend=pose.motion
@@ -306,10 +317,13 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
         if (images[panel]==null) window?.image(panel,bitmap)
     }
     fun display(value: ObjectPose) { pose = value; window?.update(value) }
-    fun upload(panel: Panel, image: Bitmap?) {
-        if (images[panel] === image) return
+    private val folds = FloatArray(Panel.entries.size)
+    val textureLimit get() = window?.maxTexture ?: 1024
+    fun upload(panel: Panel, image: Bitmap?, fold: Float = 0f) {
+        if (images[panel] === image && folds[panel.ordinal]==fold) return
+        folds[panel.ordinal] = fold
         if (image != null) images[panel] = image else { images.remove(panel); loaded(panel,false) }
-        window?.image(panel,image ?: drafts[panel])
+        window?.image(panel,image ?: drafts[panel],fold)
     }
     fun shape(value: CaseGeometry, folds: Boolean) {
         form = value; wrap = folds; window?.shape(value, folds)
@@ -328,7 +342,7 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
         next.shape(form,wrap)
         window = next
         next.update(pose)
-        (drafts+images).forEach { (key, bitmap) -> next.image(key,bitmap) }
+        (drafts+images).forEach { (key, bitmap) -> next.image(key,bitmap,folds[key.ordinal]) }
         next.resize(width,height)
         setResumed(hostResumed)
     }
@@ -427,23 +441,36 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val wrap = shape == JewelBox && reverse?.personal == false &&
         ("Spine" in reverse.faces || photos.none { "Spine" in it.faces || "Left" in it.faces || "Right" in it.faces })
     val sources = remember(edition?.pressing?.id,record?.key,record?.cover,record?.print,medium?.songs?.firstOrNull()?.id,photos,localArt,deck) {
-        fun match(face: String) = photos.firstOrNull { face in it.faces }
-        buildMap<Panel,List<String>> {
-            fun add(face: Panel, scan: PrintScan?) {
-                if (scan != null) put(face,listOf(scan.large,scan.url,scan.original).distinct())
+        buildMap<Panel,List<PrintScan>> {
+            fun add(panel: Panel, role: String) {
+                val matches = photos.filter { role in it.roles() }
+                // A user's choice stays exclusive, even if temporarily unreadable.
+                val selected = matches.firstOrNull { it.personal || it.sourceEdition.isNotEmpty() }
+                val ranked = if (selected != null) listOf(selected)
+                    else matches.sortedBy { it.faces.size }.distinctBy { it.original }
+                if (ranked.isNotEmpty()) put(panel,ranked)
             }
             if (!deck) {
-                add(Panel.FRONT,match("Front"))
-                if (!containsKey(Panel.FRONT)) put(Panel.FRONT,listOfNotNull(localArt,record?.cover).distinct())
-                add(Panel.BACK, match("Back"))
-                add(Panel.LEFT, match("Left"))
-                add(Panel.RIGHT, match("Right"))
-                add(Panel.LINER, match("Liner") ?: match("Inside"))
-                add(Panel.TRAY, photos.firstOrNull { "Tray" in it.faces && "Front" !in it.faces && "Back" !in it.faces })
-                add(Panel.LEAF, match("Booklet"))
+                add(Panel.FRONT,"Front")
+                add(Panel.BACK,"Back")
+                add(Panel.LEFT,"Left")
+                add(Panel.RIGHT,"Right")
+                add(Panel.LINER,"Liner")
+                add(Panel.TRAY,"Tray")
+                // Show the inside print when present. The booklet is still
+                // available to pull out in its own three page slots.
+                if (!containsKey(Panel.LINER) || custom!=null || own.any { "Booklet" in it.faces })
+                    add(Panel.LEAF,"Booklet")
             }
-            add(Panel.LABEL, labelPhoto(medium,edition,photos))
-            if (custom == null) record?.print?.image?.let { put(Panel.LABEL,listOf(it)) }
+            val label = labelPhoto(medium,edition,photos)
+            if (label!=null) {
+                add(Panel.LABEL,"Medium")
+                if (edition?.archive?.media.orEmpty().size>1)
+                    put(Panel.LABEL,photos.filter { "Medium" in it.roles() && it.discNumber==label.discNumber }
+                        .let { if (label.personal || label.sourceEdition.isNotEmpty()) listOf(label) else it })
+            }
+            if (custom==null && label?.personal!=true && label?.sourceEdition.isNullOrBlank())
+                record?.print?.image?.let { put(Panel.LABEL,listOf(PrintScan(listOf("Medium"),it,personal=true))) }
         }
     }
     Box(modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
@@ -472,6 +499,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 var output by remember { mutableStateOf<AlbumSurface?>(null) }
                 AndroidView(modifier = Modifier.fillMaxSize(),
                     factory = { owner -> AlbumSurface(owner,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,{ reportMotor(it) },{ panel,loaded ->
+                        trace?.note("GL · $panel",if (loaded) "Upload confirmado" else "Textura liberada")
                         if (panel == Panel.BACK) trace?.note("Textura traseira",
                             if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
                         surfaces = if (loaded) surfaces+panel else surfaces-panel
@@ -500,7 +528,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                     } else changes.collect { target.display(it) }
                 }
                 if (focused && deckRecord != null) output?.let { display ->
-                    key(display) { DeckReadout(deckRecord,edition,display::upload) }
+                    key(display) { DeckReadout(deckRecord,edition) { p, b -> display.upload(p,b) } }
                 }
                 LaunchedEffect(focused,motion,power,options.rpm,deckRecord?.key) {
                     if (deckRecord != null) trace?.note("Motor visual",when {
@@ -528,10 +556,10 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 var front by remember(edition?.pressing?.id,record?.cover) { mutableStateOf<Bitmap?>(null) }
                 // Catalog cover remains a separate proof and can never win over a scan.
                 var catalog by remember(record?.cover,localArt) { mutableStateOf<Bitmap?>(null) }
-                if (record!=null && (deck || photos.any { "Front" in it.faces })) {
-                    LaunchedEffect(localArt,record.cover) {
+                if (record!=null) {
+                    LaunchedEffect(localArt,record.cover,small) {
                         val uri = localArt ?: record.cover ?: return@LaunchedEffect
-                        catalog = loadPrint(context,uri,if(small) 320 else 640,Panel.FRONT,null,false,slots) {}
+                        catalog = loadPrint(context,uri,if(small) 480 else 1024,Panel.FRONT,null,false,slots) {}
                     }
                 }
                 val print = front ?: catalog
@@ -555,12 +583,11 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                                 return@LaunchedEffect
                             }
                             if (scan.url.isBlank()) return@LaunchedEffect
-                            val limit = if (small) 640 else 1280
-                            for (uri in listOf(scan.large,scan.original,scan.url).distinct()) {
-                                val image = loadPrint(context,uri,limit,panel,trace,refresh>0,slots) {} ?: continue
-                                if (isActive) target.upload(panel,image)
-                                break
-                            }
+                            if (i!=pageIndex) delay(160)
+                            val limit = minOf(target.textureLimit,if (small) 640 else 1536)
+                            val role = if ("Booklet" in scan.roles()) "Booklet" else "Liner"
+                            val found = preparedScan(context,scan,role,panel,limit,trace,refresh>0,slots)
+                            if (found!=null && isActive) target.upload(panel,found.first,found.second)
                         }
                     }
                 }
@@ -621,17 +648,41 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                             target.upload(face, withContext(Dispatchers.Default) { studioProof(if (face == Panel.LEAF) 1 else 0) })
                             return@LaunchedEffect
                         }
-                        val limit = if (small) 480 else if (!deck && (face == Panel.FRONT || face == Panel.BACK)) 1024 else 640
+                        if (links.isNotEmpty() && face!=Panel.FRONT && !deck) {
+                            // Wake immediately when the user exposes this side. Otherwise let
+                            // the cover, visible spread and label take the decoder slots first.
+                            val wait = when (face) { Panel.BACK -> 270L; Panel.LABEL -> 480L; else -> 800L }
+                            withTimeoutOrNull(wait) {
+                                snapshotFlow {
+                                    val view = currentPose()
+                                    val side = (view.yaw.toInt()+45).mod(360)/90
+                                    when(face) {
+                                        Panel.BACK -> side==2
+                                        Panel.LEFT -> side==1
+                                        Panel.RIGHT -> side==3
+                                        else -> view.open>.02f || view.dock>0f || view.paper>0f
+                                    }
+                                }.first { it }
+                            }
+                        }
+                        val limit = minOf(target.textureLimit,if (small) 640 else if (face==Panel.LEAF) 1280 else 1024)
                         if (links.isNotEmpty()) trace?.note("Imagem · $face","Carregando…")
                         var misses = 0
-                        for (link in links) {
-                            val bitmap = loadPrint(context,link,limit,face,trace,refresh>0,slots) { misses++ } ?: continue
+                        val role = when(face) {
+                            Panel.LABEL -> "Medium"
+                            Panel.LEAF -> "Booklet"
+                            else -> face.name.lowercase(java.util.Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
+                        }
+                        for (scan in links) {
+                            val found = preparedScan(context,scan,role,face,limit,trace,refresh>0,slots) { misses++ }
+                                ?: continue
                             if (isActive) {
-                                if (face == Panel.FRONT) front = bitmap
-                                target.upload(face,bitmap)
+                                if (face == Panel.FRONT) front = found.first
+                                target.upload(face,found.first,found.second)
                             }
                             return@LaunchedEffect
                         }
+                        if (links.isNotEmpty()) trace?.note("Mapeamento · $face","Sem textura compatível · ilustração")
                         if (face == Panel.BACK && isActive && misses>0 && misses==links.size && face !in surfaces)
                             latestMissing()
                     }
@@ -651,7 +702,37 @@ private object PrintLoader {
         .newBuilder().callFactory(PhysicalEditions.artwork.client).build().also { loader=it }
 }
 
-private suspend fun loadPrint(context: Context, link: String, limit: Int, face: Panel,
+internal suspend fun preparedScan(context: Context, scan: PrintScan, role: String, face: Panel,
+    limit: Int, trace: ArtTrace?, refresh: Boolean, slots: Semaphore, missing: () -> Unit = {}): Pair<Bitmap,Float>? {
+    val links = listOf(scan.large,scan.url,scan.original).distinct().filter { it.isNotBlank() }
+    var absent = 0
+    for (link in links) {
+        val bitmap = loadPrint(context,link,limit,face,trace,refresh,slots) { absent++ } ?: continue
+        try {
+            val fit = if (scan.personal || scan.designed) null
+                else ScanNormalizer.analyze(context,scan,role,bitmap,trace,refresh)
+            if (fit?.accepted==false) return null
+            val mapped = if (fit==null) bitmap else ScanNormalizer.apply(bitmap,fit,limit)
+            val source = when {
+                scan.designed -> "Disc Creator"
+                scan.personal -> "Foto pessoal"
+                scan.sourceEdition.isNotBlank() -> "Complementar · ${scan.sourceLabel} · ${scan.sourceEdition}"
+                fit?.changed==true -> "Original normalizada"
+                else -> "Original da edição"
+            }
+            trace?.note("Mapeamento · $face","$source · ${mapped.width} × ${mapped.height} · ${mapped.config}")
+            return mapped to (fit?.fold ?: 0f)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (e: Exception) {
+            trace?.note("Análise · $face","Falha local · ${e.javaClass.simpleName}")
+            return null
+        }
+    }
+    if (links.isNotEmpty() && absent==links.size) missing()
+    return null
+}
+
+internal suspend fun loadPrint(context: Context, link: String, limit: Int, face: Panel,
     trace: ArtTrace?, refresh: Boolean, slots: Semaphore, missing: () -> Unit): Bitmap? {
     val remote = link.startsWith("https://coverartarchive.org/")
     val watch = ArtProbe(trace,"Imagem · $face")
@@ -681,6 +762,20 @@ private suspend fun loadPrint(context: Context, link: String, limit: Int, face: 
             requireNotNull(source.copy(Bitmap.Config.ARGB_8888,false))
         }
         val origin = (result as SuccessResult).dataSource
+        val key = result.diskCacheKey
+        if (trace!=null && remote && key!=null) withContext(Dispatchers.IO) {
+            // Read bounds only from Coil's local copy. Never fetch an extra
+            // full-size original just to populate the diagnostic panel.
+            try {
+                loader.diskCache?.openSnapshot(key)?.use { entry ->
+                    val bounds=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    android.graphics.BitmapFactory.decodeFile(entry.data.toFile().path,bounds)
+                    if (bounds.outWidth>0) trace.note("Arquivo · $face",
+                        "${bounds.outWidth} × ${bounds.outHeight} px · variante recebida")
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_:Exception) { /* Eviction during inspection has no effect on the decoded image. */ }
+        }
         val state = when (origin) {
             coil.decode.DataSource.NETWORK -> "MISS"
             else -> if (remote) "HIT_POS" else "local / cache"

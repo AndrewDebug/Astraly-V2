@@ -6,7 +6,6 @@ import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Scale
 import android.graphics.drawable.BitmapDrawable
@@ -59,7 +58,7 @@ internal fun digitalPrint(record: DiscRecord, edition: DiscEdition?, form: CaseG
     val print = cover?.takeUnless { it.isRecycled }
     if (face=="Front" && print!=null) return print
     val output = jacket.composePrint(layout,record,null,limit)
-    if (face!="Medium" && face!="Booklet" && face!="Front") return output
+    if (face!="Medium" && face!="Booklet" && face!="Front" && face!="Liner") return output
     val c = Canvas(output)
     val w = output.width.toFloat()
     val h = output.height.toFloat()
@@ -122,13 +121,18 @@ internal fun PrintLayout.project(t: Trim, w: Int, h: Int, iw: Int, ih: Int): Flo
     val b = abs(sin(r)).toFloat()
     val width = if (t.spine) h else w
     val height = if (t.spine) w else h
-    return max((width*a+height*b)/iw,(height*a+width*b)/ih)*zoom
+    val region = crop ?: return max((width*a+height*b)/iw,(height*a+width*b)/ih)*zoom
+    val u = iw*region.width
+    val v = ih*region.height
+    return min(width/(a*u+b*v),height/(b*u+a*v))*zoom
 }
 
 internal suspend fun printPhoto(context: Context, uri: String, size: Int): Bitmap? = withContext(Dispatchers.IO) {
+    if (uri.startsWith("https://coverartarchive.org/"))
+        return@withContext loadPrint(context,uri,size,Panel.FRONT,null,false,kotlinx.coroutines.sync.Semaphore(1)) {}
     val request = ImageRequest.Builder(context).data(uri).size(size).scale(Scale.FIT)
         .allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
-    (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+    (printLoader(context,uri).execute(request).drawable as? BitmapDrawable)?.bitmap
 }
 
 // The template, GL proof and saved JPEG all use the same matrix and text layout.
@@ -155,7 +159,11 @@ internal fun Jacket.composePrint(piece: PrintLayout, record: DiscRecord, photo: 
         c.save()
         c.translate(width*(.5f+piece.x),height*(.5f+piece.y))
         c.rotate(piece.turn); c.scale(s,s)
-        c.drawBitmap(photo,-photo.width*.5f,-photo.height*.5f,paint)
+        val region = piece.crop ?: PrintCrop()
+        val dx = photo.width*region.width*.5f
+        val dy = photo.height*region.height*.5f
+        c.clipRect(-dx,-dy,dx,dy)
+        c.drawBitmap(photo,-dx-region.left*photo.width,-dy-region.top*photo.height,paint)
         c.restore()
         c.drawColor(Color.argb((piece.shade*255).roundToInt(),0,0,0))
     }

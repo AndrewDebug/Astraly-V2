@@ -34,6 +34,9 @@ import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import kotlinx.coroutines.isActive
 
+internal fun DiscEdition?.hasDvd() = this!=null && (pressing.format.contains("DVD",true) ||
+    archive.media.any { it.format.contains("DVD",true) })
+
 internal fun DiscEdition?.scan(face: String) = this?.archive?.scans?.firstOrNull { face in it.faces }
 internal val Digi = CaseGeometry(139f, 125f, 8f, 3f)
 internal val BoxSet = CaseGeometry(145f, 132f, 30f, 6f)
@@ -65,7 +68,10 @@ internal fun Sleeve(record: DiscRecord, edition: DiscEdition?, modifier: Modifie
     Jewel(modifier, face?.box?.let(::caseForm) ?: edition.geometry(LocalDesign.current.disc.box)) { bounds ->
         when {
             interior -> Box(bounds.background(Color(0xffE0DAC9)))
-            face != null -> ScanArt(face, bounds)
+            face != null -> FlatPrint(face,if (reverse) "Back" else "Front",if (reverse) Panel.BACK else Panel.FRONT,bounds) {
+                if (reverse || record.cover==null) PaperStock(bounds,record)
+                else Cover(record.cover, bounds, record.coverTrack, RectangleShape)
+            }
             reverse || record.cover==null -> PaperStock(bounds,record)
             else -> Cover(record.cover, bounds, record.coverTrack, RectangleShape)
         }
@@ -119,6 +125,24 @@ internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
     }
 }
 
+// Keep the lightweight view subject to the same surface validation as EGL.
+// The original remains available, untrimmed, in ScanViewer.
+@Composable
+internal fun FlatPrint(scan: PrintScan?, role: String, panel: Panel, modifier: Modifier,
+    fallback: @Composable () -> Unit) {
+    val context=LocalContext.current
+    val bitmap by key(scan,role) {
+        produceState<android.graphics.Bitmap?>(null) {
+            if (scan!=null && role in scan.roles()) {
+                value=preparedScan(context,scan,role,panel,640,null,false,kotlinx.coroutines.sync.Semaphore(1))?.first
+            }
+        }
+    }
+    val image=bitmap
+    if (image==null) fallback()
+    else Image(image.asImageBitmap(),scan?.label(),modifier,contentScale=ContentScale.Fit)
+}
+
 // Keep the label and hub in object space. The reflected light stays in room space.
 @Composable
 internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modifier, moving: Boolean = false,
@@ -149,16 +173,18 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
             if (style.wear > 0) for (i in 1..style.wear * 3)
                 drawArc(Color.White.copy(.25f), i * 53f, 21f, false, center - Offset(r,r) * (.6f + i * .05f),
                     Size(r,r) * (1.2f + i * .1f), style = Stroke(.9f))
-            drawCircle(Color(0xffC7CBD2).copy(.85f), r * .22f)
-            drawCircle(Color.White, r * .182f, style = Stroke(r * .013f))
-            drawCircle(Color(0xff0F1218), r * .108f)
+            drawCircle(Color(0xff888A8B).copy(.34f), r * .22f)
+            drawCircle(Color.White.copy(.23f), r * .182f, style = Stroke(r * .007f))
+            drawCircle(Color(0xff0F1218), r * .124f)
         }
     }, Alignment.Center) {
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = spin.value }, Alignment.Center) {
             Foil(Modifier.fillMaxSize())
             if (!dataSide) {
                 when {
-                    scan != null -> ScanArt(scan, Modifier.fillMaxSize(.97f).clip(CircleShape))
+                    scan != null -> FlatPrint(scan,"Medium",Panel.LABEL,Modifier.fillMaxSize(.99f).clip(CircleShape)) {
+                        if (record!=null) DigitalImage(record,edition,JewelBox,"Medium",0,Modifier.fillMaxSize(.97f))
+                    }
                     disc?.image != null -> AsyncImage(disc.image, record.title, Modifier.fillMaxSize(.91f)
                         .clip(CircleShape), contentScale = ContentScale.Crop)
                     record!=null -> DigitalImage(record,edition,JewelBox,"Medium",0,Modifier.fillMaxSize(.97f))
