@@ -52,12 +52,15 @@ jobs:
               missing=1
             fi
           done
-          if [[ ! "$ASTRALY_CERT_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
-            echo "::error::Set the Actions variable ASTRALY_CERT_SHA256 to the certificate digest (64 hex digits, no colons)."
+          # Normalize the public pin once, before both certificate checks.
+          export LC_ALL=C
+          pin=$(printf '%s' "$ASTRALY_CERT_SHA256" | tr -d '[:space:]:-' | tr 'A-F' 'a-f')
+          if [[ ! "$pin" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::ASTRALY_CERT_SHA256 must contain exactly 64 hex digits."
             missing=1
           fi
           if (( missing )); then exit 1; fi
-          echo "ASTRALY_CERT_SHA256=$ASTRALY_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "EXPECTED_CERT_SHA256=$pin" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -117,7 +120,7 @@ jobs:
               echo "::error::Unable to read the signing certificate."
               exit 1
             }
-          if [[ "$digest" != "${ASTRALY_CERT_SHA256,,}" ]]; then
+          if [[ "$digest" != "$EXPECTED_CERT_SHA256" ]]; then
             echo "::error::Signing certificate differs from the pinned fingerprint."
             exit 1
           fi
@@ -141,16 +144,29 @@ jobs:
           set -euo pipefail
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)
           apk=app/build/outputs/apk/release/app-release.apk
-          report=$("$tools/apksigner" verify --min-sdk-version 26 --verbose --print-certs "$apk")
-          digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$report")
-          if [[ "$digest" != "${ASTRALY_CERT_SHA256,,}" ]]; then
-            echo "::error::Unexpected APK signer. Blocking upload."
-            exit 1
-          fi
+          # Build Tools 37 changed the signer labels. Hash the actual X.509
+          # certificate(s) from the verified APK, independent of those labels.
+          python3 - "$tools/apksigner" "$apk" <<'PY'
+          import hashlib, os, re, ssl, subprocess, sys
+
+          report = subprocess.check_output([
+              sys.argv[1], "verify", "--min-sdk-version", "26", "--verbose",
+              "--print-certs-pem", sys.argv[2]
+          ], text=True)
+          blocks = re.findall(r"^-----BEGIN CERTIFICATE-----$.*?^-----END CERTIFICATE-----$",
+                              report, re.MULTILINE | re.DOTALL)
+          if not blocks or re.findall(r"^Number of signers: (\d+)$", report, re.MULTILINE) != ["1"]:
+              sys.exit("::error::Expected one verified APK signer and its certificate. Blocking upload.")
+          # A certificate may be repeated across signature schemes. Reject
+          # every additional distinct certificate, even if one matches.
+          digests = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() for pem in blocks}
+          if digests != {os.environ["EXPECTED_CERT_SHA256"]}:
+              sys.exit("::error::Unexpected APK signer. Blocking upload.")
+          print("Signing certificate SHA-256:", digests.pop())
+          PY
           info=$("$tools/aapt2" dump badging "$apk")
           grep -F "package: name='com.andrewdebug.astraly' versionCode='$EXPECTED_CODE' versionName='0.0.6'" <<< "$info"
           grep -Ex "(minSdkVersion|sdkVersion):'26'" <<< "$info"
-          echo "Signing certificate SHA-256: $digest"
           echo "Commit: $GITHUB_SHA"
           sha256sum "$apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
