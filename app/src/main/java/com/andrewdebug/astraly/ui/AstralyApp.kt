@@ -237,11 +237,14 @@ private fun AppNavigation(model: MusicViewModel) {
         Scaffold(
             containerColor = if (blackPlayer) Color.Black else MaterialTheme.colorScheme.background,
             snackbarHost = {
-                SnackbarHost(snackbar) { data ->
-                    if (identity == Identity.NEBULA) Snackbar(data)
-                    else Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        .background(MaterialTheme.colorScheme.background, MaterialTheme.shapes.medium).housing().padding(12.dp)) {
-                        Text(data.visuals.message, style = MaterialTheme.typography.labelLarge)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (state.external) ConnectNotice(model.playback)
+                    SnackbarHost(snackbar) { data ->
+                        if (identity == Identity.NEBULA) Snackbar(data)
+                        else Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            .background(MaterialTheme.colorScheme.background, MaterialTheme.shapes.medium).housing().padding(12.dp)) {
+                            Text(data.visuals.message, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             },
@@ -436,7 +439,6 @@ private fun AppNavigation(model: MusicViewModel) {
             }
         }
         discs?.let { DiscHost(it) }
-        if (state.external) ConnectFallback(model.playback)
     }
 }
 

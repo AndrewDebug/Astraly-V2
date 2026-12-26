@@ -27,6 +27,18 @@ internal fun String.editionTag() = trim().removePrefix(canonicalTitle()).mediaKe
     .replace(Regex("""[^\p{L}\p{N}]+""")," ").trim().replace("remastered","remaster")
     .replace(Regex("""\bofficial (?:audio|(?:music )?video)\b"""),"").trim()
 
+// Playback evidence only. Keep catalogue resolution, physical editions
+// and the lookup of transport IDs on their stricter matching rules.
+private val remasterYear = Regex("""\b(?:19|20)\d{2}\b""")
+private fun String.playbackKey() = mediaKey().replace("…","...").replace(" - ", "-")
+private fun compatibleEdition(left: String, right: String): Boolean {
+    if (left == right || left.isEmpty() || right.isEmpty()) return true
+    if ("remaster" !in left || "remaster" !in right) return false
+    val a = remasterYear.find(left)?.value
+    val b = remasterYear.find(right)?.value
+    return a == null || b == null || a == b
+}
+
 internal enum class Subject { TRACK, ALBUM, ARTIST }
 
 // IDs are scoped. The synthetic connect: key is for the UI and local lyric
@@ -46,6 +58,51 @@ internal data class MediaIdentity(
     val label get() = if (kind == Subject.ARTIST) title else "$title · $artist"
     val query get() = if (kind == Subject.ARTIST) artist else "$title $artist".trim()
     val valid get() = title.isNotBlank() && primary.isNotBlank()
+
+    // Missing fields, new artwork and edition suffixes are not track changes.
+    fun differentContent(actual: MediaIdentity): Boolean {
+        if (!valid || !actual.valid) return false
+        return when (kind) {
+            Subject.ARTIST -> primary.creditKey() != actual.primary.creditKey()
+            Subject.ALBUM -> actual.album?.canonicalTitle()?.playbackKey()?.let { it != canonical.playbackKey() } == true
+            Subject.TRACK -> canonical.playbackKey() != actual.canonical.playbackKey() ||
+                primary.creditKey() != actual.primary.creditKey()
+        }
+    }
+
+    fun confirmsPlayback(actual: MediaIdentity): Boolean {
+        if (!valid || !actual.valid || actual.kind != Subject.TRACK) return false
+        val credit = primary.creditKey()
+        if (credit.isBlank()) return false
+        if (kind == Subject.ARTIST) return credit == actual.primary.creditKey()
+        if (kind == Subject.ALBUM) {
+            val release = actual.album ?: return false
+            return credit == (actual.albumArtist ?: actual.primary).creditKey() &&
+                canonical.playbackKey() == release.canonicalTitle().playbackKey() &&
+                compatibleEdition(variant,release.editionTag())
+        }
+
+        // Only compare provider IDs within their own namespace. A strong ID
+        // can explain missing context, never a conflicting title or artist.
+        val sameProvider = provider != null && provider == actual.provider
+        val compareIds = sameProvider && externalId != null && actual.externalId != null
+        val compareIsrc = isrc != null && actual.isrc != null
+        if (compareIsrc && isrc != actual.isrc) return false
+        if (compareIds && externalId != actual.externalId && !compareIsrc) return false
+        if (credit != actual.primary.creditKey() || canonical.playbackKey() != actual.canonical.playbackKey() ||
+            !compatibleEdition(variant,actual.variant)) return false
+        val difference = if (duration != null && actual.duration != null) abs(duration - actual.duration) else null
+        if (difference != null && difference > 4000L) return false
+        val sameId = compareIds || compareIsrc
+        val sameAlbum = album != null && actual.album != null &&
+            album.canonicalTitle().playbackKey() == actual.album.canonicalTitle().playbackKey() &&
+            compatibleEdition(album.editionTag(),actual.album.editionTag())
+        if (!sameId && album != null && actual.album != null && !sameAlbum) return false
+        if (guests.isNotEmpty() && actual.guests.isNotEmpty() &&
+            guests.map { it.creditKey() }.toSet() != actual.guests.map { it.creditKey() }.toSet()) return false
+        return guests.isEmpty() == actual.guests.isEmpty() || difference != null || sameId || sameAlbum
+    }
+
     fun matches(actual: MediaIdentity): Boolean {
         if (!valid || !actual.valid) return false
         if (kind == Subject.ARTIST) return primary.creditKey() == actual.primary.creditKey()

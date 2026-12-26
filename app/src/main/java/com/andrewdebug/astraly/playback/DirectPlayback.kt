@@ -26,12 +26,31 @@ internal enum class DirectMethod(val label: String, val action: Long) {
     URI("URI oficial",State.ACTION_PLAY_FROM_URI)
 }
 
+internal enum class Confirmation { IDLE, WAITING, OPTIONS, LISTENING, CONFIRMED, ENDED }
+
 internal data class DirectReport(
+    val requestId: Long = 0L, val phase: Confirmation = Confirmation.IDLE,
     val requested: String? = null, val confirmed: String? = null,
     val method: String? = null, val origin: String? = null,
     val reason: String? = null, val elapsed: Long? = null, val fallback: String? = null,
-    val pending: Boolean = false, val offer: Boolean = false
-)
+) {
+    val pending get() = phase == Confirmation.WAITING
+    val offer get() = phase == Confirmation.OPTIONS
+}
+
+private const val WAIT_MS = 12_000L
+private const val NOTICE_MS = 15_000L
+private const val LATE_MS = 60_000L
+
+// Main-thread owned. Only the selected session can settle this attempt.
+// A user-initiated handoff may start a new session in that same package.
+private data class Attempt(
+    val id: Long, val target: MediaIdentity, val token: MediaSession.Token?,
+    val initial: MediaIdentity?, val expected: MediaIdentity, val uri: Uri?,
+    val started: Long = SystemClock.elapsedRealtime()
+) {
+    val elapsed get() = SystemClock.elapsedRealtime() - started
+}
 
 private data class Reference(val identity: MediaIdentity, val uri: Uri?, val origin: String)
 private data class Handoff(val label: String, val intent: Intent)
@@ -71,36 +90,37 @@ internal class DirectPlayback(
     val hasId get() = current?.identity?.externalId != null
     val hasUri get() = current?.uri != null
     private var queue = emptyList<Reference>()
-    private var request: MediaIdentity? = null
-    val lastTarget get() = request
+    private var sequence = 0L
+    private var active: Attempt? = null
     private var handoff: Handoff? = null
     private var job: Job? = null
-    private var started = 0L
-    private var handedOff = false
     private var pkg = ""
-    private var initial: MediaIdentity? = null
-    private var initialPlaying = false
-    private var state = State.STATE_NONE
-    private val elapsed get() = SystemClock.elapsedRealtime() - started
+
+    private fun clear() {
+        job?.cancel()
+        job = null
+        active = null
+        handoff = null
+    }
+
+    private fun end(reason: String) {
+        val attempt = active ?: return
+        clear()
+        _report.value = _report.value.copy(phase=Confirmation.ENDED,reason=reason,elapsed=attempt.elapsed,fallback=null)
+    }
 
     fun detach(source: String?, background: Boolean) {
-        if (!handedOff || source != pkg || !background) job?.cancel()
         current = null
         queue = emptyList()
-        if (!handedOff || !background) initial = null
-        state = State.STATE_NONE
-        handoff = null
-        if (source != pkg || (!background && handedOff)) {
+        if (source != pkg) {
+            clear()
             _report.value = DirectReport()
-            request = null
-            handedOff = false
-        } else if (!background || !handedOff) {
-            if (_report.value.pending) _report.value = _report.value.copy(
-                reason="Sessão interrompida",elapsed=elapsed,pending=false)
-            request = null
-            handedOff = false
+        } else if (!background) {
+            end("Sessão interrompida")
+        } else if (active != null) {
+            // Never restore a notice after navigation to another application.
+            listenOnly("Aguardando retorno da sessão")
         }
-        _report.value = _report.value.copy(offer=false)
     }
 
     fun metadata(track: Track?, data: MediaMetadata?, session: RemoteSession) {
@@ -145,99 +165,139 @@ internal class DirectPlayback(
         return Reference(target.copy(provider=pkg,externalId=id),uri,"Correspondência confirmada")
     }
 
-    fun observe(mode: Int) {
-        state = mode
-        val target = request ?: return
-        val result = current ?: return
-        if (!_report.value.pending || state != State.STATE_PLAYING || result.identity.provider != pkg) return
-        if (handedOff && elapsed > 90_000L) {
-            _report.value = _report.value.copy(pending=false,reason="Retorno fora do prazo",elapsed=elapsed)
+    fun observe(controller: MediaController, mode: Int) {
+        val attempt = active ?: return
+        if (controller.packageName != pkg || attempt.token != null && controller.sessionToken != attempt.token) {
+            end("Sessão alterada")
             return
         }
-        if (initialPlaying && initial == result.identity || !target.matches(result.identity)) return
-        job?.cancel()
+        if (attempt.elapsed >= LATE_MS) return end("Prazo de confirmação encerrado")
+        val result = current ?: return
+        if (mode != State.STATE_PLAYING || result.identity.provider != pkg) return
+
+        if (attempt.expected.confirmsPlayback(result.identity)) {
+            confirm(attempt,result)
+        } else if (attempt.initial?.differentContent(result.identity) == true &&
+            attempt.target.differentContent(result.identity)) {
+            // An intervening track invalidates the notice and all its actions.
+            // During a rapid A -> B selection the callback for A can arrive
+            // first. Keep only the bounded listener for B in that case.
+            if (_report.value.pending) listenOnly("A sessão mudou de faixa")
+            else if (_report.value.offer) end("A sessão mudou de faixa")
+        }
+    }
+
+    private fun confirm(attempt: Attempt, result: Reference) {
+        val target = attempt.target
+        clear()
         if (pkg == ExternalPlaybackBridge.TIDAL && target.kind == Subject.TRACK && target.nativeId != null &&
-            target.duration != null && result.identity.duration != null && target.album != null) {
-            // Persist only numeric IDs actually reported for a confirmed match.
-            // Do not persist arbitrary session strings, access tokens or URIs with parameters.
+            target.duration != null && result.identity.duration != null && target.album != null &&
+            target.matches(result.identity)) {
+            // A tolerant playback match must never teach the transport a
+            // permanent ID for another edition.
             val key = key(target)
             val numeric = result.identity.externalId?.takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }
             links.edit().putString("id:$key",numeric).putString("uri:$key",result.uri?.toString()).apply()
         }
-        _report.value = _report.value.copy(confirmed=result.identity.label,elapsed=elapsed,
-            reason="Reprodução correspondente observada",pending=false,offer=false)
-        handedOff = false
+        _report.value = _report.value.copy(confirmed=result.identity.label,elapsed=attempt.elapsed,
+            reason="Reprodução correspondente observada",phase=Confirmation.CONFIRMED,fallback=null)
     }
 
     fun start(source: String, controller: MediaController?, target: MediaIdentity,
               test: DirectMethod? = null, userLink: String? = null) {
         if (!authorized(source,controller)) return
-        if (target == request && _report.value.pending && test == null && userLink == null) return
-        job?.cancel()
+        val prior = active
+        if (test == null && userLink == null && prior != null && prior.target == target && source == pkg &&
+            prior.token == controller?.sessionToken && _report.value.pending) return
+        clear()
         pkg = source
-        request = target
-        started = SystemClock.elapsedRealtime()
-        initial = current?.identity
-        initialPlaying = state == State.STATE_PLAYING
-        handedOff = false
-        handoff = null
         val ref = reference(target)
         val id = ref?.identity?.externalId
         val uri = if (userLink != null && source == ExternalPlaybackBridge.TIDAL) tidalLink(userLink,target.kind) else ref?.uri
-        _report.value = DirectReport(requested=target.label,origin=when {
+        val requestId = ++sequence
+        _report.value = DirectReport(requestId=requestId,requested=target.label,origin=when {
             userLink != null -> "Link informado"
             ref != null -> ref.origin
             else -> "Título e artista"
         })
         if (!target.valid || userLink != null && uri == null) {
-            _report.value = _report.value.copy(reason=if (!target.valid) "Metadados insuficientes" else "Link incompatível")
+            _report.value = _report.value.copy(phase=Confirmation.ENDED,
+                reason=if (!target.valid) "Metadados insuficientes" else "Link incompatível")
             app.messages.tryEmit(_report.value.reason.orEmpty())
             return
         }
+
+        val live = try { controller?.playbackState } catch (_: RuntimeException) { null }
+        val method = DirectMethod.entries.firstOrNull { method ->
+            (test == null || test == method) && (userLink == null || method == DirectMethod.URI) &&
+                (method != DirectMethod.ID || id != null) && (method != DirectMethod.URI || uri != null) &&
+                live != null && live.actions and method.action != 0L
+        }
+        val expected = if (method == DirectMethod.ID) target.copy(provider=source,externalId=id,
+            isrc=ref?.identity?.isrc) else target
+        val attempt = Attempt(requestId,target,controller?.sessionToken,current?.identity,expected,uri)
+        active = attempt
+        val playing = current
+        if (test == null && userLink == null && target.kind == Subject.TRACK && live?.state == State.STATE_PLAYING &&
+            playing != null && playing.identity.provider == source && expected.confirmsPlayback(playing.identity)) {
+            _report.value = _report.value.copy(method="Faixa já em reprodução")
+            confirm(attempt,playing)
+            return
+        }
+        if (method == null || controller == null) {
+            val reason = if (controller == null) "Sessão indisponível" else "Método ou identificação indisponível"
+            if (test != null) end(reason) else offer(attempt,reason)
+            return
+        }
+        _report.value = _report.value.copy(method=method.label,reason="Aguardando confirmação",phase=Confirmation.WAITING)
+        try {
+            // Dispatch exactly once. A delayed callback is not evidence that
+            // the app rejected the command, so never automatically replay it.
+            val controls = controller.transportControls
+            when (method) {
+                DirectMethod.ID -> controls.playFromMediaId(requireNotNull(id),target.extras())
+                DirectMethod.SEARCH -> controls.playFromSearch(target.query,target.extras())
+                DirectMethod.URI -> controls.playFromUri(requireNotNull(uri),target.extras())
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            end("Pedido cancelado")
+            throw cancel
+        } catch (_: RuntimeException) {
+            if (test != null) end("Comando indisponível") else offer(attempt,"Comando indisponível")
+            return
+        }
+        if (active !== attempt) return
         job = app.scope.launch {
-            val methods = if (test != null) listOf(test) else DirectMethod.entries
-            for (method in methods) {
-                if (userLink != null && method != DirectMethod.URI) continue
-                val c = controller ?: break
-                if (!authorized(pkg,c)) return@launch
-                if (method == DirectMethod.ID && id == null || method == DirectMethod.URI && uri == null) continue
-                try {
-                    val live = c.playbackState ?: continue
-                    if (live.actions and method.action == 0L) continue
-                    _report.value = _report.value.copy(method=method.label,reason="Aguardando confirmação",pending=true)
-                    val controls = c.transportControls
-                    when (method) {
-                        DirectMethod.ID -> controls.playFromMediaId(requireNotNull(id),target.extras())
-                        DirectMethod.SEARCH -> controls.playFromSearch(target.query,target.extras())
-                        DirectMethod.URI -> controls.playFromUri(requireNotNull(uri),target.extras())
-                    }
-                    delay(5000)
-                    if (!_report.value.pending) return@launch
-                    if (!authorized(pkg,c)) {
-                        _report.value = _report.value.copy(pending=false,elapsed=elapsed,reason="Sessão ou acesso alterado")
-                        return@launch
-                    }
-                    // Never override an intervening track change or a slow start.
-                    if (current?.identity != initial || state != live.state || state == State.STATE_BUFFERING ||
-                        initialPlaying && initial?.let(target::matches) == true) break
-                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                  catch (_: RuntimeException) { break }
-            }
-            val reason = when {
-                controller == null -> "Sessão indisponível"
-                _report.value.method == null -> "Método ou identificação indisponível"
-                initialPlaying && initial == current?.identity -> "Sem nova confirmação da sessão"
-                current?.identity != initial -> "Faixa ou edição diferente da solicitada"
-                else -> "Reprodução não confirmada"
-            }
-            if (_report.value.origin == "Correspondência confirmada" && _report.value.method != null &&
-                target.nativeId != null && current?.identity != initial) {
-                val key = key(target)
-                links.edit().remove("id:$key").remove("uri:$key").apply()
-            }
-            handoff = fallback(target,uri.takeUnless { current?.identity != initial && ref?.origin == "Correspondência confirmada" })
-            _report.value = _report.value.copy(reason=reason,elapsed=elapsed,pending=false,
-                fallback=handoff?.label,offer=test == null)
+            delay(WAIT_MS)
+            if (active !== attempt) return@launch
+            if (!authorized(source,controller)) return@launch end("Sessão ou acesso alterado")
+            if (attempt.elapsed >= LATE_MS) return@launch end("Prazo de confirmação encerrado")
+            if (test != null) listenOnly("Sem confirmação da sessão")
+            else offer(attempt,"Sem confirmação da sessão")
+        }
+    }
+
+    private fun offer(attempt: Attempt, reason: String) {
+        if (active !== attempt) return
+        handoff = fallback(attempt.target,attempt.uri)
+        _report.value = _report.value.copy(phase=Confirmation.OPTIONS,reason=reason,
+            elapsed=attempt.elapsed,fallback=handoff?.label)
+        job = app.scope.launch {
+            delay(NOTICE_MS)
+            if (active === attempt) listenOnly(reason)
+        }
+    }
+
+    private fun listenOnly(reason: String) {
+        val attempt = active ?: return
+        if (_report.value.phase == Confirmation.LISTENING) return
+        job?.cancel()
+        handoff = null
+        _report.value = _report.value.copy(phase=Confirmation.LISTENING,reason=reason,
+            elapsed=attempt.elapsed,fallback=null)
+        job = app.scope.launch {
+            delay((LATE_MS-attempt.elapsed).coerceAtLeast(0L))
+            if (active === attempt) end("Prazo de confirmação encerrado")
         }
     }
 
@@ -256,32 +316,27 @@ internal class DirectPlayback(
         } catch (_: RuntimeException) { null }
     }
 
-    fun interrupt() {
-        if (!_report.value.pending) return
-        job?.cancel()
-        handedOff = false
-        _report.value = _report.value.copy(pending=false,elapsed=elapsed,reason="Outro comando foi solicitado")
+    fun interrupt() = end("Outro comando foi solicitado")
+
+    fun offeredTarget(requestId: Long): MediaIdentity? =
+        active?.takeIf { it.id == requestId && _report.value.offer }?.target
+
+    fun dismiss(requestId: Long) {
+        if (offeredTarget(requestId) != null) listenOnly("Aviso dispensado")
     }
 
-    fun dismiss() { _report.value = _report.value.copy(offer=false) }
-
-    fun open(source: String, controller: MediaController?) {
+    fun open(requestId: Long, source: String, controller: MediaController?) {
         val action = handoff ?: return
+        val target = offeredTarget(requestId) ?: return
         if (source != pkg || !authorized(pkg,controller)) return
-        dismiss()
         try {
             app.startActivity(action.intent)
-            handedOff = true
-            started = SystemClock.elapsedRealtime()
-            _report.value = _report.value.copy(pending=true,method=action.label,elapsed=null,
-                reason="Aplicativo aberto · reprodução não confirmada")
-            job = app.scope.launch {
-                delay(15_000)
-                if (_report.value.pending) _report.value = _report.value.copy(pending=false,
-                    elapsed=elapsed,reason="Sem confirmação da sessão")
-            }
+            clear()
+            active = Attempt(++sequence,target,null,current?.identity,target,null)
+            _report.value = _report.value.copy(requestId=sequence,method=action.label,phase=Confirmation.IDLE,fallback=null)
+            listenOnly("Aplicativo aberto · aguardando a sessão")
         } catch (_: RuntimeException) {
-            _report.value = _report.value.copy(reason="Não foi possível abrir o aplicativo")
+            end("Não foi possível abrir o aplicativo")
             app.messages.tryEmit("Não foi possível abrir o aplicativo selecionado.")
         }
     }

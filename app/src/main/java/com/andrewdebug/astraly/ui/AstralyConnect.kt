@@ -231,25 +231,49 @@ internal fun ExternalQueue(player: PlaybackRouter, state: PlaybackState, session
 }
 
 @Composable
-internal fun ConnectFallback(player: PlaybackRouter) {
+internal fun ConnectNotice(player: PlaybackRouter) {
     val bridge = player.connect
     val result by bridge.direct.report.collectAsStateWithLifecycle()
+    if (!result.pending && !result.offer) return
     val source by bridge.status.collectAsStateWithLifecycle()
-    if (!result.offer) return
-    var link by remember(result.requested) { mutableStateOf("") }
-    val dismiss = bridge.direct::dismiss
-    AlertDialog(onDismissRequest=dismiss,title={ Text("Reprodução não confirmada") },text={
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text(result.requested.orEmpty(),maxLines=3,overflow=TextOverflow.Ellipsis)
-            Text(if (result.fallback == null) "Não foi possível abrir ${source.label}. Escolha a música no aplicativo."
-                else "Você pode continuar em ${source.label}. Talvez seja necessário escolher a música e tocar em Play.")
-            if (source.selected == ExternalPlaybackBridge.TIDAL) {
-                OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
-                    label={ Text("Link oficial do TIDAL") },modifier=Modifier.fillMaxWidth())
-                if (link.isNotEmpty()) TextButton({ bridge.tryLink(link) }) { Text("Usar link do conteúdo") }
+    val id = result.requestId
+    var expanded by remember(id) { mutableStateOf(false) }
+    var link by remember(id) { mutableStateOf("") }
+    Surface(
+        modifier = Modifier.padding(horizontal=12.dp,vertical=6.dp).widthIn(max=440.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 2.dp
+    ) {
+        if (result.pending) {
+            Row(Modifier.padding(horizontal=16.dp,vertical=9.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=1.5.dp)
+                Text("Aguardando ${source.label}…",style=MaterialTheme.typography.labelMedium,
+                    maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+        } else {
+            Column(Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Sem confirmação de ${source.label}",Modifier.weight(1f),
+                        style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    TextButton({ expanded = !expanded }) { Text(if (expanded) "Recolher" else "Opções") }
+                    IconButton({ bridge.direct.dismiss(id) }) { Icon(Icons.Rounded.Close,"Dispensar") }
+                }
+                if (expanded) {
+                    Text(result.requested.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis,
+                        style=MaterialTheme.typography.labelMedium)
+                    val action = result.fallback
+                    if (action != null) TextButton({ bridge.openFallback(id) }) { Text(action) }
+                    else Text("Escolha a música no aplicativo.",style=MaterialTheme.typography.bodySmall)
+                    if (source.selected == ExternalPlaybackBridge.TIDAL) {
+                        OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
+                            label={ Text("Link oficial do TIDAL") },modifier=Modifier.fillMaxWidth())
+                        if (link.isNotEmpty()) TextButton({ bridge.tryLink(id,link) }) { Text("Usar link do conteúdo") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
             }
         }
-    }, confirmButton={
-        result.fallback?.let { action -> TextButton(bridge::openFallback) { Text(action) } }
-    },dismissButton={ TextButton(dismiss) { Text("Fechar") } })
+    }
 }

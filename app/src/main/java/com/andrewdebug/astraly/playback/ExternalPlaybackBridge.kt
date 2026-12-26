@@ -128,8 +128,12 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         }
         direct.start(pkg,current,target,test,link)
     }
-    fun tryLink(link: String) { direct.lastTarget?.let { request(it,link=link) } }
-    fun openFallback() { selected?.let { direct.open(it,current) } }
+    fun tryLink(requestId: Long, link: String) {
+        direct.offeredTarget(requestId)?.let { request(it,link=link) }
+    }
+    fun openFallback(requestId: Long) {
+        selected?.let { direct.open(requestId,it,current) }
+    }
 
     fun image(key: String) = art?.takeIf { it.first == key }?.second
 
@@ -428,7 +432,9 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             failed=mode == PlatformState.STATE_ERROR,duration=duration,hasNext=actions.next,
             shuffle=(shuffleMode ?: 0)>0,repeat=repeatMode ?: 0,remote=metadata)
         clock.value = SessionClock(position,stamp,speed,moving,duration)
-        direct.observe(if (staleStamp == null) mode ?: PlatformState.STATE_NONE else PlatformState.STATE_NONE)
+        // Position timestamps and metadata often arrive separately. An old
+        // position suppresses clock extrapolation, not a real PLAYING state.
+        direct.observe(c, mode ?: PlatformState.STATE_NONE)
         reconcileWhilePlaying(c,moving)
     }
 
