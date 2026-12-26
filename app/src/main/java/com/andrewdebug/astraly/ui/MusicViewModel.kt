@@ -169,6 +169,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val discShelf = combine(vault, library, albums) { items, library, albums ->
         virtualShelf(items, library, albums)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<DiscRecord>())
+    internal suspend fun updatePressing(block: DiscVault.() -> DiscVault) {
+        val owner = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        try {
+            cabinet.change { if (owner?.isActive == false) this else block() }
+        } catch (_: IOException) {
+            messages.tryEmit("Não foi possível guardar a edição física.")
+        }
+    }
     internal fun collectDisc(block: DiscVault.() -> DiscVault) = save { cabinet.change(block) }
     internal suspend fun storeJacket(record: DiscRecord, jacket: com.andrewdebug.astraly.data.Jacket): List<String> {
         var previous = emptyList<String>()
@@ -191,6 +199,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     var audioBytes by mutableStateOf(0L)
         private set
     internal val metadata = app.metadata
+    internal val resolver = CatalogResolver(app)
     private var pages: MusicCatalog.SearchPages? = null
     private var searchJob: Job? = null
 

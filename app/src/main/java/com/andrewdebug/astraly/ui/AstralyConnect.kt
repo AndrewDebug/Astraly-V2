@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.playback.*
+import com.andrewdebug.astraly.data.identity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -114,6 +115,7 @@ private fun SourceRow(label: String, subtitle: String, selected: Boolean, choose
 
 @Composable
 private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: PlaybackState) {
+    val direct by player.connect.direct.report.collectAsStateWithLifecycle()
     val clock by player.connect.clock.collectAsStateWithLifecycle()
     val estimated by produceState(clock.estimate(),clock) {
         value=clock.estimate()
@@ -154,10 +156,35 @@ private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: 
                     "anterior".takeIf { previous },"próxima".takeIf { next },"seleção".takeIf { queue },
                     "aleatório".takeIf { shuffle },"repetição".takeIf { repeat }).joinToString().ifEmpty { "—" })
                 add("Busca na faixa · ${yes(seek)}")
+                add("ACTION_PLAY_FROM_SEARCH · ${yes(this.direct and PlatformState.ACTION_PLAY_FROM_SEARCH != 0L)}")
+                add("ACTION_PLAY_FROM_MEDIA_ID · ${yes(this.direct and PlatformState.ACTION_PLAY_FROM_MEDIA_ID != 0L)}")
+                add("ACTION_PLAY_FROM_URI · ${yes(this.direct and PlatformState.ACTION_PLAY_FROM_URI != 0L)}")
+                add("ID da faixa · ${yes(hasId)} · link oficial · ${yes(hasUri)}")
             }
         }
     }
     Text(report.joinToString("\n"),style=MaterialTheme.typography.bodySmall)
+    if (session == null) return
+    if (direct.requested != null) {
+        Text(listOf("Pedido · ${direct.requested}", "Confirmado · ${direct.confirmed ?: "—"}",
+            "Método · ${direct.method ?: "—"}", "Identificação · ${direct.origin ?: "—"}",
+            "Resposta · ${ms(direct.elapsed)}", "Alternativa · ${direct.fallback ?: "—"}",
+            direct.reason.orEmpty()).joinToString("\n"),style=MaterialTheme.typography.bodySmall)
+    }
+    if (track != null) {
+        Text("Testar reprodução da faixa atual",style=MaterialTheme.typography.titleSmall)
+        Text("O teste envia um comando real e pode reiniciar a faixa. Uma sessão já em reprodução pode não confirmar a mudança.",
+            style=MaterialTheme.typography.bodySmall)
+        DirectMethod.entries.forEach { method ->
+            val supported = session.actions.direct and method.action != 0L && when (method) {
+                DirectMethod.ID -> session.actions.hasId
+                DirectMethod.URI -> session.actions.hasUri
+                DirectMethod.SEARCH -> true
+            }
+            TextButton({ player.connect.request(track.identity(),method) },
+                enabled=supported && !direct.pending && track.identity().valid) { Text("Testar · ${method.label}") }
+        }
+    }
 }
 
 @Composable
@@ -193,4 +220,28 @@ internal fun ExternalQueue(player: PlaybackRouter, state: PlaybackState, session
             }
         }
     }
+}
+
+@Composable
+internal fun ConnectFallback(player: PlaybackRouter) {
+    val bridge = player.connect
+    val result by bridge.direct.report.collectAsStateWithLifecycle()
+    val source by bridge.status.collectAsStateWithLifecycle()
+    if (!result.offer) return
+    var link by remember(result.requested) { mutableStateOf("") }
+    val dismiss = bridge.direct::dismiss
+    AlertDialog(onDismissRequest=dismiss,title={ Text("Reprodução não confirmada") },text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text(result.requested.orEmpty(),maxLines=3,overflow=TextOverflow.Ellipsis)
+            Text(if (result.fallback == null) "Não foi possível abrir ${source.label}. Escolha a música no aplicativo."
+                else "Você pode continuar em ${source.label}. Talvez seja necessário escolher a música e tocar em Play.")
+            if (source.selected == ExternalPlaybackBridge.TIDAL) {
+                OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
+                    label={ Text("Link oficial do TIDAL") },modifier=Modifier.fillMaxWidth())
+                if (link.isNotEmpty()) TextButton({ bridge.tryLink(link) }) { Text("Usar link do conteúdo") }
+            }
+        }
+    }, confirmButton={
+        result.fallback?.let { action -> TextButton(bridge::openFallback) { Text(action) } }
+    },dismissButton={ TextButton(dismiss) { Text("Fechar") } })
 }

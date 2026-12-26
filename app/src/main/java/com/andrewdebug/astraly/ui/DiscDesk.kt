@@ -79,7 +79,15 @@ internal class DiscDesk(val model: MusicViewModel) {
         if (start !in record.songs.indices) return
         val audio = model.playback
         if (audio.external) {
-            audio.resumeExternal(record.songs[start])
+            val edition = model.vault.value.edition(record.key)
+            val song = record.songs[start]
+            returnedKey = null
+            when {
+                journey && (record.ordered || record.fromSession && song.album != null) ->
+                    audio.request(record.identity(edition))
+                record.fromSession && audio.state.value.current?.id == song.id -> audio.resumeExternal(song)
+                else -> audio.playNow(song)
+            }
             return
         }
         if (record.songs.any { it.id.startsWith("connect:") }) return
@@ -134,7 +142,9 @@ internal fun DiscHost(desk: DiscDesk) {
     val song = state.current
     val playing = remember(song, shelf, desk.mounted, state.remote?.albumArtist) { song?.let { desk.playing(it, shelf) } }
     val externalVisit = visit.record?.fromSession == true
-    val follow = (externalVisit && state.external && visit.page in listOf(DiscPage.DECK, DiscPage.BOX, DiscPage.BOOK) &&
+    val deckMatches = visit.page == DiscPage.DECK && state.external && song != null &&
+        visit.record?.identity()?.matches(song.identity().copy(albumArtist=state.remote?.albumArtist)) == true
+    val follow = deckMatches || (externalVisit && state.external && visit.page in listOf(DiscPage.DECK, DiscPage.BOX, DiscPage.BOOK) &&
         visit.preview == null) || visit.page in listOf(DiscPage.DISPLAY, DiscPage.ROOM, DiscPage.LYRICS, DiscPage.LAB)
     val record = if (follow) playing else visit.record?.let { initial ->
         shelf.firstOrNull { it.key == initial.key && (!initial.ordered || it.ordered) } ?: initial
@@ -259,7 +269,8 @@ internal fun DiscTracks(desk: DiscDesk, record: DiscRecord) {
     Column {
         record.songs.forEachIndexed { index, track ->
             key(index, track.id) {
-                val canPlay = if (state.external) track.id == song?.id && !state.playing && state.remote?.actions?.play == true
+                val canPlay = if (state.external) !record.fromSession ||
+                    track.id == song?.id && !state.playing && state.remote?.actions?.play == true
                     else !record.fromSession
                 Row(Modifier.fillMaxWidth().clickable(enabled = canPlay) { desk.play(record, index) }.heightIn(min = 52.dp),
                     Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {

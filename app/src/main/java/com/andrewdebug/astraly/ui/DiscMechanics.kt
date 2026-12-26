@@ -293,7 +293,7 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
         Alignment.CenterHorizontally) {
         TrayScene(record, edition, ejected, active && state.advancing, Modifier.widthIn(max = 420.dp).fillMaxWidth(),onKey = { k ->
             tick()
-            if (!active) desk.play(record) else when(k) { -1 -> audio.previous(); 1 -> audio.next(); else -> audio.toggle() }
+            if (!active) desk.play(record,journey=state.external) else when(k) { -1 -> audio.previous(); 1 -> audio.next(); else -> audio.toggle() }
         }) {
             tick()
             if (!ejected && active && state.playing) audio.pause()
@@ -318,7 +318,9 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
                 }
             }
         }
-        if (!state.external) FilledTonalButton({ desk.play(record, journey = true) }, enabled = record.songs.isNotEmpty()) {
+        if (state.external && (record.ordered || record.fromSession && record.songs.firstOrNull()?.album != null)) {
+            FilledTonalButton({ desk.play(record, journey=true) }) { Text("Ouvir álbum · ${state.remote?.via}") }
+        } else if (!state.external) FilledTonalButton({ desk.play(record, journey = true) }, enabled = record.songs.isNotEmpty()) {
             Text(if (record.ordered) "Tocar álbum em ordem" else "Tocar seleção em ordem")
         }
         var contents by rememberSaveable { mutableStateOf(false) }

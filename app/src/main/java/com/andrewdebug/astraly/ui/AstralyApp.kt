@@ -220,7 +220,9 @@ private fun AppNavigation(model: MusicViewModel) {
     val observer = if (source == null) Modifier else Modifier.nestedScroll(viewport)
         .onGloballyPositioned { viewport.topLeft = it.positionInRoot() }
     val safe = if (identity == Identity.DISC) discInsets() else WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    val discs = if (identity == Identity.DISC) remember(model) { DiscDesk(model) } else null
+    val desk = remember(model) { DiscDesk(model) }
+    val discs = desk.takeIf { identity == Identity.DISC }
+    if (state.external) SessionAlbumArt(desk, state)
     CompositionLocalProvider(
         LocalDiscDesk provides discs,
         LocalGlassOrigin provides remember(viewport) { viewport::origin },
@@ -434,6 +436,7 @@ private fun AppNavigation(model: MusicViewModel) {
             }
         }
         discs?.let { DiscHost(it) }
+        if (state.external) ConnectFallback(model.playback)
     }
 }
 

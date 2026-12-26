@@ -21,6 +21,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationManagerCompat
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.MediaIdentity
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +43,8 @@ class ConnectListener : NotificationListenerService() {
 data class RemoteActions(
     val play: Boolean = false, val pause: Boolean = false, val previous: Boolean = false,
     val next: Boolean = false, val seek: Boolean = false, val queue: Boolean = false,
-    val shuffle: Boolean = false, val repeat: Boolean = false
+    val shuffle: Boolean = false, val repeat: Boolean = false,
+    val direct: Long = 0L, val hasId: Boolean = false, val hasUri: Boolean = false
 )
 data class RemoteItem(val id: Long, val title: String?, val artist: String?)
 data class RemoteSession(
@@ -108,6 +110,27 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         emptyList(),if (enabled) "Aguardando conexão" else "Desativado",false))
     val status = _status.asStateFlow()
     val external get() = selected != null
+    val direct = DirectPlayback(app) { pkg, controller ->
+        enabled && visible && bound && pkg == selected && permitted && allowed() &&
+            current === controller && (controller == null && choices.values.none { it.packageName == pkg } ||
+                controller != null && controller.packageName == pkg && controller.sessionToken == pin)
+    }
+
+    fun request(target: MediaIdentity, test: DirectMethod? = null, link: String? = null) {
+        val pkg = selected ?: return
+        if (!permitted || !bound || !visible || !allowed()) {
+            app.messages.tryEmit("Confira o acesso às notificações no Astraly Connect.")
+            return
+        }
+        if (current == null && choices.values.any { it.packageName == pkg }) {
+            app.messages.tryEmit("Selecione a sessão no Astraly Connect.")
+            return
+        }
+        direct.start(pkg,current,target,test,link)
+    }
+    fun tryLink(link: String) { direct.lastTarget?.let { request(it,link=link) } }
+    fun openFallback() { selected?.let { direct.open(it,current) } }
+
     fun image(key: String) = art?.takeIf { it.first == key }?.second
 
     private fun label(pkg: String?): String {
@@ -243,6 +266,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         publish(if (_remote.value?.current == null) "Aguardando reprodução" else "Conectado")
     }
     private fun detach() {
+        direct.detach(selected,!visible || current == null && bound && permitted)
         reconcile?.cancel()
         afterSeek?.cancel()
         val old = current
@@ -302,6 +326,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
 
     private fun readQueue(items: List<MediaSession.QueueItem>?) {
+        direct.queue(items,metadata.packageName)
         metadata = metadata.copy(queue=items?.map {
             RemoteItem(it.queueId,it.description.title?.toString(),it.description.subtitle?.toString())
         })
@@ -336,6 +361,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         if (image != art?.second) art = image?.let { "connect-art:${UUID.randomUUID()}" to it }
         track = if (data == null || (title == null && artist == null && album == null && mediaId == null)) null
             else Track(key,title.orEmpty(),artist.orEmpty(),art?.first,duration,album=album)
+        direct.metadata(track,data,metadata)
     }
 
     // Android's framework transport has no shuffle/repeat setters. Only use
@@ -389,7 +415,9 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             supports(PlatformState.ACTION_SKIP_TO_PREVIOUS),supports(PlatformState.ACTION_SKIP_TO_NEXT),
             supports(PlatformState.ACTION_SEEK_TO) && duration > 0,
             supports(PlatformState.ACTION_SKIP_TO_QUEUE_ITEM),
-            shuffleMode != null,repeatMode != null
+            shuffleMode != null,repeatMode != null,
+            direct=mask and (PlatformState.ACTION_PLAY_FROM_MEDIA_ID or PlatformState.ACTION_PLAY_FROM_SEARCH or PlatformState.ACTION_PLAY_FROM_URI),
+            hasId=direct.hasId,hasUri=direct.hasUri
         )
         metadata = metadata.copy(mode=mode,speed=speed,positionKnown=position != null,actions=actions,
             activeItem=state?.activeQueueItemId?.takeUnless { it == MediaSession.QueueItem.UNKNOWN_ID.toLong() },
@@ -400,6 +428,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             failed=mode == PlatformState.STATE_ERROR,duration=duration,hasNext=actions.next,
             shuffle=(shuffleMode ?: 0)>0,repeat=repeatMode ?: 0,remote=metadata)
         clock.value = SessionClock(position,stamp,speed,moving,duration)
+        direct.observe(if (staleStamp == null) mode ?: PlatformState.STATE_NONE else PlatformState.STATE_NONE)
         reconcileWhilePlaying(c,moving)
     }
 
@@ -409,6 +438,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         val c = current ?: return
         if (!visible || !bound || !enabled || c.packageName != selected || c.sessionToken != pin) return
         if (!allowed()) { refresh(); return }
+        direct.interrupt()
         guarded {
             // Recheck immediately before dispatch. Never fall through to the
             // native engine when an app withdraws a control or ignores a seek.

@@ -207,8 +207,7 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                     Text(albumTitle ?: record.title,style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
                     Text(if(my) project?.artist ?: record.artist else record.artist,color=colors.primary)
                 }
-                val canListen = if (playback.external) record.fromSession && playback.remote?.actions?.play == true
-                    else !record.fromSession
+                val canListen = playback.external || !record.fromSession
                 if (record.songs.isNotEmpty() && canListen) FilledTonalButton({
                     tick(); desk.play(record,journey=true); desk.go(DiscPage.DECK,record)
                 }) { Icon(Icons.Rounded.PlayArrow,null); Text("Ouvir") }
@@ -497,14 +496,14 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                     TextButton({
                         action(Handling.LISTEN)
                         val state = desk.model.playback.state.value
-                        if (record.songs.any { it.id == state.current?.id }) {
+                        if (!state.external && record.songs.any { it.id == state.current?.id }) {
                             desk.returnedKey=null
                             if (!state.playing && state.canToggle) desk.model.playback.toggle()
                         } else desk.play(record,journey=true)
                     }) { Text("Inserir e ouvir") }
                 }
                 if (docked) {
-                    IconButton({ transport(0) }, enabled = current?.canToggle != false) { Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Reproduzir ou pausar") }
+                    IconButton({ transport(0) }, enabled = !inPlayer || current?.canToggle != false) { Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Reproduzir ou pausar") }
                     TextButton({ desk?.go(DiscPage.DECK,record) }) { Text("Faixas") }
                 }
                 if (mode==Handling.OPEN && !compact)

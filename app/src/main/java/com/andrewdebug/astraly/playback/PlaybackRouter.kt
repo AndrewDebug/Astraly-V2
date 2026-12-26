@@ -2,6 +2,8 @@ package com.andrewdebug.astraly.playback
 
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.MediaIdentity
+import com.andrewdebug.astraly.data.identity
 import com.andrewdebug.astraly.playback.ExternalPlaybackBridge.Command
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -66,11 +68,17 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
         app.messages.tryEmit("Selecione Astraly no Connect para usar a reprodução nativa.")
         return false
     }
+    internal fun request(target: MediaIdentity) {
+        if (external && state.value.remote?.packageName == connect.status.value.selected)
+            connect.request(target)
+    }
     fun playNow(track: Track) {
-        if (!track.id.startsWith("connect:") && nativeOnly()) native.playNow(track)
+        if (external) request(track.identity())
+        else if (!track.id.startsWith("connect:")) native.playNow(track)
     }
     fun playAll(tracks: List<Track>, start: Int = 0) {
-        if (tracks.none { it.id.startsWith("connect:") } && nativeOnly()) native.playAll(tracks,start)
+        if (external) tracks.getOrNull(start)?.let(::playNow)
+        else if (tracks.none { it.id.startsWith("connect:") }) native.playAll(tracks,start)
     }
     fun enqueue(track: Track, next: Boolean = false) {
         if (!track.id.startsWith("connect:") && nativeOnly()) native.enqueue(track,next)

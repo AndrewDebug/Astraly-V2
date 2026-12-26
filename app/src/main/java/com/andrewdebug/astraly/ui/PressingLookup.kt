@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -75,15 +76,37 @@ internal class SleeveTask {
     var retire: Job? = null
 }
 
+// Lives above the navigation host. Opening the sleeve only adds a reader
+// to the same album task. Position, cover changes and track IDs on a known
+// album are not discovery keys.
+@Composable
+internal fun SessionAlbumArt(desk: DiscDesk, state: com.andrewdebug.astraly.playback.PlaybackState) {
+    val session = state.remote ?: return
+    val song = state.current ?: return
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    if (session.identity == null || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
+    val credit = session.albumArtist ?: song.artist
+    if (credit.isBlank() || song.title.isBlank() && song.album.isNullOrBlank()) return
+    val vault by desk.model.vault.collectAsStateWithLifecycle()
+    val record = remember(credit,song.album,song.id.takeIf { song.album.isNullOrBlank() }) {
+        discFrom(song.copy(artist=credit))
+    }
+    key(session.packageName,session.identity,record.key) {
+        locatePressing(desk,record,vault,sessionOwner=true)
+    }
+}
+
 @Composable
 internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVault,
     enabled: Boolean = true, run: Int = 0, failedBacks: Set<String> = emptySet(),
-    refresh: (String) -> Unit = {}): String? {
+    sessionOwner: Boolean = false, refresh: (String) -> Unit = {}): String? {
     val context = LocalContext.current.applicationContext
     if (!vault.restored || record.reference()==null) return null
     if (desk == null || !enabled || !LocalTabVisible.current) return null
     val id = record.key
-    val saved = vault.selections[id]
+    val original = vault.selections[id]
+    val saved = vault.usableSelection(id)
+    val replacing = original != null && saved == null
     val trace = remember(id) { ArtTrace.album(id) }
     val task = remember(desk,id) { desk.lookups.getOrPut(id) { SleeveTask() } }
     val scope = desk.model.viewModelScope
@@ -92,7 +115,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
         task.readers++
         onDispose {
             if (--task.readers==0) task.retire = scope.launch {
-                delay(5000)
+                if (!record.fromSession) delay(5000) else kotlinx.coroutines.yield()
                 if (task.readers==0) {
                     task.job?.cancel()
                     desk.lookups.remove(id,task)
@@ -111,24 +134,25 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
     // retired. Never tie discovery to a track change or an in-memory shortlist.
     LaunchedEffect(task,run,visible,pin) {
         if (!visible) { task.job?.cancel(); task.message=null; return@LaunchedEffect }
-        val recent = System.currentTimeMillis()-(vault.compared[id] ?: 0L) in 0 until PhysicalEditions.NEGATIVE_TTL
+        val recent = !replacing && System.currentTimeMillis()-(vault.compared[id] ?: 0L) in 0 until PhysicalEditions.NEGATIVE_TTL
         val known = saved?.archive?.scans.orEmpty().isNotEmpty()
         val complete = known && listOf("Front","Back","Medium").all { side ->
             saved?.archive?.scans?.any { side in it.roles() } == true
         }
-        if (!force && (task.job?.isActive==true || recent || complete || pinned && known)) {
+        if (pinned && task.job?.isActive == true && !force) task.job?.cancel()
+        if (!force && (task.job?.isActive==true || recent && known || complete || pinned && known)) {
             if (known) trace.note("Descoberta","Manifesto local · ${saved?.pressing?.id}")
             return@LaunchedEffect
         }
         task.job?.cancel()
         task.job = scope.launch {
             if (!force && !known) {
-                // Reuse an unambiguous automatic selection across title-only and
-                // catalogue views. Never bridge two distinct catalogue IDs.
+                // Check local matches even if an earlier discovery found nothing.
                 val alias = withContext(Dispatchers.Default) { PhysicalEditions.reusable(record,vault) }
                 if (alias != null) {
-                    desk.model.collectDisc {
-                        if (id in selections || id in personal || id in manualOnly ||
+                    desk.model.updatePressing {
+                        if (selections[id] != original || replacing && id !in automatic ||
+                            id in personal || id in manualOnly ||
                             !photographs[record.photoKey(null)].isNullOrEmpty()) this
                         else copy(automatic=automatic+id,selections=selections+(id to alias),
                             compared=compared+(id to System.currentTimeMillis()))
@@ -136,20 +160,24 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                     trace.note("Descoberta","Edição local · ${alias.pressing.id}")
                     return@launch
                 }
+                if (recent) return@launch
                 delay(140)
             }
             val started = SystemClock.elapsedRealtime()
             if (force) trace.reset()
             var first: String? = null
-            fun publish(candidate: DiscEdition, partial: Boolean) {
-                desk.model.collectDisc {
+            suspend fun publish(candidate: DiscEdition, partial: Boolean) {
+                desk.model.updatePressing {
                     val old = selections[id]
                     val same = old?.pressing?.id == candidate.pressing.id
+                    if (partial && (same || old != original)) return@updatePressing this
+                    if (first != null && candidate.pressing.id != first) return@updatePressing this
                     if (id in personal || id in manualOnly || !photographs[record.photoKey(null)].isNullOrEmpty() ||
-                        (old!=null && old.pressing.id!=saved?.pressing?.id && old.pressing.id!=first) ||
-                        (saved!=null && old==null) || (old!=null && !same &&
+                        (old!=null && old.pressing.id!=original?.pressing?.id && old.pressing.id!=first) ||
+                        (original!=null && old==null) || (old!=null && !same &&
                             (id !in automatic || !photographs[record.photoKey(old)].isNullOrEmpty() ||
-                                !additions[record.photoKey(old)].isNullOrEmpty()))) return@collectDisc this
+                                !additions[record.photoKey(old)].isNullOrEmpty()))) return@updatePressing this
+                    if (!pinned && !candidate.cdFor(record.title)) return@updatePressing this
                     val chosen = when {
                         partial -> candidate.copy(archive=candidate.archive.copy(artChecked=0,detailsPending=false))
                         same && old!=null -> old.copy(archive=old.archive.copy(
@@ -171,7 +199,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
             val budget = kotlinx.coroutines.sync.Semaphore(1)
             var remaining=2
             lookup.sample = probe@{ scan,role ->
-                if (first != null && scan.original.contains("/$first/")) return@probe null
+                if (first == null || scan.original.contains("/$first/")) return@probe null
                 if (remaining<=0 || role !in listOf("Medium","Booklet","Back") || pinned) return@probe null
                 remaining--
                 val face=when(role) { "Medium" -> Panel.LABEL; "Back" -> Panel.BACK; else -> Panel.LEAF }
@@ -207,7 +235,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                      else PhysicalEditions.quality(context,saved.archive.scans)>=PhysicalEditions.quality(context,choice.archive.scans))
                 val picked = if (retain) saved else choice
                 if (picked==null) {
-                    if (saved == null) desk.model.collectDisc {
+                    if (saved == null) desk.model.updatePressing {
                         if (id in selections) this else copy(compared=compared+(id to System.currentTimeMillis()))
                     }
                     task.message="Algumas artes não foram encontradas."
@@ -231,6 +259,9 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
             }
         }
     }
+
+    // The session owner remains mounted across sleeve and player transitions.
+    if (record.fromSession && !sessionOwner) return task.message?.takeUnless { saved != null && it.endsWith("…") }
 
     // Give the visible artwork first use of the network. Fill the other surfaces of
     // only the selected release, one at a time, while a reader is in the foreground.
@@ -266,9 +297,12 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
             try {
                 val details = PhysicalEditions.details(context,saved.pressing,record,saved.archive,
                     PhysicalEditions.Lookup(trace,force))
-                if (!details.detailsPending) desk.model.collectDisc {
-                    if (selections[id]!=saved) this
-                    else copy(selections=selections+(id to saved.copy(archive=details)))
+                if (!details.detailsPending) desk.model.updatePressing {
+                    val updated = saved.copy(archive=details.copy(packaging=saved.archive.packaging.ifBlank {
+                        saved.pressing.packageName
+                    }))
+                    if (selections[id]!=saved || id in automatic && !updated.cdFor(record.title)) this
+                    else copy(selections=selections+(id to updated))
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { trace.note("Detalhes pendentes",error.javaClass.simpleName) }

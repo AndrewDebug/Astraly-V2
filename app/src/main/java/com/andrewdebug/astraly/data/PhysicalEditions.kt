@@ -21,7 +21,8 @@ internal data class Pressing(
     val id: String, val name: String, val year: String, val country: String,
     val format: String, val packageName: String, val note: String, val barcode: String,
     val groupId: String = "", val official: Boolean = false, val tracks: Int = 0,
-    val groupTitle: String = "", val groupType: String = ""
+    val groupTitle: String = "", val groupType: String = "",
+    val formats: List<String> = emptyList()
 ) {
     val description get() = listOf(format, packageName, year, country, note, barcode)
         .filter { it.isNotBlank() }.joinToString(" · ")
@@ -49,6 +50,27 @@ internal data class SleeveArchive(
     val unavailable: Boolean = false, val packaging: String = "", val barcode: String = "",
     val detailsPending: Boolean = false, val artChecked: Long = 0
 )
+
+private val cdTypes = setOf("CD","ENHANCED CD","CD-R","HDCD","8CM CD","HYBRID SACD")
+private val incompatible = Regex("""(?i)\b(vinyl|vinil|lp|gatefold|cassette|dvd|blu-ray|keep case|12 inch|7 inch)\b""")
+private val oversized = Regex("""(?i)\b(box(?:ed)?(?: set)?|super deluxe|expanded|bonus disc|collector['’]?s edition)\b""")
+private fun String.cdType() = trim().uppercase(Locale.ROOT) in cdTypes
+
+// Old manifests only recorded the optical subset. Check the saved surfaces,
+// detailed media and packaging too. Manual choices bypass this automatic policy.
+internal fun Pressing.cdFor(album: String): Boolean {
+    if (!formats.ifEmpty { format.split(" / ") }.all { it.cdType() }) return false
+    if (incompatible.containsMatchIn("$packageName $note")) return false
+    val variant = album.editionTag()
+    val special = "$packageName $name $note"
+    if (oversized.containsMatchIn(special) && !oversized.containsMatchIn(variant) && "deluxe" !in variant) return false
+    if (Regex("""(?i)\bdeluxe\b""").containsMatchIn(special) && "deluxe" !in variant) return false
+    return true
+}
+
+internal fun DiscEdition.cdFor(title: String) = pressing.cdFor(title) &&
+    archive.media.all { it.format.cdType() } && !incompatible.containsMatchIn(archive.packaging) &&
+    archive.scans.none { !it.personal && !it.designed && incompatible.containsMatchIn(it.caption) }
 
 // Metadata only. The transport, credentials and caches for playable media are never used.
 internal object PhysicalEditions {
@@ -91,7 +113,7 @@ internal object PhysicalEditions {
     private val validId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val marks = Regex("\\p{M}+")
     private val punctuation = Regex("[^\\p{L}\\p{N}]+")
-    private val editions = Regex("""\b(remaster(?:ed|izad[oa])?|deluxe(?: box set)?|anniversary|expanded|special edition|collector ?s edition)\b""")
+    private val editions = Regex("""\b(remaster(?:ed|izad[oa])?|deluxe(?: box set)?|anniversary|expanded|special edition|bonus track version|collector ?s edition)\b""")
     private fun String.variants() = editions.findAll(key()).map {
         when {
             it.value.startsWith("remaster") -> "remaster"
@@ -116,8 +138,7 @@ internal object PhysicalEditions {
         val f = it.field("format").uppercase(Locale.ROOT)
         f == "CD" || f.startsWith("CD-") || f.contains("DVD") || f == "SACD" || f == "ENHANCED CD"
     }
-    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:super )?(?:\d{1,3}(?:st|nd|rd|th)? )?(?:remaster(?:ed|izad[oa])?|deluxe|expanded|special edition|anniversary|collector ?s edition|edition deluxe)\b.*""")
-    private fun String.baseTitle() = key().replace(editionSuffix, "").trim().ifBlank { key() }
+    private fun String.baseTitle() = canonicalTitle().key()
     private fun JSONObject.credits() = objects("relations").mapNotNull {
         val party = (it.optJSONObject("artist") ?: it.optJSONObject("place"))?.field("name")
             ?.takeIf(String::isNotBlank) ?: return@mapNotNull null
@@ -129,29 +150,43 @@ internal object PhysicalEditions {
     private val mediaSuffix = Regex("""\s*(?:\(|\[)(?:official\s+)?(?:audio|music video|video|lyric video|lyrics?|visuali[sz]er)(?:\)|\])\s*$""",RegexOption.IGNORE_CASE)
     private fun String.artistKey() = replace(Regex("""(?i)\s*[-–—]\s*(topic|tópico)\s*$"""),"").key()
     fun reusable(record: DiscRecord, vault: DiscVault): DiscEdition? {
-        val album = record.reference()?.album?.key()?.takeIf { it.isNotEmpty() } ?: return null
-        val artist = record.artist.artistKey().takeIf { it.isNotEmpty() } ?: return null
-        val other = when {
-            record.key.startsWith("album:") -> "title:"
-            record.key.startsWith("title:") -> "album:"
-            else -> return null
+        val name = record.reference()?.album?.takeIf { it.isNotBlank() } ?: return null
+        val identity = record.identity()
+        val artist = identity.primary.creditKey().takeIf { it.isNotBlank() } ?: return null
+        val album = name.canonicalTitle().mediaKey()
+        if (album.isEmpty()) return null
+        val variants = name.editionTag()
+        val candidates = vault.selections.filter { (id,item) ->
+            id != record.key && id !in vault.personal && id !in vault.manualOnly &&
+                !(record.key.startsWith("album:") && id.startsWith("album:")) &&
+                item.artist.creditKey() == artist && item.album.canonicalTitle().mediaKey() == album &&
+                item.pressing.official && item.pressing.groupId.matches(validId) && item.cdFor(name) &&
+                item.archive.scans.isNotEmpty() && item.archive.artChecked > 0 &&
+                (item.album.editionTag() == variants ||
+                    item.album.editionTag().isEmpty() && item.pressing.name.editionTag().isEmpty() &&
+                        (item.pressing.name+" "+item.pressing.note).variants().isEmpty())
         }
-        return vault.selections.filter { (id,item) ->
-            id.startsWith(other) && id in vault.automatic && id !in vault.personal &&
-                item.artist.artistKey() == artist && item.album.key() == album &&
-                item.pressing.official && item.pressing.groupId.matches(validId) &&
-                item.archive.scans.isNotEmpty() && item.archive.artChecked > 0
-        }.values.distinctBy { it.pressing.id }.singleOrNull()
+        // Never cross an ambiguous release-group boundary offline.
+        if (candidates.values.map { it.pressing.groupId }.distinct().size != 1) return null
+        val exact = candidates.filterValues { it.album.editionTag() == variants }
+        val pool = exact.ifEmpty { candidates }
+        val manual = pool.filterKeys { it !in vault.automatic }
+        val pick = manual.ifEmpty { pool }.values.distinctBy { it.pressing.id }.singleOrNull() ?: return null
+        return pick.copy(artist=record.artist,album=name,conventional=pick.conventional || exact.isEmpty(),
+            archive=pick.archive.copy(matches=false,media=pick.archive.media.map { medium ->
+                medium.copy(tracks=medium.tracks.map { it.copy(playableId=null) })
+            }))
     }
 
-    private fun String.trackKey() = replace(mediaSuffix,"").replace('×','x').key()
+    private fun String.trackKey() = replace(mediaSuffix,"").canonicalTitle().replace('×','x').key()
     private fun JSONObject.sameTrack(song: Track): Boolean {
         val recording = optJSONObject("recording") ?: this
         val title = field("title").ifBlank { recording.field("title") }
         val ms = optLong("length").takeIf { it > 0 } ?: recording.optLong("length")
         return (title.trackKey() == song.title.trackKey() || title.trackKey() == song.title.trackKey().removePrefix(song.artist.artistKey() + " ")) && (credit(song.artist.artistKey()) || recording.credit(song.artist.artistKey())) &&
             (song.durationMs <= 0 || ms <= 0 || abs(ms - song.durationMs) <= 4000L) &&
-            song.title.tags() == (recording.field("title") + " " + recording.field("disambiguation")).tags()
+            song.title.canonicalTitle().tags() == (recording.field("title").canonicalTitle() + " " +
+                recording.field("disambiguation")).let { it.tags() - it.variants() }
     }
 
     private fun JSONObject.pressing(groupId: String = ""): Pressing? {
@@ -162,7 +197,8 @@ internal object PhysicalEditions {
             field("disambiguation"),field("barcode"),optJSONObject("release-group")?.field("id") ?: groupId,
             field("status").equals("Official",true),discs.sumOf { it.optInt("track-count") },
             optJSONObject("release-group")?.field("title").orEmpty(),
-            optJSONObject("release-group")?.field("primary-type").orEmpty())
+            optJSONObject("release-group")?.field("primary-type").orEmpty(),
+            objects("media").map { it.field("format") })
     }
 
     private suspend fun query(context: Context, type: String, term: String, offset: Int, count: Int, lookup: Lookup?) =
@@ -282,7 +318,7 @@ internal object PhysicalEditions {
     suspend fun discover(context: Context, record: DiscRecord, lookup: Lookup,
         failedBacks: Set<String> = emptySet(), pinned: Pressing? = null,
         alternatives: MutableList<DiscEdition> = mutableListOf(),
-        provisional: (DiscEdition) -> Unit = {}): DiscEdition? = withContext(Dispatchers.IO) {
+        provisional: suspend (DiscEdition) -> Unit = {}): DiscEdition? = withContext(Dispatchers.IO) {
         val song = record.reference() ?: return@withContext null
         val trace = lookup.trace
         trace.note("Consulta","${song.artist} · ${song.album ?: "pela faixa " + song.title}")
@@ -294,8 +330,8 @@ internal object PhysicalEditions {
         val artist = song.artist.artistKey()
         val expected = (song.title+" "+song.album.orEmpty()).tags()
         val requested = song.album.orEmpty()
-        val variants = requested.variants()
-        val required = requested.tags() - variants
+        val variants = requested.editionTag().variants()
+        val required = requested.canonicalTitle().tags() - requested.variants()
         data class Candidate(val pressing: Pressing, val tier: Int, val rank: Int)
         val ranked = mutableListOf<Candidate>()
         var offset = 0
@@ -318,26 +354,31 @@ internal object PhysicalEditions {
                 checks.forEachIndexed { i, ok -> if (ok) passed[i]++ }
                 val p = row.pressing(group) ?: continue
                 if (!credit || !p.official || art?.optBoolean("artwork") != true) continue
+                if (!p.cdFor(requested)) continue
                 val tags = (p.name+" "+p.note).tags()
                 val kind = (p.name+" "+p.note).variants()
                 // A conventional jacket is allowed only inside the confirmed group,
                 // never across live/studio, acoustic, remix or different album titles.
                 if (p.groupId != group || !(tags-kind).containsAll(required) || !expected.containsAll(tags-kind)) continue
                 val tier = when {
-                    variants.isEmpty() -> if (expected.containsAll(tags)) 0 else continue
-                    p.name.baseTitle() != requested.baseTitle() -> continue
+                    requested.isNotBlank() && p.name.baseTitle() != requested.baseTitle() -> continue
+                    variants.isEmpty() && kind.isEmpty() -> 0
+                    variants.isEmpty() && kind == setOf("remaster") -> 1
+                    variants.isEmpty() -> continue
                     kind == variants && p.name.key() == requested.key() -> 0
-                    kind.containsAll(variants) -> 1
+                    kind == variants -> 1
                     kind.isEmpty() && pinned == null -> 2
                     else -> continue
                 }
                 if (pinned!=null && tags!=(pinned.name+" "+pinned.note).tags()) continue
                 if (pinned != null && (p.format != pinned.format ||
                         (pinned.tracks>0 && p.tracks>0 && p.tracks!=pinned.tracks))) continue
-                val score = (if (p.format.startsWith("CD") || p.format=="Enhanced CD") 9 else 0) +
+                val score = (if (p.packageName.contains("jewel",true)) 24 else 0) +
+                    (if (p.formats.size == 1) 22 else -12 * p.formats.size) +
+                    (if (p.year.isNotBlank() && p.year in requested.editionTag()) 20 else 0) +
                     (if (p.packageName.isNotBlank() && !p.packageName.equals("Other",true)) 3 else 0) +
                     (if (back) 60 else 0) + (if (art.optBoolean("front")) 35 else 0) +
-                    art.optInt("count").coerceIn(0,20)*3 +
+                    art.optInt("count").coerceIn(0,8) +
                     (if (p.year == record.year && p.year.isNotBlank()) 12 else 0) +
                     (if (p.tracks == record.songs.size && record.ordered) 25 else 0)
                 ranked += Candidate(p,tier,score)
@@ -370,21 +411,24 @@ internal object PhysicalEditions {
             }
             if (archive.scans.none { it.roles().isNotEmpty() }) continue
             val option = DiscEdition(p,archive,record.artist,record.title,conventional=tier == 2)
+            if (!option.cdFor(requested)) continue
             if (alternatives.isEmpty()) trace.note("Primeiro manifesto","%d ms".format(SystemClock.elapsedRealtime()-started))
             alternatives += option
-            if (pinned==null && alternatives.size==1) provisional(option)
             val quality = quality(context,archive.scans,lookup)
             if (quality == 0) continue
             val score = quality +
                 (if (p.year==record.year && p.year.isNotBlank()) 4 else 0) +
                 (if (record.ordered && p.tracks==record.songs.size) 9 else 0)
-            if (pinned==null && score>top || pinned?.id==p.id) {
+            // Rank before publication. Once visible, keep the pressing and
+            // its packaging stable even if a later scan has a higher score.
+            if (pinned==null && best==null || pinned?.id==p.id) {
                 best = option
+                if (pinned == null) provisional(option)
                 acceptedTier = tier
                 top = score
             }
             trace.note("Compatibilidade · ${p.id}","$score pontos · ${archive.scans.flatMap { it.roles() }.distinct().joinToString()}")
-            if (pinned==null && top>=124 && alternatives.size>=2) break
+            if (pinned == null && best != null && (top>=78 || alternatives.size>=3)) break
             if (alternatives.size>=6 && top>=78) break
         }
         if (best == null && transient != null) throw transient

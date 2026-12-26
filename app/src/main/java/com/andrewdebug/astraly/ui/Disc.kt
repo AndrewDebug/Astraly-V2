@@ -149,8 +149,11 @@ internal fun ListeningRoom.DiscPlayer() {
     Stage(Modifier.padding(horizontal = 14.dp), first = {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Key(HIDE)
-            Text(track.album ?: "Disc",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,
-                textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
+            val open = LocalCatalog.current
+            val album = track.albumRoute(state.remote?.albumArtist)
+            Text(track.album ?: "Disc",Modifier.weight(1f).clickable(enabled=album != null && state.external) {
+                album?.let(open)
+            },style=MaterialTheme.typography.titleMedium,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
             Key(QUEUE)
         }
         val vault by model.vault.collectAsStateWithLifecycle()

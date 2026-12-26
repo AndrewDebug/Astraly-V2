@@ -9,6 +9,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import com.andrewdebug.astraly.data.CollectionItem
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.identity
 import com.andrewdebug.astraly.data.channelId
 import kotlinx.serialization.Serializable
 
@@ -16,6 +17,7 @@ import kotlinx.serialization.Serializable
 internal data class CatalogRoute(
     val id: String, val name: String, val album: Boolean = false, val cover: String? = null,
     val artist: String? = null, val artistId: String? = null,
+    val evidenceTitle: String? = null, val evidenceAlbum: String? = null, val evidenceDuration: Long = 0L,
 )
 
 internal fun CollectionItem.route(album: Boolean): CatalogRoute {
@@ -24,7 +26,14 @@ internal fun CollectionItem.route(album: Boolean): CatalogRoute {
     return CatalogRoute(id, title, album, cover, subtitle.takeIf { album }, artistId)
 }
 
-internal fun Track.artistRoute() = CatalogRoute(artistId ?: "video:$id", artist)
+internal fun Track.artistRoute() = if (id.startsWith("connect:"))
+    CatalogRoute("resolve:artist:$id",identity().primary,evidenceTitle=title,evidenceAlbum=album,evidenceDuration=durationMs)
+    else CatalogRoute(artistId ?: "video:$id", artist)
+
+internal fun Track.albumRoute(credit: String?) = album?.let {
+    CatalogRoute(albumId ?: "resolve:album:$id",it,true,cover,credit ?: identity().primary,artistId,
+        evidenceTitle=title,evidenceAlbum=it,evidenceDuration=durationMs)
+}
 internal val LocalCatalog = compositionLocalOf<(CatalogRoute) -> Unit> { error("Missing navigation") }
 
 @Composable

@@ -90,8 +90,12 @@ internal data class DiscVault(
     val compared: Map<String,Long> = emptyMap(),
     @kotlinx.serialization.Transient val restored: Boolean = true
 ) {
+    fun usableSelection(key: String): DiscEdition? {
+        val item = selections[key] ?: return null
+        return item.takeIf { key !in automatic || it.cdFor(it.album) }
+    }
     fun edition(key: String): DiscEdition? {
-        val item = selections[key]?.takeUnless { key in personal } ?: return null
+        val item = usableSelection(key)?.takeUnless { key in personal } ?: return null
         val extras = additions["$key|${item.pressing.id}"].orEmpty()
         if (extras.isEmpty()) return item
         return item.copy(archive=item.archive.copy(scans=extras+item.archive.scans))

@@ -33,7 +33,35 @@ private enum class Load { LOADING, FAILED, MISSING }
 
 @Composable
 internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () -> Unit) {
+    if (route.id.startsWith("resolve:")) {
+        var target by remember(route) { mutableStateOf<CatalogRoute?>(null) }
+        var failed by remember(route) { mutableStateOf(false) }
+        var attempt by remember(route) { mutableIntStateOf(0) }
+        val search = LocalVersions.current
+        LaunchedEffect(route,attempt) {
+            failed = false
+            target = try { model.resolver.resolve(route) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            failed = target == null
+        }
+        val resolved = target
+        if (resolved != null) CatalogContent(model,resolved,back,route.name)
+        else Column(Modifier.fillMaxSize()) {
+            ReturnStrip(route.name,back)
+            if (!failed) TrackSkeleton() else {
+                Text("Não foi possível confirmar uma correspondência no catálogo.",Modifier.padding(16.dp))
+                TextButton({ search(listOfNotNull(route.artist,route.name).joinToString(" ")) }) { Text("Pesquisar no catálogo") }
+                TextButton({ attempt++ }) { Text("Tentar novamente") }
+            }
+        }
+    } else CatalogContent(model,route,back)
+}
+
+@Composable
+private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () -> Unit, requested: String? = null) {
     val repo = model.metadata
+    val playback by model.playback.state.collectAsStateWithLifecycle()
     var radio by remember(route.id) { mutableStateOf<RadioSeed?>(null) }
     radio?.let { RadioDialog(model, it) { radio = null } }
     val scope = rememberCoroutineScope()
@@ -153,9 +181,23 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
     ) {
         item("header") {
             CatalogHeader(route, page, tracks, complete, back)
+            if (requested != null || playback.external) {
+                val variant = if (route.album && requested != null && requested.editionTag() != (page?.name ?: route.name).editionTag())
+                    " · edição convencional" else ""
+                Text("Catálogo · YouTube Music$variant",Modifier.padding(horizontal=spacing.gutter),
+                    style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (page != null && tracks.isNotEmpty()) {
                 Box(Modifier.padding(horizontal = spacing.gutter)) {
-                    CollectionTransport(complete, play = { model.playback.playAll(tracks) },
+                    if (playback.external) {
+                        val credit = page.artists.firstOrNull()?.name ?: route.artist ?: tracks.first().artist
+                        val target = if (route.album) MediaIdentity(Subject.ALBUM,page.name,credit,page.name,
+                            albumArtist=credit,year=page.year,nativeId=route.id)
+                            else MediaIdentity(Subject.ARTIST,page.name,page.name,nativeId=route.id)
+                        TextButton({ model.playback.request(target) },enabled=target.valid) {
+                            Text("Ouvir · ${playback.remote?.via}",maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    } else CollectionTransport(complete, play = { model.playback.playAll(tracks) },
                         mix = { model.playback.playAll(tracks.shuffled()) }, radio = !route.album) {
                         if (!model.playback.nativeOnly()) return@CollectionTransport
                         if (route.album) {
@@ -170,7 +212,7 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                             page.artists.firstOrNull()?.name ?: tracks.first().artist, page.cover ?: tracks.first().cover,
                             tracks, page.year.orEmpty(), ordered = true))
                     }
-                    AlbumDownload(model, OfflineAlbum(route.id, page.name, tracks))
+                    if (!playback.external) AlbumDownload(model, OfflineAlbum(route.id, page.name, tracks))
                 }
             }
         }
@@ -238,7 +280,7 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                     }
                 }
                 val play: (Int) -> Unit = { position ->
-                    if (route.album && !complete) model.playback.playNow(songs[position])
+                    if (playback.external || route.album && !complete) model.playback.playNow(songs[position])
                     else model.playback.playAll(songs, position)
                 }
                 programme(ui, model, songs, lanes, "section:$index", play)

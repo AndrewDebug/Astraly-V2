@@ -134,6 +134,12 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
             )
             Text(if (state.external && duration == 0L) "–:––" else time(duration), style = MaterialTheme.typography.labelMedium)
         }
+        if (state.external) state.current?.albumRoute(state.remote?.albumArtist)?.let { album ->
+            val open = LocalCatalog.current
+            Text(album.name, Modifier.fillMaxWidth().clickable(onClickLabel="Abrir álbum") { open(album) }
+                .padding(vertical=6.dp), style=MaterialTheme.typography.labelMedium,
+                maxLines=2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center)
+        }
     }
 }
 

@@ -53,10 +53,11 @@ internal fun playerTick(): () -> Unit {
 @Composable
 internal fun PlayerTitle(title: String, style: TextStyle, motion: Boolean) {
     // basicMarquee measures first and only scrolls overflowing content.
-    val scroll = if (motion) Modifier.clipToBounds().basicMarquee(
-        spacing = MarqueeSpacing.fractionOfContainer(1f), iterations = Int.MAX_VALUE, initialDelayMillis = 1800, velocity = 26.dp
+    val scroll = if (motion) Modifier.basicMarquee(
+        spacing = MarqueeSpacing.fractionOfContainer(.25f), iterations = Int.MAX_VALUE, initialDelayMillis = 1800, velocity = 26.dp
     ) else Modifier
-    androidx.compose.runtime.key(title) { Text(title, scroll, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    androidx.compose.runtime.key(title) { Text(title, scroll, style = style, maxLines = 1, softWrap = false,
+        overflow = if (motion) TextOverflow.Clip else TextOverflow.Ellipsis) }
 }
 
 // Only the artwork accepts horizontal drags. Keep taps, the slider and the
