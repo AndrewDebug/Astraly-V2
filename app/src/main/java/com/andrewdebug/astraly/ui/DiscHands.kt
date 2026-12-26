@@ -594,7 +594,6 @@ internal fun NostalgiaProof(track: Track? = null) {
     Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             var view by rememberSaveable { mutableIntStateOf(0) }
-            var lifted by rememberSaveable { mutableStateOf(false) }
             val proof = remember { DiscRecord("studio:proof","Astraly","Nostalgia",null,emptyList()) }
             val leaves = remember { List(3) { PrintScan(listOf("Booklet"),"studio:proof/$it",designed=true) } }
             Strip {
@@ -604,7 +603,12 @@ internal fun NostalgiaProof(track: Track? = null) {
             }
             key(view) {
                 when(view) {
-                    0 -> TrayScene(record,null,lifted,false,Modifier.widthIn(max=252.dp).fillMaxWidth()) { lifted=!lifted }
+                    0 -> {
+                        // Ejection belongs to this visit to the reader, not
+                        // to the case or booklet selected after it.
+                        var lifted by rememberSaveable { mutableStateOf(false) }
+                        TrayScene(record,null,lifted,false,Modifier.widthIn(max=252.dp).fillMaxWidth()) { lifted=!lifted }
+                    }
                     1 -> HandleAlbum(record,null,emptyList(),compact=true) {}
                     else -> HandleAlbum(proof,null,leaves,compact=true,bookOnly=true) {}
                 }

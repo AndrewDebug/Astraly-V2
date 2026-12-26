@@ -64,7 +64,8 @@ internal fun PlaybackState.drives(record: DiscRecord): Boolean {
 private class DiscWindow(
     private val trace: ArtTrace?, private val target: SurfaceTexture, private var form: CaseGeometry,
     initialAngle: Double, private val motor: (Boolean) -> Unit,
-    private val design: StudioDesign, private val dye: Int, private val onUpload: (Panel, Bitmap) -> Unit,
+    private var design: StudioDesign, private var dye: Int, initialPose: ObjectPose,
+    private val onUpload: (Panel, Bitmap) -> Unit,
     private val firstBuffer: () -> Unit, private val onFailure: (String, Boolean) -> Unit
 ) {
     private val thread = HandlerThread("Disc surface").apply { start() }
@@ -82,7 +83,7 @@ private class DiscWindow(
     private var config: EGLConfig? = null
     private val textures = mutableMapOf<Panel,Bitmap>()
     @Volatile private var closed = false
-    private var pose = ObjectPose()
+    private var pose = initialPose
     @Volatile private var width = 0
     @Volatile private var height = 0
     private var display = EGL_NO_DISPLAY
@@ -252,6 +253,13 @@ private class DiscWindow(
     fun shape(value: CaseGeometry, wrap: Boolean) {
         handler.post { guarded { form = value; scene?.wrapBack = wrap; request() } }
     }
+    fun appearance(value: StudioDesign, finish: Int) {
+        handler.post { guarded {
+            design = value
+            dye = finish
+            request()
+        } }
+    }
     // Only pose changes cross from Compose. One display callback owns both
     // the spindle and texture fades, even when uploads coincide with a gesture.
     private fun request() {
@@ -380,9 +388,53 @@ private class DiscWindow(
     }
 }
 
-private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: CaseGeometry, val design: StudioDesign, val dye: Int, var wrap: Boolean,
-    val motor: (Boolean) -> Unit, val loaded: (Panel, Boolean) -> Unit,
-    val failure: (String, Boolean) -> Unit, val ready: (String?) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
+private enum class DiscPhase { INITIALIZING, READY, RECOVERING, FALLBACK }
+
+// UI-thread state for one scene. Only a verified first frame, actual loss
+// of its surface or a renderer failure can change the presentation.
+private class DiscPresentation(lightReason: String?) {
+    var phase by mutableStateOf(if (lightReason == null) DiscPhase.INITIALIZING else DiscPhase.FALLBACK)
+        private set
+    var restartPending by mutableStateOf(false)
+        private set
+    private var retried = false
+    private var reason = lightReason
+    private var chip = ""
+
+    val status get() = when (phase) {
+        DiscPhase.INITIALIZING, DiscPhase.RECOVERING -> "Preparando 3D…"
+        DiscPhase.READY -> "3D · $chip"
+        DiscPhase.FALLBACK -> "Vista leve · $reason"
+    }
+
+    fun presented(gpu: String) {
+        if (restartPending || phase == DiscPhase.FALLBACK) return
+        chip = gpu
+        phase = DiscPhase.READY
+    }
+    fun surfaceLost() {
+        if (phase == DiscPhase.READY) phase = DiscPhase.RECOVERING
+    }
+    fun failed(detail: String, transient: Boolean) {
+        if (restartPending || phase == DiscPhase.FALLBACK) return
+        reason = detail
+        if (transient && !retried) {
+            retried = true
+            restartPending = true
+            phase = DiscPhase.RECOVERING
+        } else {
+            phase = DiscPhase.FALLBACK
+        }
+    }
+    fun retry() { restartPending = false }
+}
+
+private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: CaseGeometry,
+    private var design: StudioDesign, private var dye: Int, var wrap: Boolean, initialPose: ObjectPose,
+    private val presentation: DiscPresentation, val motor: (Boolean) -> Unit,
+    val loaded: (Panel, Boolean) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
+    private var bound: SurfaceTexture? = null
+    private var released = false
     private var window: DiscWindow? = null
     private var angle = 0.0
     private var hostResumed = false
@@ -423,7 +475,7 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
         sync()
     }
     private var economy = false
-    private var pose = ObjectPose()
+    private var pose = initialPose
     private val images = mutableMapOf<Panel,Bitmap>()
     private val drafts = mutableMapOf<Panel,Bitmap>()
     fun draft(panel: Panel, bitmap: Bitmap?) {
@@ -447,17 +499,39 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
     fun shape(value: CaseGeometry, folds: Boolean) {
         form = value; wrap = folds; window?.shape(value, folds)
     }
+    fun appearance(value: StudioDesign, finish: Int) {
+        if (design == value && dye == finish) return
+        design = value
+        dye = finish
+        window?.appearance(value,finish)
+    }
+    // Invalidate queued callbacks as soon as Compose retires this scene.
+    // TextureView hands surface ownership to DiscWindow.close on destruction.
+    fun releaseScene() {
+        released = true
+        generation++
+        setResumed(false)
+    }
     private var consumed = false
     private var announced = false
     private var generation = 0
     init { isOpaque = false; surfaceTextureListener = this }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        if (released || surface !== surfaceTexture || surface === bound) return
+        // A replacement must retire the previous EGL owner before any
+        // callback for the new surface can be accepted.
+        window?.let { old ->
+            angle = old.rotation
+            old.close()
+            presentation.surfaceLost()
+        }
+        bound = surface
         consumed = false
         announced = false
         val epoch = ++generation
         val next = DiscWindow(trace,surface,form,angle,{ moving ->
             post { if (generation==epoch) motor(moving) }
-        },design,dye,{ face, bitmap ->
+        },design,dye,pose,{ face, bitmap ->
             post { if (generation == epoch && images[face] === bitmap) loaded(face,true) }
         },{
             post {
@@ -465,7 +539,12 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
                     if (consumed) announceFrame() else postInvalidateOnAnimation()
                 }
             }
-        }) { reason, retry -> post { if (generation == epoch) failure(reason,retry) } }
+        }) { reason, retry -> post {
+            if (generation == epoch) {
+                trace?.note("EGL · falha",reason)
+                presentation.failed(reason,retry)
+            }
+        } }
         next.shape(form,wrap)
         window = next
         next.update(pose,economy)
@@ -474,11 +553,11 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
         setResumed(hostResumed)
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        window?.resize(width,height)
+        if (!released && surface === bound) window?.resize(width,height)
     }
     fun startup() = window?.startup() ?: "sem superfície"
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        if (surface !== surfaceTexture || announced) return
+        if (released || surface !== bound || announced) return
         consumed = true
         announceFrame()
     }
@@ -486,19 +565,22 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
         val current = window ?: return
         if (!announced && current.presented) {
             announced = true
-            ready(current.chip())
+            presentation.presented(current.chip())
         }
     }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        if (surface !== bound) return true
         val old = window ?: return true
         generation++
-        angle=old.rotation
-        announced=false
-        ready(null)
-        motor(false)
+        bound = null
         window = null
-        images.keys.forEach { if (it != Panel.CLOCK && it != Panel.LEGEND) loaded(it,false) }
+        angle = old.rotation
         old.close()
+        if (!released) {
+            presentation.surfaceLost()
+            motor(false)
+            images.keys.forEach { if (it != Panel.CLOCK && it != Panel.LEGEND) loaded(it,false) }
+        }
         return false
     }
 }
@@ -564,34 +646,11 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val resumed by owner.lifecycle.currentStateFlow.collectAsState()
     val foreground = resumed.isAtLeast(Lifecycle.State.RESUMED)
     val trace = remember(record?.key) { if (record != null) ArtTrace.album(record.key) else null }
-    var fault by remember(show,options.rendering,record?.key,power.second) { mutableStateOf<String?>(null) }
-    var retrying by remember(show,options.rendering,record?.key,power.second) { mutableStateOf(false) }
-    var retried by remember(show,options.rendering,record?.key,power.second) { mutableStateOf(false) }
-    fun failed(detail: String, transient: Boolean) {
-        if (fault != null) return
-        trace?.note("EGL · falha",detail)
-        retrying = transient && !retried
-        fault = detail
-    }
-    // A new TextureView owns a new SurfaceTexture. Never retry in the
-    // background, in manual light mode or under severe thermal pressure.
-    LaunchedEffect(fault,retrying,foreground) {
-        if (foreground && retrying && fault != null) {
-            delay(400)
-            retried = true
-            retrying = false
-            fault = null
-        }
-    }
-    val reason = when {
-        options.rendering == 1 -> "Vista leve · escolha do Studio"
-        power.second -> "Vista leve · temperatura alta"
-        retrying -> "Preparando 3D…"
-        fault != null -> "Vista leve · $fault"
-        !show -> "Prévia em pausa"
+    val lightReason = when {
+        options.rendering == 1 -> "escolha do Studio"
+        power.second -> "temperatura alta"
         else -> null
     }
-    val render = reason == null
     val custom = localPrints(record,edition).firstOrNull { it.designed }
     val shape = custom?.box?.let(::caseForm) ?: edition.geometry(options.box)
     val dye = record?.print?.finish ?: design.detail
@@ -635,37 +694,63 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
         }
     }
     Box(modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
-        val stableDesign = remember(design) { design.copy(disc=options.copy(rotation=1)) }
-        key(record?.key,stableDesign,dye,render,custom?.material) {
-            var chip by remember { mutableStateOf<String?>(null) }
-            val ready = chip != null
-            var surfaces by remember { mutableStateOf(emptySet<Panel>()) }
-            LaunchedEffect(surfaces) {
-                onTextures(surfaces)
-                trace?.note(if(deck) "Texturas do aparelho" else "Texturas do estojo",
-                    surfaces.joinToString().ifBlank { "Aguardando imagens" })
-            }
+        // The caller keys real scene changes. Do not replace the TextureView
+        // when readiness, focus, a material, a texture or the pose changes.
+        key(record?.key,lightReason) {
+            val presentation = remember { DiscPresentation(lightReason) }
+            val phase = presentation.phase
+            val ready = phase == DiscPhase.READY
+            val status = presentation.status
             val currentPose by rememberUpdatedState(pose)
             val reportMotor by rememberUpdatedState(onMotor)
-            LaunchedEffect(chip,reason) {
+            val pending = presentation.restartPending
+            LaunchedEffect(pending,foreground,show) {
+                if (pending && foreground && show) {
+                    delay(400)
+                    presentation.retry()
+                }
+            }
+            LaunchedEffect(phase,pending) {
                 onMode(ready)
-                if (!render) reportMotor(false)
-                val status = reason ?: chip?.let { "3D · $it" } ?: "Preparando 3D…"
+                if (!ready) reportMotor(false)
                 onStatus(status)
                 trace?.note("Renderizador",status)
-                if (reason != null) trace?.note("Textura traseira","Sem textura · $reason")
+                if (phase == DiscPhase.FALLBACK || pending) onTextures(emptySet())
             }
-            if (!ready) fallback()
-            if (render) {
+
+            // The transparent EGL surface must never have a second model
+            // behind it. Keep its slot unchanged from the first draw to READY.
+            if (phase == DiscPhase.FALLBACK) {
+                fallback()
+            } else if (!pending && (show || ready)) {
                 var output by remember { mutableStateOf<AlbumSurface?>(null) }
+                var surfaces by remember { mutableStateOf(emptySet<Panel>()) }
+                LaunchedEffect(surfaces) {
+                    onTextures(surfaces)
+                    trace?.note(if(deck) "Texturas do aparelho" else "Texturas do estojo",
+                        surfaces.joinToString().ifBlank { "Aguardando imagens" })
+                }
+                val appearance = remember(design,custom?.material) {
+                    design.copy(finish=custom?.material ?: design.finish)
+                }
                 AndroidView(modifier = Modifier.fillMaxSize(),
-                    factory = { owner -> AlbumSurface(owner,trace,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,{ reportMotor(it) },{ panel,loaded ->
-                        trace?.note("GL · $panel",if (loaded) "Upload confirmado" else "Textura liberada")
-                        if (panel == Panel.BACK) trace?.note("Textura traseira",
-                            if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
-                        surfaces = if (loaded) surfaces+panel else surfaces-panel
-                    },{ detail,retry -> failed(detail,retry) },{ chip = it }).also { output = it } },
-                    update = { it.setResumed(foreground) })
+                    factory = { host ->
+                        // The first EGL swap can beat the pose collector. The
+                        // initial geometry must already match the selected tab.
+                        val initial = currentPose().copy(motion=motion,rpm=options.rpm)
+                        AlbumSurface(host,trace,shape,appearance,dye,wrap,initial,presentation,{ reportMotor(it) }) { panel,loaded ->
+                            trace?.note("GL · $panel",if (loaded) "Upload confirmado" else "Textura liberada")
+                            if (panel == Panel.BACK) trace?.note("Textura traseira",
+                                if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
+                            surfaces = if (loaded) surfaces+panel else surfaces-panel
+                        }.also { output = it }
+                    },
+                    onReset = null,
+                    onRelease = { it.releaseScene() },
+                    update = {
+                        it.appearance(appearance,dye)
+                        it.setResumed(foreground && show)
+                    })
                 val focused = output?.focused == true
                 val audio = LocalDiscDesk.current?.model?.playback
                 LaunchedEffect(output,options.rpm,motion,focused,power.first,deckRecord,audio) {
@@ -702,9 +787,11 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                     val target = output ?: return@LaunchedEffect
                     if (!drawable || ready) return@LaunchedEffect
                     delay(4800)
-                    if (target === output && target.windowActive && chip == null) {
-                        if (!target.isHardwareAccelerated) failed("aceleração desligada",false)
-                        else failed("janela sem quadro · ${target.startup()}",true)
+                    if (target === output && target.windowActive && presentation.phase != DiscPhase.READY) {
+                        val accelerated = target.isHardwareAccelerated
+                        val detail = if (accelerated) "janela sem quadro · ${target.startup()}" else "aceleração desligada"
+                        trace?.note("EGL · falha",detail)
+                        presentation.failed(detail,accelerated)
                     }
                 }
                 LaunchedEffect(output,shape,wrap) { output?.shape(shape,wrap) }
