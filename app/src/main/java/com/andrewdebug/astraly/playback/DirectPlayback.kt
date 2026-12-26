@@ -67,6 +67,7 @@ internal class DirectPlayback(
     private val _report = MutableStateFlow(DirectReport())
     val report = _report.asStateFlow()
     private var current: Reference? = null
+    fun validTrackLink(value: String) = tidalLink(value,Subject.TRACK) != null
     val hasId get() = current?.identity?.externalId != null
     val hasUri get() = current?.uri != null
     private var queue = emptyList<Reference>()
@@ -106,8 +107,10 @@ internal class DirectPlayback(
         val id = data?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() && it.length <= 512 }
         val number = session.trackNumber
         val year = data?.getLong(MediaMetadata.METADATA_KEY_YEAR)?.takeIf { it in 1000..9999 }?.toString()
+        val isrc = id?.takeIf { it.startsWith("urn:isrc:",true) }?.substringAfterLast(':')
+            ?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")) }
         val value = track?.identity()?.copy(provider=session.packageName,externalId=id,
-            albumArtist=session.albumArtist,number=number,year=year)
+            albumArtist=session.albumArtist,number=number,year=year,isrc=isrc)
         val uri = if (session.packageName == ExternalPlaybackBridge.TIDAL)
             tidalLink(data?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI),Subject.TRACK)
                 ?: tidalLink(id,Subject.TRACK) else null
@@ -209,9 +212,14 @@ internal class DirectPlayback(
                         DirectMethod.URI -> controls.playFromUri(requireNotNull(uri),target.extras())
                     }
                     delay(5000)
-                    if (!authorized(pkg,c) || !_report.value.pending) return@launch
+                    if (!_report.value.pending) return@launch
+                    if (!authorized(pkg,c)) {
+                        _report.value = _report.value.copy(pending=false,elapsed=elapsed,reason="Sessão ou acesso alterado")
+                        return@launch
+                    }
                     // Never override an intervening track change or a slow start.
-                    if (current?.identity != initial || state != live.state || state == State.STATE_BUFFERING) break
+                    if (current?.identity != initial || state != live.state || state == State.STATE_BUFFERING ||
+                        initialPlaying && initial?.let(target::matches) == true) break
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                   catch (_: RuntimeException) { break }
             }
@@ -222,18 +230,16 @@ internal class DirectPlayback(
                 current?.identity != initial -> "Faixa ou edição diferente da solicitada"
                 else -> "Reprodução não confirmada"
             }
-            if (methodFailedFromCache() && target.nativeId != null) {
+            if (_report.value.origin == "Correspondência confirmada" && _report.value.method != null &&
+                target.nativeId != null && current?.identity != initial) {
                 val key = key(target)
                 links.edit().remove("id:$key").remove("uri:$key").apply()
             }
-            handoff = fallback(target,uri)
+            handoff = fallback(target,uri.takeUnless { current?.identity != initial && ref?.origin == "Correspondência confirmada" })
             _report.value = _report.value.copy(reason=reason,elapsed=elapsed,pending=false,
                 fallback=handoff?.label,offer=test == null)
         }
     }
-
-    private fun methodFailedFromCache() = _report.value.origin == "Correspondência confirmada" &&
-        _report.value.method != null
 
     private fun fallback(target: MediaIdentity, uri: Uri?): Handoff? {
         fun resolve(intent: Intent, label: String): Handoff? {

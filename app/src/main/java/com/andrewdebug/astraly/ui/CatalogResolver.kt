@@ -65,15 +65,23 @@ internal class CatalogResolver(private val app: Astraly) {
     private suspend fun album(route: CatalogRoute, name: String): CatalogRoute? {
         val base = route.name.canonicalTitle()
         val variants = route.name.editionTag()
+        var conventional: CatalogRoute? = null
+        val verified = mutableMapOf<String,Boolean>()
         for (term in listOf(route.name,base).distinct()) {
             val results = app.catalog.search("$name $term",Category.ALBUMS).collections
                 .filter { it.title.canonicalTitle().mediaKey() == base.mediaKey() &&
                     (it.title.editionTag().isEmpty() || it.title.editionTag() == variants) }
                 .sortedByDescending { it.title.editionTag() == variants }
                 .map { it.route(true) }.distinctBy { it.id }
-            val valid = results.take(4).filter { verify(it,route,name) }
-            val preferred = valid.filter { it.name.editionTag() == variants }.ifEmpty { valid }
-            if (preferred.size == 1) return preferred.single().copy(artist=name)
+            val valid = results.take(4).filter { verified.getOrPut(it.id) { verify(it,route,name) } }
+            val exact = valid.filter { it.name.editionTag() == variants }
+            val preferred = exact.ifEmpty { valid }
+            if (preferred.size == 1) {
+                val item = preferred.single().copy(artist=name)
+                if (exact.isNotEmpty()) return item
+                conventional = item
+                continue
+            }
             val song = route.evidenceTitle?.canonicalTitle()?.mediaKey() ?: continue
             val matched = preferred.singleOrNull { item ->
                 app.metadata.cached(item.id)?.sections?.any { section ->
@@ -82,8 +90,11 @@ internal class CatalogResolver(private val app: Astraly) {
                             kotlin.math.abs(track.durationMs-route.evidenceDuration) <= 4000) }
                 } == true
             }
-            if (matched != null) return matched.copy(artist=name)
+            if (matched != null) {
+                if (exact.isNotEmpty()) return matched.copy(artist=name)
+                conventional = matched.copy(artist=name)
+            }
         }
-        return null
+        return conventional
     }
 }

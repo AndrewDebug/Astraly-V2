@@ -136,7 +136,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
         if (!visible) { task.job?.cancel(); task.message=null; return@LaunchedEffect }
         val recent = !replacing && System.currentTimeMillis()-(vault.compared[id] ?: 0L) in 0 until PhysicalEditions.NEGATIVE_TTL
         val known = saved?.archive?.scans.orEmpty().isNotEmpty()
-        val complete = known && listOf("Front","Back","Medium").all { side ->
+        val complete = known && saved?.archive?.artChecked != 0L && listOf("Front","Back","Medium").all { side ->
             saved?.archive?.scans?.any { side in it.roles() } == true
         }
         if (pinned && task.job?.isActive == true && !force) task.job?.cancel()
@@ -180,7 +180,7 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
                     if (!pinned && !candidate.cdFor(record.title)) return@updatePressing this
                     val chosen = when {
                         partial -> candidate.copy(archive=candidate.archive.copy(artChecked=0,detailsPending=false))
-                        same && old!=null -> old.copy(archive=old.archive.copy(
+                        same -> old.copy(archive=old.archive.copy(
                             scans=(old.archive.scans+candidate.archive.scans).distinctBy { it.original },
                             artChecked=candidate.archive.artChecked, detailsPending=old.archive.detailsPending ||
                                 old.archive.media.isEmpty() || force,unavailable=false))
@@ -292,13 +292,13 @@ internal fun locatePressing(desk: DiscDesk?, record: DiscRecord, vault: DiscVaul
     }
 
     // Enrich only after publishing the manifest. No second CAA request.
-    if (visible && saved != null && !saved.conventional && saved.archive.detailsPending && foreground) {
+    if (visible && saved != null && saved.archive.detailsPending && foreground) {
         LaunchedEffect(id,saved) {
             try {
                 val details = PhysicalEditions.details(context,saved.pressing,record,saved.archive,
                     PhysicalEditions.Lookup(trace,force))
                 if (!details.detailsPending) desk.model.updatePressing {
-                    val updated = saved.copy(archive=details.copy(packaging=saved.archive.packaging.ifBlank {
+                    val updated = saved.copy(archive=details.copy(matches=details.matches && !saved.conventional,packaging=saved.archive.packaging.ifBlank {
                         saved.pressing.packageName
                     }))
                     if (selections[id]!=saved || id in automatic && !updated.cdFor(record.title)) this

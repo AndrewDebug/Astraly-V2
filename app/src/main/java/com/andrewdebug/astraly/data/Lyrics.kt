@@ -144,16 +144,18 @@ private fun String.unaccented() = Normalizer.normalize(this, Normalizer.Form.NFD
 private fun String.normal() = lowercase().unaccented().replace(separators, " ").trim()
 private fun String.artistName() = removeSuffix(" - Topic").trim()
 private fun String.songName(artist: String): String {
-    val name = replace(mediaLabel, "").canonicalTitle()
+    val name = replace(mediaLabel, "").trim()
     val prefix = name.substringBefore(" - ")
     return if (" - " in name && prefix.normal() == artist.artistName().normal()) name.substringAfter(" - ").trim() else name
 }
 
 internal data class LyricsQuery(val id: String, val title: String, val artist: String, val album: String, val seconds: Int, val selection: Long = 0) {
     // Always send the original identity first. Strip only presentation labels for the retry.
-    fun cleaned() = copy(title = title.songName(artist), artist = artist.artistName(), album = album.canonicalTitle())
+    fun cleaned() = copy(title = title.songName(artist), artist = artist.artistName())
     fun supplemental() = cleaned().let { clean ->
-        clean.copy(title = clean.title.unaccented(), artist = clean.artist.unaccented(), album = album.unaccented())
+        val canonical = clean.copy(title = clean.title.canonicalTitle(), album = album.canonicalTitle())
+        if (canonical != clean) canonical else clean.copy(
+            title = clean.title.unaccented(), artist = clean.artist.unaccented(), album = album.unaccented())
     }.takeIf { it != this && it.title.isNotBlank() && it.artist.isNotBlank() }
 
     fun exact(record: LyricsRecord) = artist.artistName().equals(record.artistName.artistName(), true) &&
@@ -171,11 +173,11 @@ internal data class LyricsQuery(val id: String, val title: String, val artist: S
     }
 
     fun acceptsLabels(titles: List<String>, artists: List<String>): Boolean =
-        (titles.isEmpty() || titles.any { it.songName(artist).normal() == title.songName(artist).normal() }) &&
+        (titles.isEmpty() || titles.any { it.songName(artist).canonicalTitle().normal() == title.songName(artist).canonicalTitle().normal() }) &&
             (artists.isEmpty() || artists.any { it.artistName().normal() == artist.artistName().normal() })
 
     fun matchesMetadata(record: LyricsRecord): Boolean {
-        // Preserve edition qualifiers, venues and dates. Never remove them to force a hit.
+        // A canonical retry still requires the recorded title and matching version evidence.
         if (!acceptsLabels(listOf(record.trackName), listOf(record.artistName))) return false
         val candidate = record.trackName.editionTag()
         if (candidate.isNotEmpty() && candidate != title.editionTag()) return false

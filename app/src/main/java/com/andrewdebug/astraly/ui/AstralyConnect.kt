@@ -175,14 +175,22 @@ private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: 
         Text("Testar reprodução da faixa atual",style=MaterialTheme.typography.titleSmall)
         Text("O teste envia um comando real e pode reiniciar a faixa. Uma sessão já em reprodução pode não confirmar a mudança.",
             style=MaterialTheme.typography.bodySmall)
+        var link by remember(session.identity,track.id) { mutableStateOf("") }
+        if (session.packageName == ExternalPlaybackBridge.TIDAL &&
+            session.actions.direct and PlatformState.ACTION_PLAY_FROM_URI != 0L && !session.actions.hasUri) {
+            OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
+                label={ Text("Link oficial da faixa no TIDAL") },modifier=Modifier.fillMaxWidth())
+        }
         DirectMethod.entries.forEach { method ->
             val supported = session.actions.direct and method.action != 0L && when (method) {
                 DirectMethod.ID -> session.actions.hasId
-                DirectMethod.URI -> session.actions.hasUri
+                DirectMethod.URI -> session.actions.hasUri || player.connect.direct.validTrackLink(link)
                 DirectMethod.SEARCH -> true
             }
-            TextButton({ player.connect.request(track.identity(),method) },
-                enabled=supported && !direct.pending && track.identity().valid) { Text("Testar · ${method.label}") }
+            TextButton({
+                val uri = link.takeIf { method == DirectMethod.URI && !session.actions.hasUri && it.isNotBlank() }
+                player.connect.request(track.identity(),method,uri)
+            }, enabled=supported && !direct.pending && track.identity().valid) { Text("Testar · ${method.label}") }
         }
     }
 }

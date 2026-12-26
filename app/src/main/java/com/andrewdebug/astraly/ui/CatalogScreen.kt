@@ -245,7 +245,7 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
                     if (shown != index) return@forEachIndexed
                 }
                 val status = loads[index]
-                val songs = section.tracks
+                val songs = if (playback.external && route.album && section == main) tracks else section.tracks
                 val canExpand = kind != SectionKind.RELATED && section.cards.isNotEmpty()
                 if (kind != SectionKind.TRACKS && (!folding && !panel || canExpand)) {
                     item("title:$index") {

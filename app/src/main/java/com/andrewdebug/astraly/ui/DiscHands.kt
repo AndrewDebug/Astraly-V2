@@ -113,7 +113,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                         yaw = (yaw + 135f*delta.x / size.width).coerceIn(-66f,66f)
                         pitch = (pitch - 120f*delta.y / size.height).coerceIn(-68f,14f)
                     }
-                }.pointerInput(native, framing,insert,ejected,handling) {
+                }.pointerInput(native, framing,insert,ejected,handling,record?.key,trackId) {
                     if (ejected) detectTapGestures { if (!turning) examine() }
                     else if (native) detectTapGestures(onTap = { point ->
                         val k = deckButton(pose(),framing,size.width,size.height,point.x,point.y)
@@ -123,7 +123,10 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                         else if (when (k) {
                             -1 -> transport?.canPrevious
                             1 -> transport?.hasNext
-                            else -> transport?.canToggle
+                            else -> transport?.let { state ->
+                                state.canToggle || state.external && record != null &&
+                                    record.songs.none { it.id == state.current?.id }
+                            }
                         } != false) { pressed = k; currentKey?.invoke(k) }
                     })
                 }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } },
