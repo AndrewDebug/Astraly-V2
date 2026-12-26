@@ -64,14 +64,18 @@ internal fun PlaybackState.drives(record: DiscRecord): Boolean {
 private class DiscWindow(
     private val trace: ArtTrace?, private val target: SurfaceTexture, private var form: CaseGeometry,
     initialAngle: Double, private val motor: (Boolean) -> Unit,
-    private val design: StudioDesign, private val dye: Int, private val onUpload: (Panel, Bitmap) -> Unit, private val onFailure: (String) -> Unit
+    private val design: StudioDesign, private val dye: Int, private val onUpload: (Panel, Bitmap) -> Unit,
+    private val firstBuffer: () -> Unit, private val onFailure: (String, Boolean) -> Unit
 ) {
     private val thread = HandlerThread("Disc surface").apply { start() }
     private val handler = Handler(thread.looper)
     // Callback ownership never crosses loopers. A missed vsync cannot
     // leave an atomic flag latched across a stop / start of the window.
     private var queued = false
+    private var foreground = false
     private var activeWindow = false
+    @Volatile var presented = false
+        private set
     private var spinning = false
     private var saving = false
     private var remaining = 0.0
@@ -87,7 +91,7 @@ private class DiscWindow(
     private var scene: DiscObject? = null
     private var failed = false
     private var gpu = "EGL"
-    private var phase = "EGL"
+    @Volatile private var phase = "EGL"
     private var bridge: Surface? = null
     private lateinit var vsync: Choreographer
     // A single outstanding frame can get stranded across display sleep.
@@ -116,15 +120,21 @@ private class DiscWindow(
         if (closed || failed) return
         try { action() }
         catch (cancel: CancellationException) { throw cancel }
-        catch (error: RuntimeException) { fail(error.javaClass.simpleName) }
-        catch (_: LinkageError) { fail("API indisponível") }
-        catch (_: OutOfMemoryError) { fail("memória") }
+        catch (error: DiscGlFailure) {
+            trace?.note("OpenGL ES", "$gpu · ${error.detail}")
+            fail(error.message.orEmpty(), false)
+        }
+        catch (error: RuntimeException) { fail(error.javaClass.simpleName, phase == "EGL" || phase == "Janela") }
+        catch (_: LinkageError) { fail("API indisponível", false) }
+        catch (_: OutOfMemoryError) { fail("memória", false) }
     }
 
-    private fun fail(error: String) {
+    private fun fail(error: String, retry: Boolean, code: Int = eglGetError()) {
         failed = true
-        onFailure("$phase · $error · EGL ${eglGetError().toString(16)}")
+        val detail = if (code == EGL_SUCCESS) "" else " · EGL 0x${code.toString(16)}"
+        onFailure("$phase · $error$detail", retry && code != EGL_BAD_ALLOC)
     }
+    fun startup() = if (presented) "quadro enviado" else phase
     fun chip() = gpu
     @Volatile var maxTexture = 1024
         private set
@@ -138,9 +148,20 @@ private class DiscWindow(
                 check(display != EGL_NO_DISPLAY && eglInitialize(display, IntArray(1), 0, IntArray(1), 0))
                 val attrs = intArrayOf(EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,
                     EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE)
-                val configs = arrayOfNulls<EGLConfig>(1)
-                check(eglChooseConfig(display,attrs,0,configs,0,1,IntArray(1),0))
-                val config = checkNotNull(configs[0])
+                val count = IntArray(1)
+                val configs = arrayOfNulls<EGLConfig>(32)
+                check(eglChooseConfig(display,attrs,0,configs,0,configs.size,count,0) && count[0] > 0)
+                // Prefer a standard non-MSAA TextureView format. Some drivers
+                // advertise higher precision window formats ahead of RGBA8888.
+                val value = IntArray(1)
+                fun attribute(c: EGLConfig, key: Int): Int {
+                    check(eglGetConfigAttrib(display,c,key,value,0))
+                    return value[0]
+                }
+                val config = configs.filterNotNull().firstOrNull {
+                    attribute(it,EGL_NATIVE_VISUAL_ID) == android.graphics.PixelFormat.RGBA_8888 &&
+                        attribute(it,EGL_SAMPLE_BUFFERS) == 0
+                } ?: checkNotNull(configs[0])
                 this.config = config
                 context = eglCreateContext(display,config,EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE),0)
                 check(context != EGL_NO_CONTEXT)
@@ -154,6 +175,7 @@ private class DiscWindow(
                 val caps = IntArray(1)
                 GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,caps,0)
                 maxTexture = caps[0].coerceAtLeast(1)
+                trace?.note("EGL · configuração", "$gpu · ES 2 · config ${attribute(config,EGL_CONFIG_ID)} · textura até $maxTexture")
                 scene = DiscObject()
                 phase = "Desenho"
             }
@@ -171,19 +193,20 @@ private class DiscWindow(
             if (wake) rearm() else request()
         } }
     }
-    fun activate(value: Boolean) {
+    fun activate(visible: Boolean, focused: Boolean) {
         handler.post { guarded {
-            if (activeWindow == value) return@guarded
-            activeWindow = value
+            if (foreground == visible && activeWindow == focused) return@guarded
+            foreground = visible
+            activeWindow = focused
             retryPending = false
             previous = 0L
-            if (!value) {
+            if (!focused) {
                 velocity = 0.0
                 remaining = 0.0
                 report(false)
             }
             rearm()
-            if (!value) diagnose("janela inativa",0.0,true)
+            if (!focused) diagnose("janela inativa",0.0,true)
         } }
     }
     private var lastReport = 0L
@@ -237,7 +260,15 @@ private class DiscWindow(
             handler.post { guarded { request() } }
             return
         }
-        if (!activeWindow || queued) return
+        if (queued || !foreground || width <= 0 || height <= 0) return
+        // The window may become drawable before focus or the first vsync.
+        // Submit one real buffer on the EGL looper. Animation still requires
+        // focus, and all subsequent frames still use the Choreographer.
+        if (!presented) {
+            draw(System.nanoTime())
+            return
+        }
+        if (!activeWindow) return
         queued=true
         if (!retryPending) handler.postDelayed(recoverFrame,600L)
         if (saving && spinning) vsync.postFrameCallbackDelayed(callback, 30L)
@@ -263,14 +294,14 @@ private class DiscWindow(
     private var recovering = false
     private fun draw(time: Long) {
         queued=false
-        if (!activeWindow) return
+        if (!foreground || (!activeWindow && presented)) return
         val w = width
         val h = height
         val p = pose
         val renderer = scene ?: return
         if (w <= 0 || h <= 0) { previous = 0L; return }
         val seated = if (p.deck) !p.empty && p.eject < .012f else p.dock >= .999f
-        val active = p.motion
+        val active = activeWindow && p.motion
         val targetSpeed = if (active && seated && p.lit && !p.braking) p.rpm * 6.0 else 0.0
         val dt = if (previous == 0L) 0.0 else (time - previous).coerceIn(0L,100_000_000L) / 1e9
         if (!active) {
@@ -296,18 +327,26 @@ private class DiscWindow(
             if (targetSpeed > 0.0) dt.toFloat() else 0f)
         if (!eglSwapBuffers(display,surface)) {
             val error=eglGetError()
-            check(error==EGL_CONTEXT_LOST && !recovering)
+            if (error != EGL_CONTEXT_LOST || recovering) {
+                fail("troca de buffers", error == EGL_BAD_SURFACE || error == EGL_BAD_NATIVE_WINDOW || error == EGL_CONTEXT_LOST, error)
+                return
+            }
             recovering=true
             restoreContext()
             request()
             return
         }
         recovering=false
+        if (!presented) {
+            presented = true
+            firstBuffer()
+        }
         val moving = targetSpeed > 0.0 || velocity > 0.0
         report(moving)
         previous = if (moving) time else 0L
         if (moving || renderer.blending) request()
         diagnose(when {
+            !activeWindow -> "aguardando foco"
             !active -> "movimento reduzido"
             !seated -> "sem mídia encaixada"
             targetSpeed > 0 -> "girando"
@@ -342,16 +381,19 @@ private class DiscWindow(
 }
 
 private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: CaseGeometry, val design: StudioDesign, val dye: Int, var wrap: Boolean,
-    val motor: (Boolean) -> Unit, val loaded: (Panel, Boolean) -> Unit, val failure: (String) -> Unit, val ready: (String) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
+    val motor: (Boolean) -> Unit, val loaded: (Panel, Boolean) -> Unit,
+    val failure: (String, Boolean) -> Unit, val ready: (String?) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
     private var window: DiscWindow? = null
     private var angle = 0.0
     private var hostResumed = false
+    var windowActive by mutableStateOf(false)
+        private set
     var focused by mutableStateOf(false)
         private set
-    private val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { sync(it) }
     private fun sync(hasFocus: Boolean = hasWindowFocus()) {
-        focused = hostResumed && isAttachedToWindow && windowVisibility == VISIBLE && hasFocus
-        window?.activate(focused)
+        windowActive = hostResumed && isAttachedToWindow && windowVisibility == VISIBLE && isShown
+        focused = windowActive && hasFocus
+        window?.activate(windowActive,focused)
     }
     fun setResumed(value: Boolean) {
         hostResumed = value
@@ -359,12 +401,21 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        sync()
+        post { if (isAttachedToWindow) sync() }
+    }
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        sync(hasWindowFocus)
+    }
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
         sync()
     }
     override fun onDetachedFromWindow() {
-        if (viewTreeObserver.isAlive) viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
-        sync(false)
+        windowActive = false
+        focused = false
+        window?.activate(false,false)
         super.onDetachedFromWindow()
     }
     override fun onWindowVisibilityChanged(visibility: Int) {
@@ -396,17 +447,25 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
     fun shape(value: CaseGeometry, folds: Boolean) {
         form = value; wrap = folds; window?.shape(value, folds)
     }
+    private var consumed = false
     private var announced = false
     private var generation = 0
     init { isOpaque = false; surfaceTextureListener = this }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        consumed = false
         announced = false
         val epoch = ++generation
         val next = DiscWindow(trace,surface,form,angle,{ moving ->
             post { if (generation==epoch) motor(moving) }
         },design,dye,{ face, bitmap ->
             post { if (generation == epoch && images[face] === bitmap) loaded(face,true) }
-        }) { reason -> post { if (generation == epoch) failure(reason) } }
+        },{
+            post {
+                if (generation == epoch && !announced) {
+                    if (consumed) announceFrame() else postInvalidateOnAnimation()
+                }
+            }
+        }) { reason, retry -> post { if (generation == epoch) failure(reason,retry) } }
         next.shape(form,wrap)
         window = next
         next.update(pose,economy)
@@ -417,16 +476,25 @@ private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: Cas
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         window?.resize(width,height)
     }
+    fun startup() = window?.startup() ?: "sem superfície"
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        if (!announced) {
+        if (surface !== surfaceTexture || announced) return
+        consumed = true
+        announceFrame()
+    }
+    private fun announceFrame() {
+        val current = window ?: return
+        if (!announced && current.presented) {
             announced = true
-            ready(window?.chip() ?: "OpenGL ES")
+            ready(current.chip())
         }
     }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         val old = window ?: return true
         generation++
         angle=old.rotation
+        announced=false
+        ready(null)
         motor(false)
         window = null
         images.keys.forEach { if (it != Panel.CLOCK && it != Panel.LEGEND) loaded(it,false) }
@@ -440,10 +508,18 @@ private fun discPower(): Pair<Boolean, Boolean> {
     val context = LocalContext.current
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
     var saving by remember { mutableStateOf(power?.isPowerSaveMode == true) }
+    var hot by remember(power) { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(context,owner) {
         val resume = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) saving = power?.isPowerSaveMode == true
+            if (event == Lifecycle.Event.ON_RESUME) {
+                saving = power?.isPowerSaveMode == true
+                if (Build.VERSION.SDK_INT >= 29 && power != null) {
+                    runCatching { power.currentThermalStatus }.onSuccess {
+                        hot = it >= PowerManager.THERMAL_STATUS_SEVERE
+                    }
+                }
+            }
         }
         owner.lifecycle.addObserver(resume)
         val observer = object : BroadcastReceiver() {
@@ -454,7 +530,6 @@ private fun discPower(): Pair<Boolean, Boolean> {
         saving = power?.isPowerSaveMode == true
         onDispose { owner.lifecycle.removeObserver(resume); context.unregisterReceiver(observer) }
     }
-    var hot by remember { mutableStateOf(false) }
     if (Build.VERSION.SDK_INT >= 29 && power != null) {
         DisposableEffect(power) {
             val listener = PowerManager.OnThermalStatusChangedListener { level ->
@@ -484,17 +559,39 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val power = discPower()
     val motion = discSpinAllowed()
     val small = power.first || activity?.isLowRamDevice == true
-    val show = visible && LocalTabVisible.current
-    var fault by remember(show,options.rendering) { mutableStateOf<String?>(null) }
+    // Studio deliberately hides the navigation tab in its scaled preview.
+    val show = visible && (LocalTabVisible.current || LocalStudioMotion.current)
+    val resumed by owner.lifecycle.currentStateFlow.collectAsState()
+    val foreground = resumed.isAtLeast(Lifecycle.State.RESUMED)
+    val trace = remember(record?.key) { if (record != null) ArtTrace.album(record.key) else null }
+    var fault by remember(show,options.rendering,record?.key,power.second) { mutableStateOf<String?>(null) }
+    var retrying by remember(show,options.rendering,record?.key,power.second) { mutableStateOf(false) }
+    var retried by remember(show,options.rendering,record?.key,power.second) { mutableStateOf(false) }
+    fun failed(detail: String, transient: Boolean) {
+        if (fault != null) return
+        trace?.note("EGL · falha",detail)
+        retrying = transient && !retried
+        fault = detail
+    }
+    // A new TextureView owns a new SurfaceTexture. Never retry in the
+    // background, in manual light mode or under severe thermal pressure.
+    LaunchedEffect(fault,retrying,foreground) {
+        if (foreground && retrying && fault != null) {
+            delay(400)
+            retried = true
+            retrying = false
+            fault = null
+        }
+    }
     val reason = when {
         options.rendering == 1 -> "Vista leve · escolha do Studio"
         power.second -> "Vista leve · temperatura alta"
+        retrying -> "Preparando 3D…"
         fault != null -> "Vista leve · $fault"
         !show -> "Prévia em pausa"
         else -> null
     }
     val render = reason == null
-    val trace = remember(record?.key) { if (record != null) ArtTrace.album(record.key) else null }
     val custom = localPrints(record,edition).firstOrNull { it.designed }
     val shape = custom?.box?.let(::caseForm) ?: edition.geometry(options.box)
     val dye = record?.print?.finish ?: design.detail
@@ -567,19 +664,10 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                         if (panel == Panel.BACK) trace?.note("Textura traseira",
                             if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
                         surfaces = if (loaded) surfaces+panel else surfaces-panel
-                    },{ fault = it },{ chip = it }).also { output = it } })
+                    },{ detail,retry -> failed(detail,retry) },{ chip = it }).also { output = it } },
+                    update = { it.setResumed(foreground) })
                 val focused = output?.focused == true
                 val audio = LocalDiscDesk.current?.model?.playback
-                DisposableEffect(output,owner) {
-                    val target=output
-                    val observer=androidx.lifecycle.LifecycleEventObserver { _,event ->
-                        if (event==Lifecycle.Event.ON_RESUME) target?.setResumed(true)
-                        if (event==Lifecycle.Event.ON_PAUSE || event==Lifecycle.Event.ON_STOP) target?.setResumed(false)
-                    }
-                    target?.setResumed(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                    owner.lifecycle.addObserver(observer)
-                    onDispose { owner.lifecycle.removeObserver(observer); target?.setResumed(false) }
-                }
                 LaunchedEffect(output,options.rpm,motion,focused,power.first,deckRecord,audio) {
                     val target = output ?: return@LaunchedEffect
                     val changes = snapshotFlow { currentPose().copy(motion=motion,rpm=options.rpm) }
@@ -606,10 +694,17 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                         else -> "${options.rpm} RPM ao reproduzir · sincronização vertical"
                     })
                 }
-                LaunchedEffect(output,ready,focused) {
-                    if (focused && output != null && !ready) {
-                        delay(4800)
-                        if (chip == null) fault = if (output?.isHardwareAccelerated == false) "aceleração desligada" else "janela sem quadro"
+                val drawable = output?.windowActive == true
+                LaunchedEffect(output,drawable,focused,ready) {
+                    trace?.note("EGL · janela","visível=$drawable · foco=$focused · quadro=$ready")
+                }
+                LaunchedEffect(output,ready,drawable) {
+                    val target = output ?: return@LaunchedEffect
+                    if (!drawable || ready) return@LaunchedEffect
+                    delay(4800)
+                    if (target === output && target.windowActive && chip == null) {
+                        if (!target.isHardwareAccelerated) failed("aceleração desligada",false)
+                        else failed("janela sem quadro · ${target.startup()}",true)
                     }
                 }
                 LaunchedEffect(output,shape,wrap) { output?.shape(shape,wrap) }

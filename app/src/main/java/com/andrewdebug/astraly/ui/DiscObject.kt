@@ -281,6 +281,13 @@ private fun topSkin(): Mesh {
     return Mesh(values)
 }
 
+internal class DiscGlFailure(stage: String, val detail: String) : IllegalStateException(stage)
+
+private fun checkDiscGl(stage: String) {
+    val code = glGetError()
+    if (code != GL_NO_ERROR) throw DiscGlFailure(stage, "$stage · GL 0x${code.toString(16)}")
+}
+
 internal class DiscObject {
     private val leaf by lazy { Mesh(List(36*6*8) { 0f }) }
     private val plate by lazy { topSkin() }
@@ -331,14 +338,18 @@ internal class DiscObject {
             val shader = glCreateShader(type)
             glShaderSource(shader,src); glCompileShader(shader)
             glGetShaderiv(shader, GL_COMPILE_STATUS, status, 0)
-            check(status[0] == GL_TRUE)
+            if (status[0] != GL_TRUE) {
+                val stage = if (type == GL_VERTEX_SHADER) "shader de vértices" else "shader de fragmentos"
+                throw DiscGlFailure(stage, "$stage · ${glGetShaderInfoLog(shader).orEmpty().take(240)}")
+            }
             glAttachShader(program, shader); glDeleteShader(shader)
         }
         attach(GL_VERTEX_SHADER, VERTEX); attach(GL_FRAGMENT_SHADER, FRAGMENT)
         glBindAttribLocation(program,0,"position"); glBindAttribLocation(program,1,"normal")
         glBindAttribLocation(program,2,"coord"); glLinkProgram(program)
         glGetProgramiv(program, GL_LINK_STATUS, status, 0)
-        check(status[0] == GL_TRUE)
+        if (status[0] != GL_TRUE)
+            throw DiscGlFailure("vínculo dos shaders", glGetProgramInfoLog(program).orEmpty().take(240))
         glUseProgram(program)
         for (i in 0..2) glEnableVertexAttribArray(i)
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL)
@@ -354,6 +365,7 @@ internal class DiscObject {
         light = glGetUniformLocation(program,"lamp")
         finish = glGetUniformLocation(program,"finish")
         camera = glGetUniformLocation(program,"projection")
+        checkDiscGl("inicialização")
     }
 
     fun upload(panel: Panel, image: Bitmap) {
@@ -367,7 +379,7 @@ internal class DiscObject {
             GLUtils.texSubImage2D(GL_TEXTURE_2D,0,0,0,image)
         else GLUtils.texImage2D(GL_TEXTURE_2D,0,image,0)
         if (panel == Panel.LEGEND) scrollTime = 0f
-        check(glGetError() == GL_NO_ERROR)
+        checkDiscGl("envio da textura")
         arrived[i] = if (blend && panel != Panel.CLOCK && panel != Panel.LEGEND && (ratios[i]==0f || panel==Panel.LABEL || panel==Panel.LINER)) android.os.SystemClock.uptimeMillis() else 0L
         ratios[i] = image.width.toFloat() / image.height
     }
@@ -848,6 +860,6 @@ internal class DiscObject {
             }
             jacket(p,shape,body,dye)
         }
-        check(glGetError()==GL_NO_ERROR)
+        checkDiscGl("quadro")
     }
 }

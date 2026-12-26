@@ -158,7 +158,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
             }
             if (handling!=Handling.CLOSED) TextButton(eject) { Text("Inserir") }
         } else Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
-            Text(if (native) source else "$source · Vista leve",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,
+            Text(if (native || !renderer.startsWith("Vista leve")) source else "$source · Vista leve",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(eject) {
                 Icon(Icons.Rounded.Eject,null,Modifier.size(17.dp))
