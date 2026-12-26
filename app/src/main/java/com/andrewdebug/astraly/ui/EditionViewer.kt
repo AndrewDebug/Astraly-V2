@@ -259,8 +259,9 @@ internal fun Credits(book: SleeveArchive) {
 internal fun MediumSelector(desk: DiscDesk, record: DiscRecord, archive: SleeveArchive) {
     var index by remember(archive) { mutableIntStateOf(0) }
     val medium = archive.media.getOrNull(index) ?: return
-    val mapped = remember(record, medium, archive.matches) {
-        if (archive.matches) medium.tracks.mapNotNull { t -> record.songs.firstOrNull { it.id == t.playableId } }
+    val external = desk.model.playback.state.collectAsStateWithLifecycle().value.external
+    val mapped = remember(record, medium, archive.matches, external) {
+        if (!external && !record.fromSession && archive.matches) medium.tracks.mapNotNull { t -> record.songs.firstOrNull { it.id == t.playableId } }
         else emptyList()
     }
     Strip {

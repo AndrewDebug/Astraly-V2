@@ -98,7 +98,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     @Volatile private var art: Pair<String,Any>? = null
     private var metadata = RemoteSession("","")
     private val changed = MediaSessionManager.OnActiveSessionsChangedListener { active ->
-        if (watching && visible) guarded { sessions(active.orEmpty()) }
+        if (watching && visible) guarded { sessions(active.orEmpty(), refreshCurrent=false) }
     }
 
     private val _remote = MutableStateFlow(selected?.let { PlaybackState(remote=RemoteSession(it,label(it))) })
@@ -206,7 +206,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         publish(reason)
     }
 
-    private fun sessions(list: List<MediaController>) {
+    private fun sessions(list: List<MediaController>, refreshCurrent: Boolean = true) {
         val ids = choices.entries.associate { it.value.sessionToken to it.key }
         choices = list.filter { it.packageName != app.packageName }.distinctBy { it.sessionToken }
             .associateBy { ids[it.sessionToken] ?: ++serial }
@@ -230,7 +230,12 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             current = controller
             metadata = RemoteSession(controller.packageName,label(controller.packageName),match.key)
             register(controller)
-        } else metadata = metadata.copy(identity=match.key)
+        } else if (!refreshCurrent) {
+            // Other apps may start or stop without changing this controller.
+            // Its callbacks already carry all track, artwork and queue updates.
+            publish(if (track == null) "Aguardando reprodução" else "Conectado")
+            return
+        }
         val active = current ?: return
         readQueue(active.queue)
         readMetadata(active.metadata)
@@ -280,10 +285,18 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         }
         callback = cb
         c.registerCallback(cb,handler)
-        reconcile = app.scope.launch {
-            while (isActive && current === c) {
-                delay(10_000)
-                if (current === c && clock.value.moving) guarded { readState(c.playbackState) }
+    }
+
+    private fun reconcileWhilePlaying(c: MediaController, moving: Boolean) {
+        if (!moving) {
+            reconcile?.cancel()
+            reconcile = null
+        } else if (reconcile?.isActive != true) {
+            reconcile = app.scope.launch {
+                while (isActive && current === c) {
+                    delay(10_000)
+                    if (current === c) guarded { readState(c.playbackState) }
+                }
             }
         }
     }
@@ -308,6 +321,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         val id = listOf(metadata.packageName,mediaId,title,artist,album,number).joinToString("\u0000")
         val key = "connect:" + UUID.nameUUIDFromBytes(id.toByteArray())
         if (previousTrack != key) {
+            afterSeek?.cancel()
             staleStamp = if (previousTrack != null) clock.value.stamp.takeIf { it > 0 && it < SystemClock.elapsedRealtime()-1000 } else null
             previousTrack = key
             art = null
@@ -386,6 +400,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             failed=mode == PlatformState.STATE_ERROR,duration=duration,hasNext=actions.next,
             shuffle=(shuffleMode ?: 0)>0,repeat=repeatMode ?: 0,remote=metadata)
         clock.value = SessionClock(position,stamp,speed,moving,duration)
+        reconcileWhilePlaying(c,moving)
     }
 
     enum class Command { PLAY, PAUSE, PREVIOUS, NEXT, SEEK, QUEUE, SHUFFLE, REPEAT }

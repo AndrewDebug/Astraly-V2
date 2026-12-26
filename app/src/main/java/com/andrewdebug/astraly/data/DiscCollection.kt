@@ -41,6 +41,7 @@ internal data class DiscRecord(
     val songs: List<Track>, val year: String = "", val ordered: Boolean = false,
     val added: Long = 0, val print: DiscPrint? = null, val note: String = ""
 ) {
+    val fromSession get() = songs.firstOrNull()?.id?.startsWith("connect:") == true
     val coverTrack get() = songs.firstOrNull()?.id?.takeIf { print == null }
     val subtitle get() = if (print != null) "CD virtual" else if (ordered) "Álbum" else "Seleção parcial"
     val route get() = key.removePrefix("album:").takeIf { key.startsWith("album:") && (it.startsWith("MPRE") || it.startsWith("VL")) }
@@ -100,7 +101,9 @@ internal data class DiscVault(
         personal.forEach { key -> jackets[key]?.let { put("$key|personal", it.scans) } }
     }
     fun keep(item: DiscRecord): DiscVault {
-        if (item.print != null || item.songs.isEmpty()) return this
+        // An external session can have a saved jacket or pressing, but its
+        // temporary cover and media IDs never belong in the native playlist.
+        if (item.fromSession || item.print != null || item.songs.isEmpty()) return this
         val old = records[item.key]
         if (old != null && (old.ordered && !item.ordered || old == item)) return this
         val songs = if (item.ordered) item.songs else (item.songs + old?.songs.orEmpty()).distinctBy { it.id }

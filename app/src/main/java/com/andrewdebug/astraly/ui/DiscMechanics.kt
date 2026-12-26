@@ -322,8 +322,9 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
             Text(if (record.ordered) "Tocar álbum em ordem" else "Tocar seleção em ordem")
         }
         var contents by rememberSaveable { mutableStateOf(false) }
-        if (edition != null && edition.archive.media.size > 1) {
-            AlbumLine("Selecionar mídia · ${edition.archive.media.size} discos", contents) { contents = !contents }
+        if (edition != null && (edition.archive.media.size > 1 || state.external && edition.archive.media.isNotEmpty())) {
+            val title = if (state.external) "Faixas da edição física" else "Selecionar mídia · ${edition.archive.media.size} discos"
+            AlbumLine(title, contents) { contents = !contents }
             if (contents) MediumSelector(desk,record,edition.archive)
         }
         if (!contents || edition == null) DiscTracks(desk, record)

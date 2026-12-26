@@ -133,7 +133,7 @@ internal fun DiscHost(desk: DiscDesk) {
     val state by model.playback.state.collectAsStateWithLifecycle()
     val song = state.current
     val playing = remember(song, shelf, desk.mounted, state.remote?.albumArtist) { song?.let { desk.playing(it, shelf) } }
-    val externalVisit = visit.record?.songs?.firstOrNull()?.id?.startsWith("connect:") == true
+    val externalVisit = visit.record?.fromSession == true
     val follow = (externalVisit && state.external && visit.page in listOf(DiscPage.DECK, DiscPage.BOX, DiscPage.BOOK) &&
         visit.preview == null) || visit.page in listOf(DiscPage.DISPLAY, DiscPage.ROOM, DiscPage.LYRICS, DiscPage.LAB)
     val record = if (follow) playing else visit.record?.let { initial ->
@@ -241,7 +241,7 @@ internal fun DiscLinks(record: DiscRecord? = null) {
     Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         if (record != null) {
             FilledTonalButton({ desk?.go(DiscPage.BOX, record) }) { Text("Abrir estojo") }
-            TextButton({ desk?.model?.collectDisc { keep(record) }; desk?.go(DiscPage.SHELF, null) }) {
+            if (!record.fromSession) TextButton({ desk?.model?.collectDisc { keep(record) }; desk?.go(DiscPage.SHELF, null) }) {
                 Text("Guardar na estante")
             }
         } else {
@@ -254,11 +254,14 @@ internal fun DiscLinks(record: DiscRecord? = null) {
 
 @Composable
 internal fun DiscTracks(desk: DiscDesk, record: DiscRecord) {
-    val song = desk.model.playback.state.collectAsStateWithLifecycle().value.current
+    val state by desk.model.playback.state.collectAsStateWithLifecycle()
+    val song = state.current
     Column {
         record.songs.forEachIndexed { index, track ->
             key(index, track.id) {
-                Row(Modifier.fillMaxWidth().clickable { desk.play(record, index) }.heightIn(min = 52.dp),
+                val canPlay = if (state.external) track.id == song?.id && !state.playing && state.remote?.actions?.play == true
+                    else !record.fromSession
+                Row(Modifier.fillMaxWidth().clickable(enabled = canPlay) { desk.play(record, index) }.heightIn(min = 52.dp),
                     Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                     Text(if (track.id.startsWith("connect:")) "•" else (index + 1).toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f)) {

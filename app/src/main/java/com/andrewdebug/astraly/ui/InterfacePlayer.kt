@@ -233,7 +233,7 @@ internal fun DeckKey(label: String, press: () -> Unit, previous: Boolean, enable
 
 @Composable
 internal fun PixelProgress(player: PlaybackRouter, duration: Long) {
-    if (!state.canSeek) return
+    if (duration <= 0L) return
     val position = player.position.collectAsStateWithLifecycle(player.positionMs)
     val c = MaterialTheme.colorScheme
     Canvas(Modifier.fillMaxWidth().height(5.dp)) {

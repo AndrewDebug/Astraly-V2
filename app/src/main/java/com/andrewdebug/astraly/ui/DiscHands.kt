@@ -182,6 +182,7 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
     var saving by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
     val preview = desk.inspect != null
+    val playback by desk.model.playback.state.collectAsStateWithLifecycle()
     val tick = mechanicalClick()
     var run by remember { mutableIntStateOf(0) }
     var failedBacks by remember(record.key,run) { mutableStateOf(emptySet<String>()) }
@@ -206,7 +207,9 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                     Text(albumTitle ?: record.title,style=MaterialTheme.typography.headlineSmall,fontFamily=FontFamily.Serif)
                     Text(if(my) project?.artist ?: record.artist else record.artist,color=colors.primary)
                 }
-                if (record.songs.isNotEmpty()) FilledTonalButton({
+                val canListen = if (playback.external) record.fromSession && playback.remote?.actions?.play == true
+                    else !record.fromSession
+                if (record.songs.isNotEmpty() && canListen) FilledTonalButton({
                     tick(); desk.play(record,journey=true); desk.go(DiscPage.DECK,record)
                 }) { Icon(Icons.Rounded.PlayArrow,null); Text("Ouvir") }
             }
@@ -246,10 +249,19 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                 }
             }
             if (desk.inspect == null) {
-                AlbumLine("${record.songs.size} faixas   ·   ${record.subtitle}", tracks) { tracks = !tracks }
-                AnimatedVisibility(tracks) { DiscTracks(desk,record) }
-                AlbumLine("Na minha coleção",saving) { saving = !saving }
-                AnimatedVisibility(saving) { Column { CollectionActions(desk,record,vault) } }
+                if (record.fromSession) {
+                    Text("Faixa atual · ${playback.remote?.label.orEmpty()}", style = MaterialTheme.typography.labelMedium)
+                    DiscTracks(desk,record)
+                    if (edition != null && edition.archive.media.isNotEmpty()) {
+                        AlbumLine("Faixas da edição física", tracks) { tracks = !tracks }
+                        AnimatedVisibility(tracks) { Column { MediumSelector(desk,record,edition.archive) } }
+                    }
+                } else {
+                    AlbumLine("${record.songs.size} faixas   ·   ${record.subtitle}", tracks) { tracks = !tracks }
+                    AnimatedVisibility(tracks) { DiscTracks(desk,record) }
+                    AlbumLine("Na minha coleção",saving) { saving = !saving }
+                    AnimatedVisibility(saving) { Column { CollectionActions(desk,record,vault) } }
+                }
             } else if (edition != null) {
                 EditionFacts(edition)
                 MediumSelector(desk,record,edition.archive)

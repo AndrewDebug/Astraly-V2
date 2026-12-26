@@ -26,7 +26,7 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
     }
 
     internal val positionMs get() = if (external) connect.clock.value.estimate() ?: 0L else native.positionMs
-    internal val advancing get() = if (external) connect.clock.value.let { it.moving && it.position != null } else native.advancing
+    internal val advancing get() = if (external) connect.clock.value.let { it.moving && it.position != null && it.stamp > 0 } else native.advancing
     internal val positionChanges = state.map { it.remote?.packageName }.distinctUntilChanged().flatMapLatest { pkg ->
         if (pkg == null) native.positionChanges else connect.clock.map { it.stamp }
     }
