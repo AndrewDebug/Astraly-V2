@@ -5,4 +5,9 @@ local.properties
 *.iml
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.keystore.b64
+*.jks.b64
+keystore.properties
 .kotlin/

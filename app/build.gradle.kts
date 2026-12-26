@@ -19,6 +19,26 @@ android {
         versionName = "0.0.6"
     }
 
+    // User APKs use a non-debuggable release variant. Local builds and
+    // pull requests never need access to the distribution key.
+    if (providers.environmentVariable("ASTRALY_SIGNING").orNull == "true") {
+        fun required(name: String) = providers.environmentVariable(name).orNull
+            ?.takeIf { it.isNotBlank() } ?: error("Missing signing setting: $name")
+
+        val persistent = signingConfigs.create("astraly") {
+            storeFile = file(required("ASTRALY_KEYSTORE_PATH")).also {
+                check(it.isFile && it.length() > 0) { "Missing Astraly keystore" }
+            }
+            storePassword = required("ASTRALY_KEYSTORE_PASSWORD")
+            keyAlias = required("ASTRALY_KEY_ALIAS")
+            keyPassword = required("ASTRALY_KEY_PASSWORD")
+            enableV2Signing = true
+        }
+        buildTypes.getByName("release") {
+            signingConfig = persistent
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
