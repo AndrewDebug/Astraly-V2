@@ -55,8 +55,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
     var turning by remember(record?.key) { mutableStateOf(false) }
     val drawer = animateFloatAsState(if (ejected && !turning) 1f else 0f, tween(duration), label="Encaixe")
     val insert = remember(record?.key) { Animatable(if (duration > 0 && !ejected) .91f else 0f) }
-    val animate = playing && !ejected && duration > 0
-    val saving = discEconomy()
+    val animate = playing && !ejected
     var inSight by remember { mutableStateOf(false) }
     var native by remember { mutableStateOf(false) }
     var renderer by remember { mutableStateOf("") }
@@ -73,8 +72,7 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
     val running = inSight && animate && LocalTabVisible.current &&
         resumed.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(pressed) { if (pressed != 2) { delay(120); pressed = 2 } }
-    LaunchedEffect(insert, native) {
-        if (!native) delay(370)
+    LaunchedEffect(insert) {
         insert.animateTo(0f, tween(duration))
     }
     val title = if (ejected) "Examinar disco" else "Ejetar disco"
@@ -126,12 +124,13 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                 }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } },
                 deck=!returning,deckRecord=record,onMotor={ turning=it },onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
                 if (ejected && medium!=null) FlatAlbum(medium,edition,form,scans,pose())
-                else SimpleTray(medium,edition,false,running && !saving,Modifier.fillMaxWidth(),eject)
+                else SimpleTray(medium,edition,false,running,Modifier.fillMaxWidth(),eject)
             }
         }
         val source = when {
             native && Panel.LABEL !in surfaces -> "Disco ilustrativo"
             scans.any { it.designed } -> "Minha edição"
+            edition?.conventional==true -> "Embalagem da edição convencional"
             labelPhoto(medium,edition,scans)?.sourceEdition?.isNotBlank()==true -> "Disco · arte complementar"
             labelPhoto(medium,edition,scans) != null -> "Arte da mídia"
             medium?.print?.image != null -> "CD pessoal"
@@ -185,7 +184,7 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
     val lookup = locatePressing(desk,record,vault,!preview,run,failedBacks) { reload = it to run }
     val my = record.key in vault.personal && !preview
     val project = vault.jackets[record.key]
-    val albumTitle = if (my) project?.title else edition?.pressing?.name
+    val albumTitle = if (my) project?.title else if (edition?.conventional==true) record.title else edition?.pressing?.name
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
         horizontalAlignment=Alignment.CenterHorizontally) {
@@ -206,6 +205,8 @@ internal fun Unbox(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, va
                     tick(); desk.play(record,journey=true); desk.go(DiscPage.DECK,record)
                 }) { Icon(Icons.Rounded.PlayArrow,null); Text("Ouvir") }
             }
+            if (!my && edition?.conventional==true)
+                Text("Embalagem da edição convencional",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
             if (lookup != null) {
                 if (lookup.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(lookup,style=MaterialTheme.typography.bodySmall)

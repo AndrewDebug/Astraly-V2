@@ -112,16 +112,33 @@ internal fun DigitalImage(record: DiscRecord, edition: DiscEdition?, form: CaseG
 }
 
 @Composable
-internal fun ScanArt(scan: PrintScan, modifier: Modifier) {
-    val candidates = remember(scan) { listOf(scan.url, scan.large, scan.original).distinct() }
-    var index by remember(scan) { mutableIntStateOf(0) }
-    if (index < candidates.size) {
-        coil.compose.SubcomposeAsyncImage(candidates[index], scan.label(),
-            printLoader(LocalContext.current,candidates[index]), modifier,
-            contentScale = ContentScale.Fit, loading = { PaperStock(Modifier.fillMaxSize()) }, onError = { index++ })
-    } else Box(modifier, Alignment.Center) {
-        PaperStock(Modifier.matchParentSize())
-        Icon(Icons.Rounded.BrokenImage, "Imagem indisponível · ilustração",tint=Color.White)
+internal fun ScanArt(scan: PrintScan, modifier: Modifier, limit: Int = 640) {
+    val context = LocalContext.current
+    var retry by remember(scan) { mutableIntStateOf(0) }
+    key(scan,limit,retry) {
+        var failed by remember { mutableStateOf(false) }
+        val image by produceState<android.graphics.Bitmap?>(null) {
+            val links = when {
+                limit >= 2048 -> listOf(scan.original,scan.large,scan.url)
+                limit > 640 -> listOf(scan.large,scan.url,scan.original)
+                else -> listOf(scan.url,scan.large,scan.original)
+            }
+            val slot = kotlinx.coroutines.sync.Semaphore(1)
+            for (url in links.distinct().filter { it.isNotBlank() }) {
+                val bitmap = loadPrint(context,url,limit,Panel.FRONT,null,false,slot,persist=limit>640) {}
+                if (bitmap != null) { value = bitmap; return@produceState }
+            }
+            failed = true
+        }
+        val ready = image
+        when {
+            ready != null -> Image(ready.asImageBitmap(),scan.label(),modifier,contentScale=ContentScale.Fit)
+            failed -> Box(modifier.clickable { retry++ }, Alignment.Center) {
+                PaperStock(Modifier.matchParentSize())
+                Icon(Icons.Rounded.BrokenImage,"Imagem indisponível · tentar novamente",tint=Color.White)
+            }
+            else -> PaperStock(modifier)
+        }
     }
 }
 
@@ -143,21 +160,52 @@ internal fun FlatPrint(scan: PrintScan?, role: String, panel: Panel, modifier: M
     else Image(image.asImageBitmap(),scan?.label(),modifier,contentScale=ContentScale.Fit)
 }
 
+// Focus and battery policy are transient. Only explicit motion preferences disable spin.
+@Composable
+internal fun discSpinAllowed(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    val key = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+    fun allowed() = android.provider.Settings.Global.getFloat(resolver,key,1f) > 0f
+    var enabled by remember(resolver) { mutableStateOf(allowed()) }
+    DisposableEffect(resolver) {
+        val watcher = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { enabled = allowed() }
+        }
+        resolver.registerContentObserver(android.provider.Settings.Global.getUriFor(key),false,watcher)
+        enabled = allowed()
+        onDispose { resolver.unregisterContentObserver(watcher) }
+    }
+    return LocalMotion.current == Motion.NORMAL && enabled
+}
+
 // Keep the label and hub in object space. The reflected light stays in room space.
 @Composable
 internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modifier, moving: Boolean = false,
     dataSide: Boolean = false) {
     val style = LocalDesign.current.disc
-    val spin = remember { Animatable(0f) }
-    val enabled = moving && discTime(100) > 0
+    var angle by remember(record?.key) { mutableFloatStateOf(0f) }
+    var speed by remember(record?.key) { mutableFloatStateOf(0f) }
+    val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val allowed = discSpinAllowed() && LocalTabVisible.current &&
+        lifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+        androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val enabled = moving && allowed
     val scan = labelPhoto(record,edition,localPrints(record,edition) + edition?.archive?.scans.orEmpty())
     val disc = record?.print
     val ink = listOf(Color(0xffAFC6DC), Color(0xffFFD584), Color(0xffAE99E4))[disc?.finish ?: LocalDesign.current.detail]
-    LaunchedEffect(enabled,style.rpm) {
-        if (enabled) while (isActive) {
-            spin.animateTo(360f, tween(((360f - spin.value) * 1000f / (6f*style.rpm)).toInt().coerceAtLeast(1), easing = LinearEasing))
-            spin.snapTo(0f)
-            withFrameNanos { }
+    LaunchedEffect(record?.key,enabled,allowed,style.rpm) {
+        if (!allowed) { speed = 0f; return@LaunchedEffect }
+        val target = if (enabled) style.rpm * 6f else 0f
+        if (target == 0f && speed == 0f) return@LaunchedEffect
+        var before = withFrameNanos { it }
+        val brake = speed / .75f
+        while (isActive && (speed > 0f || enabled)) {
+            val now = withFrameNanos { it }
+            val dt = (now-before).coerceIn(0L,100_000_000L) / 1e9f
+            before = now
+            speed = if (enabled) speed + (target-speed)*(1f-kotlin.math.exp(-dt/.16f))
+                else (speed-brake*dt).coerceAtLeast(0f)
+            angle = (angle + speed*dt) % 360f
         }
     }
     Box(modifier.aspectRatio(1f).clip(CircleShape).background(ink).drawWithCache {
@@ -178,7 +226,7 @@ internal fun Optical(record: DiscRecord?, edition: DiscEdition?, modifier: Modif
             drawCircle(Color(0xff0F1218), r * .124f)
         }
     }, Alignment.Center) {
-        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = spin.value }, Alignment.Center) {
+        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }, Alignment.Center) {
             Foil(Modifier.fillMaxSize())
             if (!dataSide) {
                 when {

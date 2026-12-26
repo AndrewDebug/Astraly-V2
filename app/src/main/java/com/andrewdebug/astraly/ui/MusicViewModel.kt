@@ -165,7 +165,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val vault = cabinet.flow.catch { e ->
         if (e !is IOException) throw e
         messages.tryEmit("Não foi possível abrir a estante virtual.")
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DiscVault())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DiscVault(restored=false))
     internal val discShelf = combine(vault, library, albums) { items, library, albums ->
         virtualShelf(items, library, albums)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<DiscRecord>())

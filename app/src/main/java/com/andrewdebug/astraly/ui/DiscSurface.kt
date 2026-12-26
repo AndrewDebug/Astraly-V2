@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.TextureView
 import android.view.Surface
@@ -38,7 +39,6 @@ import coil.request.CachePolicy
 import kotlinx.coroutines.CancellationException
 import coil.request.ImageRequest
 import com.andrewdebug.astraly.data.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,13 +55,14 @@ import com.andrewdebug.astraly.playback.PlaybackState
 
 internal fun PlaybackState.drives(record: DiscRecord): Boolean {
     val id = current?.id ?: return false
-    return playing && advancing && !buffering && !failed && record.songs.any { it.id==id }
+    // advancing is Media3 isPlaying, including suppression, buffering and end-of-stream.
+    return advancing && record.songs.any { it.id == id }
 }
 
 // The window and GL objects are owned exclusively by this render thread.
 // Frame requests coalesce when the GPU is busy. There is no idle render loop.
 private class DiscWindow(
-    private val target: SurfaceTexture, private var form: CaseGeometry,
+    private val trace: ArtTrace?, private val target: SurfaceTexture, private var form: CaseGeometry,
     initialAngle: Double, private val motor: (Boolean) -> Unit,
     private val design: StudioDesign, private val dye: Int, private val onUpload: (Panel, Bitmap) -> Unit, private val onFailure: (String) -> Unit
 ) {
@@ -72,11 +73,12 @@ private class DiscWindow(
     private var queued = false
     private var activeWindow = false
     private var spinning = false
+    private var saving = false
     private var remaining = 0.0
     private var config: EGLConfig? = null
     private val textures = mutableMapOf<Panel,Bitmap>()
     @Volatile private var closed = false
-    @Volatile private var pose = ObjectPose()
+    private var pose = ObjectPose()
     @Volatile private var width = 0
     @Volatile private var height = 0
     private var display = EGL_NO_DISPLAY
@@ -88,7 +90,23 @@ private class DiscWindow(
     private var phase = "EGL"
     private var bridge: Surface? = null
     private lateinit var vsync: Choreographer
-    private val callback = Choreographer.FrameCallback { time -> guarded { draw(time) } }
+    // A single outstanding frame can get stranded across display sleep.
+    // Recover that request once, without a polling loop or idle renders.
+    private var retryPending = false
+    private val recoverFrame: Runnable = Runnable {
+        guarded {
+            if (activeWindow && queued && !retryPending) {
+                retryPending = true
+                trace?.note("Callback EGL","Reagendado após atraso")
+                rearm()
+            }
+        }
+    }
+    private val callback = Choreographer.FrameCallback { time ->
+        handler.removeCallbacks(recoverFrame)
+        retryPending = false
+        guarded { draw(time) }
+    }
     private var previous = 0L
     private var velocity = 0.0
     @Volatile var rotation = initialAngle
@@ -142,14 +160,22 @@ private class DiscWindow(
         }
     }
     fun resize(w: Int, h: Int) { width = w; height = h; request() }
-    fun update(value: ObjectPose) {
-        val wake = value.lit && !pose.lit || value.motion && !pose.motion
-        pose = value
-        if (wake) handler.post { guarded { rearm() } } else request()
+    // Serialize transport, visibility and callback ownership on the EGL looper.
+    fun update(value: ObjectPose, economy: Boolean) {
+        handler.post { guarded {
+            val old = pose
+            val wake = old.lit != value.lit || old.motion != value.motion ||
+                old.braking != value.braking || saving != economy
+            pose = value
+            saving = economy
+            if (wake) rearm() else request()
+        } }
     }
     fun activate(value: Boolean) {
         handler.post { guarded {
+            if (activeWindow == value) return@guarded
             activeWindow = value
+            retryPending = false
             previous = 0L
             if (!value) {
                 velocity = 0.0
@@ -157,7 +183,19 @@ private class DiscWindow(
                 report(false)
             }
             rearm()
+            if (!value) diagnose("janela inativa",0.0,true)
         } }
+    }
+    private var lastReport = 0L
+    private var lastReason = ""
+    private fun diagnose(reason: String, target: Double, force: Boolean = false) {
+        if (trace == null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && reason == lastReason && now-lastReport < 750L) return
+        lastReport = now
+        lastReason = reason
+        trace.note(if (pose.deck || pose.dock > 0f) "EGL · motor" else "EGL · estojo","foco=$activeWindow · $reason · ${(velocity/6).toInt()} / ${(target/6).toInt()} RPM · " +
+            "callback=${if (queued) "agendado" else "ocioso"} · economia=$saving")
     }
     private fun report(moving: Boolean) {
         if (moving!=spinning) {
@@ -167,6 +205,7 @@ private class DiscWindow(
     }
     private fun rearm() {
         vsync.removeFrameCallback(callback)
+        handler.removeCallbacks(recoverFrame)
         queued=false
         request()
     }
@@ -200,7 +239,9 @@ private class DiscWindow(
         }
         if (!activeWindow || queued) return
         queued=true
-        vsync.postFrameCallback(callback)
+        if (!retryPending) handler.postDelayed(recoverFrame,600L)
+        if (saving && spinning) vsync.postFrameCallbackDelayed(callback, 30L)
+        else vsync.postFrameCallback(callback)
     }
 
     private fun restoreContext() {
@@ -229,8 +270,8 @@ private class DiscWindow(
         val renderer = scene ?: return
         if (w <= 0 || h <= 0) { previous = 0L; return }
         val seated = if (p.deck) !p.empty && p.eject < .012f else p.dock >= .999f
-        val active = p.motion && p.focused
-        val targetSpeed = if (active && seated && p.lit) p.rpm * 6.0 else 0.0
+        val active = p.motion
+        val targetSpeed = if (active && seated && p.lit && !p.braking) p.rpm * 6.0 else 0.0
         val dt = if (previous == 0L) 0.0 else (time - previous).coerceIn(0L,100_000_000L) / 1e9
         if (!active) {
             velocity=0.0
@@ -266,12 +307,21 @@ private class DiscWindow(
         report(moving)
         previous = if (moving) time else 0L
         if (moving || renderer.blending) request()
+        diagnose(when {
+            !active -> "movimento reduzido"
+            !seated -> "sem mídia encaixada"
+            targetSpeed > 0 -> "girando"
+            moving -> "freando"
+            p.braking -> "ejeção"
+            else -> "sem reprodução ativa"
+        },targetSpeed)
     }
     fun close() {
         if (closed) return
         closed = true
         handler.post {
             try {
+                handler.removeCallbacks(recoverFrame)
                 if (::vsync.isInitialized) vsync.removeFrameCallback(callback)
                 if (display != EGL_NO_DISPLAY) {
                     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
@@ -291,23 +341,37 @@ private class DiscWindow(
     }
 }
 
-private class AlbumSurface(context: Context, var form: CaseGeometry, val design: StudioDesign, val dye: Int, var wrap: Boolean,
+private class AlbumSurface(context: Context, val trace: ArtTrace?, var form: CaseGeometry, val design: StudioDesign, val dye: Int, var wrap: Boolean,
     val motor: (Boolean) -> Unit, val loaded: (Panel, Boolean) -> Unit, val failure: (String) -> Unit, val ready: (String) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener {
     private var window: DiscWindow? = null
     private var angle = 0.0
     private var hostResumed = false
-    fun setResumed(value: Boolean) {
-        hostResumed=value
-        window?.activate(value && windowVisibility==VISIBLE && hasWindowFocus())
+    var focused by mutableStateOf(false)
+        private set
+    private val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { sync(it) }
+    private fun sync(hasFocus: Boolean = hasWindowFocus()) {
+        focused = hostResumed && isAttachedToWindow && windowVisibility == VISIBLE && hasFocus
+        window?.activate(focused)
     }
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        super.onWindowFocusChanged(hasWindowFocus)
-        window?.activate(hostResumed && windowVisibility==VISIBLE && hasWindowFocus)
+    fun setResumed(value: Boolean) {
+        hostResumed = value
+        sync()
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        sync()
+    }
+    override fun onDetachedFromWindow() {
+        if (viewTreeObserver.isAlive) viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+        sync(false)
+        super.onDetachedFromWindow()
     }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        window?.activate(hostResumed && visibility==VISIBLE && hasWindowFocus())
+        sync()
     }
+    private var economy = false
     private var pose = ObjectPose()
     private val images = mutableMapOf<Panel,Bitmap>()
     private val drafts = mutableMapOf<Panel,Bitmap>()
@@ -316,7 +380,11 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
         if (bitmap==null) drafts.remove(panel) else drafts[panel]=bitmap
         if (images[panel]==null) window?.image(panel,bitmap)
     }
-    fun display(value: ObjectPose) { pose = value; window?.update(value) }
+    fun display(value: ObjectPose, saving: Boolean) {
+        pose = value
+        economy = saving
+        window?.update(value,saving)
+    }
     private val folds = FloatArray(Panel.entries.size)
     val textureLimit get() = window?.maxTexture ?: 1024
     fun upload(panel: Panel, image: Bitmap?, fold: Float = 0f) {
@@ -334,14 +402,14 @@ private class AlbumSurface(context: Context, var form: CaseGeometry, val design:
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         announced = false
         val epoch = ++generation
-        val next = DiscWindow(surface,form,angle,{ moving ->
+        val next = DiscWindow(trace,surface,form,angle,{ moving ->
             post { if (generation==epoch) motor(moving) }
         },design,dye,{ face, bitmap ->
             post { if (generation == epoch && images[face] === bitmap) loaded(face,true) }
         }) { reason -> post { if (generation == epoch) failure(reason) } }
         next.shape(form,wrap)
         window = next
-        next.update(pose)
+        next.update(pose,economy)
         (drafts+images).forEach { (key, bitmap) -> next.image(key,bitmap,folds[key.ordinal]) }
         next.resize(width,height)
         setResumed(hostResumed)
@@ -400,9 +468,6 @@ private fun discPower(): Pair<Boolean, Boolean> {
 }
 
 @Composable
-internal fun discEconomy() = discPower().let { it.first || it.second }
-
-@Composable
 internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: () -> ObjectPose, modifier: Modifier,
     deck: Boolean = false, medium: DiscRecord? = record, deckRecord: DiscRecord? = null, closedPreview: Boolean = false,
     onMotor: (Boolean) -> Unit = {}, onMode: (Boolean) -> Unit = {}, onStatus: (String) -> Unit = {},
@@ -413,12 +478,11 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
     val context = LocalContext.current
     val activity = remember(context) { context.getSystemService(ActivityManager::class.java) }
     val owner = LocalLifecycleOwner.current
-    val lifecycle by owner.lifecycle.currentStateFlow.collectAsState()
     var visible by remember { mutableStateOf(false) }
     // Window focus and GL version hints can be absent inside a Compose dialog.
     // Attempt the actual EGL surface, then report its first presented frame.
     val power = discPower()
-    val motion = discTime(200) > 0 && !power.first
+    val motion = discSpinAllowed()
     val small = power.first || activity?.isLowRamDevice == true
     val show = visible && LocalTabVisible.current
     var fault by remember(show,options.rendering) { mutableStateOf<String?>(null) }
@@ -498,14 +562,13 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
             if (render) {
                 var output by remember { mutableStateOf<AlbumSurface?>(null) }
                 AndroidView(modifier = Modifier.fillMaxSize(),
-                    factory = { owner -> AlbumSurface(owner,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,{ reportMotor(it) },{ panel,loaded ->
+                    factory = { owner -> AlbumSurface(owner,trace,shape,design.copy(finish=custom?.material ?: design.finish),dye,wrap,{ reportMotor(it) },{ panel,loaded ->
                         trace?.note("GL · $panel",if (loaded) "Upload confirmado" else "Textura liberada")
                         if (panel == Panel.BACK) trace?.note("Textura traseira",
                             if (loaded) "Upload GL concluído · BACK ativa" else "Invalidada · verso ilustrativo")
                         surfaces = if (loaded) surfaces+panel else surfaces-panel
                     },{ fault = it },{ chip = it }).also { output = it } })
-                val focused = lifecycle.isAtLeast(Lifecycle.State.RESUMED) &&
-                    androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                val focused = output?.focused == true
                 val audio = LocalDiscDesk.current?.model?.playback
                 DisposableEffect(output,owner) {
                     val target=output
@@ -513,19 +576,24 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                         if (event==Lifecycle.Event.ON_RESUME) target?.setResumed(true)
                         if (event==Lifecycle.Event.ON_PAUSE || event==Lifecycle.Event.ON_STOP) target?.setResumed(false)
                     }
+                    target?.setResumed(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
                     owner.lifecycle.addObserver(observer)
                     onDispose { owner.lifecycle.removeObserver(observer); target?.setResumed(false) }
                 }
-                LaunchedEffect(output,options.rpm,motion,focused,deckRecord,audio) {
+                LaunchedEffect(output,options.rpm,motion,focused,power.first,deckRecord,audio) {
                     val target = output ?: return@LaunchedEffect
-                    val changes = snapshotFlow { currentPose().copy(focused=focused,motion=motion,rpm=options.rpm) }
+                    val changes = snapshotFlow { currentPose().copy(motion=motion,rpm=options.rpm) }
                     if (audio!=null && deckRecord!=null && deckRecord.key!="studio:proof") {
                         // Transport events can come from the headset, notification or
                         // another UI. Never depend on a captured function reference.
-                        val running = audio.state.map { it.drives(deckRecord) }.distinctUntilChanged()
+                        val running = audio.state.map {
+                            val drives = it.drives(deckRecord)
+                            trace?.note("Transporte","isPlaying=${it.advancing} · intenção=${it.playing} · buffer=${it.buffering} · neste disco=$drives")
+                            drives
+                        }.distinctUntilChanged()
                         changes.combine(running) { next,advancing -> next.copy(lit=advancing && !next.braking) }
-                            .distinctUntilChanged().collect { target.display(it) }
-                    } else changes.collect { target.display(it) }
+                            .distinctUntilChanged().collect { target.display(it,power.first) }
+                    } else changes.collect { target.display(it,power.first) }
                 }
                 if (focused && deckRecord != null) output?.let { display ->
                     key(display) { DeckReadout(deckRecord,edition) { p, b -> display.upload(p,b) } }
@@ -533,7 +601,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 LaunchedEffect(focused,motion,power,options.rpm,deckRecord?.key) {
                     if (deckRecord != null) trace?.note("Motor visual",when {
                         !focused -> "Sem foco"
-                        power.first -> "Pausado na economia de bateria"
+                        power.first && motion -> "Economia · cadência reduzida"
                         !motion -> "Movimento reduzido"
                         else -> "${options.rpm} RPM ao reproduzir · sincronização vertical"
                     })
@@ -551,7 +619,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 } }
                 // Only three changing sheet slots. The current sheet never
                 // evicts itself on a swipe or invalidates the case textures.
-                val slots = remember { Semaphore(if (small) 2 else 3) }
+                val slots = remember(small) { Semaphore(if (small) 2 else 3) }
                 val fullRecord = deckRecord ?: record
                 var front by remember(edition?.pressing?.id,record?.cover) { mutableStateOf<Bitmap?>(null) }
                 // Catalog cover remains a separate proof and can never win over a scan.
@@ -559,6 +627,9 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 if (record!=null) {
                     LaunchedEffect(localArt,record.cover,small) {
                         val uri = localArt ?: record.cover ?: return@LaunchedEffect
+                        if (localArt == null && withContext(Dispatchers.IO) {
+                                sources[if (deck) Panel.LABEL else Panel.FRONT].orEmpty().any { PhysicalArtVault.present(context,it) }
+                            }) return@LaunchedEffect
                         catalog = loadPrint(context,uri,if(small) 480 else 1024,Panel.FRONT,null,false,slots) {}
                     }
                 }
@@ -575,9 +646,12 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                                 output?.draft(panel,sheet)
                             }
                         }
-                        LaunchedEffect(output,scan,refresh,small,i) {
+                        DisposableEffect(output,scan.original,i) {
+                            val target = output
+                            onDispose { target?.upload(panel,null); target?.draft(panel,null) }
+                        }
+                        LaunchedEffect(output,scan,refresh,i) {
                             val target = output ?: return@LaunchedEffect
-                            target.upload(panel,null)
                             if (record?.key == "studio:proof") {
                                 target.upload(panel,withContext(Dispatchers.Default) { studioProof(i+1) })
                                 return@LaunchedEffect
@@ -636,7 +710,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                 }
                 for (face in faces.filterNot { it in preview }) key(face) {
                     val links = sources[face].orEmpty()
-                    DisposableEffect(output,edition?.pressing?.id,links) {
+                    DisposableEffect(output,edition?.pressing?.id,links.firstOrNull()?.original) {
                         val target = output
                         onDispose { target?.upload(face,null) }
                     }
@@ -648,7 +722,10 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                             target.upload(face, withContext(Dispatchers.Default) { studioProof(if (face == Panel.LEAF) 1 else 0) })
                             return@LaunchedEffect
                         }
-                        if (links.isNotEmpty() && face!=Panel.FRONT && !deck) {
+                        val local = if (links.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                            links.filter { it.personal || PhysicalArtVault.present(context,it) }
+                        }
+                        if (links.isNotEmpty() && local.isEmpty() && face!=Panel.FRONT && !deck) {
                             // Wake immediately when the user exposes this side. Otherwise let
                             // the cover, visible spread and label take the decoder slots first.
                             val wait = when (face) { Panel.BACK -> 270L; Panel.LABEL -> 480L; else -> 800L }
@@ -673,7 +750,7 @@ internal fun PhysicalObject(record: DiscRecord?, edition: DiscEdition?, pose: ()
                             Panel.LEAF -> "Booklet"
                             else -> face.name.lowercase(java.util.Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
                         }
-                        for (scan in links) {
+                        for (scan in local + (links - local.toSet())) {
                             val found = preparedScan(context,scan,role,face,limit,trace,refresh>0,slots) { misses++ }
                                 ?: continue
                             if (isActive) {
@@ -709,10 +786,12 @@ internal suspend fun preparedScan(context: Context, scan: PrintScan, role: Strin
     for (link in links) {
         val bitmap = loadPrint(context,link,limit,face,trace,refresh,slots) { absent++ } ?: continue
         try {
+            val start = SystemClock.elapsedRealtime()
             val fit = if (scan.personal || scan.designed) null
-                else ScanNormalizer.analyze(context,scan,role,bitmap,trace,refresh)
+                else PhysicalArtVault.fit(context,scan,role,bitmap,trace,refresh)
+            val mapped = if (fit?.accepted == true) ScanNormalizer.apply(bitmap,fit,limit) else bitmap
+            trace?.note("Normalização · $face","${SystemClock.elapsedRealtime()-start} ms")
             if (fit?.accepted==false) return null
-            val mapped = if (fit==null) bitmap else ScanNormalizer.apply(bitmap,fit,limit)
             val source = when {
                 scan.designed -> "Disc Creator"
                 scan.personal -> "Foto pessoal"
@@ -732,62 +811,72 @@ internal suspend fun preparedScan(context: Context, scan: PrintScan, role: Strin
     return null
 }
 
+private val transfers = Semaphore(3)
+
 internal suspend fun loadPrint(context: Context, link: String, limit: Int, face: Panel,
-    trace: ArtTrace?, refresh: Boolean, slots: Semaphore, missing: () -> Unit): Bitmap? {
-    val remote = link.startsWith("https://coverartarchive.org/")
+    trace: ArtTrace?, refresh: Boolean, slots: Semaphore, persist: Boolean = true,
+    missing: () -> Unit): Bitmap? {
+    val id = PhysicalArtVault.key(link)
+    val loader = printLoader(context,link)
     val watch = ArtProbe(trace,"Imagem · $face")
-    val builder = ImageRequest.Builder(context).data(link).size(limit).scale(coil.size.Scale.FIT)
+    fun request(data: Any) = ImageRequest.Builder(context).data(data).size(limit).scale(coil.size.Scale.FIT)
         .allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888)
-    if (remote) {
-        builder.tag(ArtProbe::class.java,watch)
-        if (refresh) builder.memoryCachePolicy(CachePolicy.WRITE_ONLY).diskCachePolicy(CachePolicy.WRITE_ONLY)
+    suspend fun decoded(result: SuccessResult): Bitmap? {
+        val source = (result.drawable as? BitmapDrawable)?.bitmap ?: return null
+        return if (source.config == Bitmap.Config.ARGB_8888) source else withContext(Dispatchers.Default) {
+            source.copy(Bitmap.Config.ARGB_8888,false)
+        }
     }
-    try {
-        val loader = printLoader(context,link)
-        val result = resumeArt(trace, "Imagem · $face") {
-            // A scan can serve two faces, or a sleeve and its opened page.
-            // Let Coil see the first request's warmed cache before decoding again.
-            val response = if (remote) PhysicalEditions.artwork.forUrl(link.toHttpUrl()) {
-                slots.withPermit { loader.execute(builder.build()) }
-            } else slots.withPermit { loader.execute(builder.build()) }
-            if (response is ErrorResult) throw response.throwable
-            response
+    suspend fun read(local: java.io.File?, epoch: Long): Bitmap? {
+        if (local != null) {
+            val start = SystemClock.elapsedRealtime()
+            val result = loader.execute(request(local).build())
+            if (result is ErrorResult && result.throwable is CancellationException) throw result.throwable
+            val bitmap = (result as? SuccessResult)?.let { decoded(it) }
+            if (bitmap != null) {
+                trace?.note("Imagem · $face","arquivo local · ${bitmap.width} × ${bitmap.height}")
+                trace?.note("Tempo · $face","download 0 ms · decodificação ${SystemClock.elapsedRealtime()-start} ms")
+                return bitmap
+            }
+            trace?.note("Arquivo · $face","$id · falha de leitura")
         }
-        val source = (result.drawable as? BitmapDrawable)?.bitmap
-        if (source == null) {
-            watch.finish("SKIPPED_TRANSIENT · sem bitmap")
-            return null
+        val builder = request(link)
+        if (id != null) {
+            builder.tag(ArtProbe::class.java,watch)
+            if (refresh) builder.memoryCachePolicy(CachePolicy.WRITE_ONLY).diskCachePolicy(CachePolicy.WRITE_ONLY)
         }
-        val bitmap = if (source.config == Bitmap.Config.ARGB_8888) source else withContext(Dispatchers.Default) {
-            requireNotNull(source.copy(Bitmap.Config.ARGB_8888,false))
+        var elapsed = 0L
+        suspend fun execute(): SuccessResult {
+            val start = SystemClock.elapsedRealtime()
+            val result = loader.execute(builder.build())
+            elapsed = SystemClock.elapsedRealtime()-start
+            if (result is ErrorResult) throw result.throwable
+            return result as SuccessResult
         }
-        val origin = (result as SuccessResult).dataSource
-        val key = result.diskCacheKey
-        if (trace!=null && remote && key!=null) withContext(Dispatchers.IO) {
-            // Read bounds only from Coil's local copy. Never fetch an extra
-            // full-size original just to populate the diagnostic panel.
-            try {
-                loader.diskCache?.openSnapshot(key)?.use { entry ->
-                    val bounds=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                    android.graphics.BitmapFactory.decodeFile(entry.data.toFile().path,bounds)
-                    if (bounds.outWidth>0) trace.note("Arquivo · $face",
-                        "${bounds.outWidth} × ${bounds.outHeight} px · variante recebida")
-                }
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_:Exception) { /* Eviction during inspection has no effect on the decoded image. */ }
+        val result = resumeArt(trace,"Imagem · $face") {
+            if (id != null) transfers.withPermit { slots.withPermit { execute() } }
+            else slots.withPermit { execute() }
         }
-        val state = when (origin) {
-            coil.decode.DataSource.NETWORK -> "MISS"
-            else -> if (remote) "HIT_POS" else "local / cache"
+        val bitmap = decoded(result) ?: return null
+        watch.finish("${result.dataSource} · ${bitmap.width} × ${bitmap.height}")
+        trace?.note("Tempo · $face","download ${watch.transferMs} ms · decodificação/Coil ${(elapsed-watch.transferMs).coerceAtLeast(0)} ms")
+        if (persist && id != null) {
+            val snapshot = try { result.diskCacheKey?.let { loader.diskCache?.openSnapshot(it) } }
+                catch (_: java.io.IOException) { null }
+            snapshot.use {
+                PhysicalArtVault.save(context,id,epoch,bitmap,it?.data?.toFile(),trace,face.name)
+            }
         }
-        watch.finish("$state · $origin · ${bitmap.width} × ${bitmap.height} · ${bitmap.config}")
         return bitmap
+    }
+    return try {
+        if (id != null) PhysicalArtVault.access(context,id,trace,face.name) { file,epoch -> read(file,epoch) }
+        else read(null,0L)
     } catch (cancel: CancellationException) { throw cancel }
     catch (e: Exception) {
-        // Never reject an edition for a local decoder failure, GL issue or provider cooldown.
-        if (remote && watch.missing) missing()
+        if (id != null && watch.missing) missing()
         watch.finish("SKIPPED_TRANSIENT · ${e.javaClass.simpleName}")
-        return null
+        null
     }
 }
 

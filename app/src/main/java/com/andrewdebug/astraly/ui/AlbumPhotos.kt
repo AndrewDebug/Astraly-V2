@@ -36,11 +36,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 
 internal val LocalAlbumPhotos = compositionLocalOf<Map<String,List<PrintScan>>> { emptyMap() }
 
@@ -142,9 +139,6 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
             key(scan) {
                 var zoom by remember { mutableFloatStateOf(1f) }
                 var pan by remember { mutableStateOf(Offset.Zero) }
-                var failed by remember { mutableIntStateOf(0) }
-                val context = LocalContext.current
-                val urls = remember(scan) { listOf(scan.original,scan.large,scan.url).distinct() }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().pointerInput(scan) {
                     detectTapGestures(onDoubleTap = { zoom = if (zoom > 1.01f) 1f else 2.6f; pan = Offset.Zero })
                 }.pointerInput(scan) {
@@ -155,13 +149,9 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
                             (pan.y+delta.y).coerceIn(-size.height*reach,size.height*reach))
                     }
                 },Alignment.Center) {
-                    if (failed < urls.size) {
-                        val model = remember(failed) { ImageRequest.Builder(context).data(urls[failed]).size(2048).scale(coil.size.Scale.FIT).build() }
-                        SubcomposeAsyncImage(model,scan.label(),printLoader(context,urls[failed]),Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
-                        },contentScale = ContentScale.Fit, loading = { Box(Modifier.fillMaxSize(),Alignment.Center) { CircularProgressIndicator() } },
-                            onError = { failed++ })
-                    } else TextButton({ failed = 0 }) { Text("Imagem indisponível · tentar novamente") }
+                    ScanArt(scan,Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
+                    },limit=2048)
                 }
                 Text(if (scan.sourceEdition.isNotBlank()) "Complemento · ${scan.sourceLabel} · ${scan.sourceEdition}" else if (scan.designed) "Disc Creator · edição pessoal" else if (scan.personal) "Foto pessoal" else "Cover Art Archive   ·   ${scan.caption}",
                     Modifier.padding(horizontal=16.dp),color=Color.LightGray,style=MaterialTheme.typography.bodySmall,maxLines=3)

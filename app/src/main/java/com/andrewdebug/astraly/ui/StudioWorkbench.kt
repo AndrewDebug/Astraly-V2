@@ -1,6 +1,9 @@
 package com.andrewdebug.astraly.ui
 
 import android.os.Build
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -329,7 +332,7 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
     ScalePicker("Rotação visual · ${d.rpm} RPM", listOf("Suave", "Natural", "Rápida"), d.rotation) {
         tray = false; proof = false; transport = true; set(d.copy(rotation=it))
     }
-    Note("A velocidade do disco é apenas visual. A economia de bateria e a redução de movimento pausam o giro.")
+    Note("A velocidade do disco é apenas visual. A economia reduz a frequência dos quadros. Movimento reduzido pausa o giro.")
     ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
     ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
     ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }
@@ -340,4 +343,60 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
         set(d.copy(sounds = it == 1))
     }
     Note("O clique depende dos sons de toque do Android. Abra o Disc Creator na estante para desenhar capas, discos e encartes.")
+    StoredPhysicalArt()
+}
+
+@Composable
+private fun StoredPhysicalArt() {
+    val context = LocalContext.current.applicationContext
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = !open }) { Text("Artes físicas armazenadas") }
+    if (!open) return
+    val store = remember(context) { DiscStore(context) }
+    var inventory by remember { mutableStateOf<PhysicalArtVault.Inventory?>(null) }
+    var pending by remember { mutableStateOf<PhysicalArtVault.Album?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var warning by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    suspend fun refresh() {
+        try {
+            inventory = PhysicalArtVault.inventory(context,store.flow.first())
+        } catch (_: java.io.IOException) { warning = "Não foi possível consultar as artes." }
+    }
+    LaunchedEffect(store) { refresh() }
+    warning?.let { Note(it) }
+    val data = inventory ?: return
+    val size = android.text.format.Formatter.formatFileSize(context,data.bytes)
+    Note("$size · ${data.albums.size} álbuns")
+    if (data.bytes == 0L) return
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max=220.dp)) {
+        items(data.albums,key={ it.id }) { album ->
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(album.label,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                TextButton({ pending=album },enabled=!clearing) { Text("Remover") }
+            }
+        }
+    }
+    TextButton({ pending=PhysicalArtVault.Album("","",emptySet()) },enabled=!clearing) {
+        Text("Limpar artes obtidas automaticamente")
+    }
+    val request = pending ?: return
+    AlertDialog(onDismissRequest={ pending=null },
+        title={ Text(if (request.id.isEmpty()) "Limpar artes automáticas?" else "Remover artes deste álbum?") },
+        text={ Text(listOf(request.label,"Somente as cópias locais das artes serão removidas. As edições escolhidas, fotos pessoais, projetos e downloads de áudio serão mantidos. Ao abrir o álbum, as artes poderão ser baixadas novamente.")
+            .filter { it.isNotBlank() }.joinToString("\n\n")) },
+        dismissButton={ TextButton({ pending=null }) { Text("Cancelar") } },
+        confirmButton={ TextButton({
+            pending=null
+            clearing=true
+            warning=null
+            scope.launch {
+                try {
+                    val ok = PhysicalArtVault.clear(context,store.flow.first(),request.id.takeIf { it.isNotEmpty() })
+                    if (!ok) warning="Algumas artes não puderam ser removidas."
+                    refresh()
+                } catch (_: java.io.IOException) { warning="Não foi possível limpar as artes." }
+                finally { clearing=false }
+            }
+        }) { Text("Remover") } })
 }

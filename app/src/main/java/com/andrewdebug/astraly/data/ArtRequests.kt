@@ -21,7 +21,7 @@ internal class ArtTrace private constructor() {
     fun note(key: String, text: String) {
         lines.update { old ->
             val next = old + (key to text)
-            if (next.size <= 48) next else next - next.keys.first()
+            if (next.size <= 100) next else next - next.keys.first()
         }
     }
     fun reset() { lines.value = emptyMap() }
@@ -49,7 +49,14 @@ internal class ArtProbe(private val trace: ArtTrace?, private val key: String) {
         retry = r.header("Retry-After").orEmpty()
         bytes = -1L
     }
-    fun received(count: Long) { bytes = count }
+    private var networkStart = 0L
+    var transferMs = 0L
+        private set
+    fun started() { networkStart = SystemClock.elapsedRealtime() }
+    fun received(count: Long) {
+        bytes = count
+        if (networkStart != 0L) transferMs = SystemClock.elapsedRealtime() - networkStart
+    }
     fun finish(result: String) {
         trace?.note(key, listOf(route, destination, if (bytes >= 0) "$bytes B" else "",
             "${SystemClock.elapsedRealtime()-start} ms", if (retry.isBlank()) "" else "Retry-After $retry",
@@ -125,6 +132,9 @@ internal class ArtRequests(private val archive: Boolean) {
                 else callTimeout(15,TimeUnit.SECONDS)
             }
             .eventListener(object : EventListener() {
+                override fun callStart(call: Call) {
+                    call.request().tag(ArtProbe::class.java)?.started()
+                }
                 override fun responseBodyEnd(call: Call, byteCount: Long) {
                     call.request().tag(ArtProbe::class.java)?.received(byteCount)
                 }

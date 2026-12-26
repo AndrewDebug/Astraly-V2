@@ -66,7 +66,8 @@ internal fun DiscRecord.reference(): Track? {
 }
 
 @Serializable
-internal data class DiscEdition(val pressing: Pressing, val archive: SleeveArchive)
+internal data class DiscEdition(val pressing: Pressing, val archive: SleeveArchive,
+    val artist: String = "", val album: String = "", val conventional: Boolean = false)
 
 @Serializable
 internal data class DiscVault(
@@ -85,7 +86,8 @@ internal data class DiscVault(
     val slots: List<String> = emptyList(),
     val sets: Map<String, List<String>> = emptyMap(),
     val additions: Map<String,List<PrintScan>> = emptyMap(),
-    val compared: Map<String,Long> = emptyMap()
+    val compared: Map<String,Long> = emptyMap(),
+    @kotlinx.serialization.Transient val restored: Boolean = true
 ) {
     fun edition(key: String): DiscEdition? {
         val item = selections[key]?.takeUnless { key in personal } ?: return null

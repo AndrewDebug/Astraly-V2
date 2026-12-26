@@ -15,7 +15,7 @@ internal fun pagePanel(index: Int) = Panel.entries[Panel.PAGE_A.ordinal + index.
 internal data class ObjectPose(
     val yaw: Float = 0f, val pitch: Float = -8f, val zoom: Float = 1f,
     val open: Float = 0f, val lift: Float = 0f, val flip: Float = 0f,
-    val paper: Float = 0f, val focused: Boolean = true, val deck: Boolean = false,
+    val paper: Float = 0f, val deck: Boolean = false,
     val eject: Float = 0f, val lit: Boolean = false, val press: Int = 2,
     val position: Float = 0f, val reading: Boolean = false, val twist: Float = 0f,
     val incline: Float = 0f, val dock: Float = 0f, val empty: Boolean = false,

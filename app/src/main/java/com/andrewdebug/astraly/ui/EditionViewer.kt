@@ -33,9 +33,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
-import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -87,7 +85,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                         failed = true // Offline or archive unavailable. Keep the last known photos.
                     } else {
                         archive = if (previous == null) fresh else previous.copy(
-                            scans=fresh.scans,artChecked=fresh.artChecked,detailsPending=true,unavailable=false)
+                            scans=(previous.scans+fresh.scans).distinctBy { it.original },artChecked=fresh.artChecked,detailsPending=true,unavailable=false)
                     }
                 }
                 val ready = archive
@@ -100,7 +98,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                 val updated = archive
                 if (previous != null && updated != null && updated != previous && updated.matches) desk.model.collectDisc {
                     if (selections[record.key]?.pressing?.id != selected.id) this
-                    else copy(selections=selections+(record.key to DiscEdition(selected,updated)))
+                    else copy(selections=selections+(record.key to selections.getValue(record.key).copy(archive=updated)))
                 }
             } else {
                 val (page, hasNext) = PhysicalEditions.search(context, reference, offset, barcode,lookup)
@@ -204,7 +202,7 @@ internal fun EditionViewer(desk: DiscDesk, record: DiscRecord, vault: DiscVault)
                                 keep(record).copy(personal = personal - record.key, automatic = automatic - record.key,
                                     manualOnly = if (chosen) manualOnly + record.key else manualOnly - record.key,
                                     selections = if (chosen) selections - record.key
-                                    else selections + (record.key to DiscEdition(selected, book)))
+                                    else selections + (record.key to DiscEdition(selected, book,record.artist,record.title)))
                             }
                         }) { Text(if (chosen) "Retirar da estante física" else "Usar edição na estante") }
                         EditionFacts(DiscEdition(selected, book))
@@ -312,7 +310,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
         Box(Modifier.fillMaxSize().clipToBounds().then(panGesture).pointerInput(scan) {
             detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; pan = Offset.Zero })
         }) {
-            SubcomposeAsyncImage(scan.large, scan.label(), printLoader(LocalContext.current,scan.large), contentScale = ContentScale.Fit,
+            ScanArt(scan,limit=1536,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     if (motion) {
                         val d = pager.currentPage - i + pager.currentPageOffsetFraction
@@ -322,8 +320,7 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
                     if (i == pager.currentPage) {
                         scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
                     }
-                }, loading = { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() } },
-                error = { ScanArt(scan, Modifier.fillMaxSize()) })
+                })
         }
     }
     if (current.caption.isNotBlank()) Text(current.caption, style = MaterialTheme.typography.bodySmall)

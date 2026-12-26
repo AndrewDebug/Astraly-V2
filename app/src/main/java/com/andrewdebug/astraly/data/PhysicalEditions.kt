@@ -91,10 +91,19 @@ internal object PhysicalEditions {
     private val validId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val marks = Regex("\\p{M}+")
     private val punctuation = Regex("[^\\p{L}\\p{N}]+")
-    private val versions = Regex("\\b(live|ao vivo|acoustic|acustic[oa]|remaster(?:ed|izad[oa])?|deluxe|anniversary|expanded|remix|special edition|unplugged)\\b")
+    private val editions = Regex("""\b(remaster(?:ed|izad[oa])?|deluxe(?: box set)?|anniversary|expanded|special edition|collector ?s edition)\b""")
+    private fun String.variants() = editions.findAll(key()).map {
+        when {
+            it.value.startsWith("remaster") -> "remaster"
+            it.value.startsWith("deluxe") -> "deluxe"
+            it.value.startsWith("collector") -> "collector"
+            else -> it.value
+        }
+    }.toSet()
+    private val versions = Regex("\\b(live|ao vivo|acoustic|acustic[oa]|remix|unplugged)\\b")
     private fun String.key() = Normalizer.normalize(this, Normalizer.Form.NFD)
         .lowercase(Locale.ROOT).replace(marks, "").replace(punctuation, " ").trim()
-    private fun String.tags() = versions.findAll(key()).map { if (it.value.startsWith("remaster")) "remaster" else it.value.removeSuffix("ed") }.toSet()
+    private fun String.tags() = versions.findAll(key()).map { it.value }.toSet() + variants()
     private fun JSONObject.field(name: String) = optString(name).takeUnless { it == "null" }.orEmpty()
     private fun JSONObject.objects(name: String): List<JSONObject> {
         val a = optJSONArray(name) ?: return emptyList()
@@ -107,7 +116,7 @@ internal object PhysicalEditions {
         val f = it.field("format").uppercase(Locale.ROOT)
         f == "CD" || f.startsWith("CD-") || f.contains("DVD") || f == "SACD" || f == "ENHANCED CD"
     }
-    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:remaster(?:ed|izad[oa])?|deluxe|expanded|special edition|anniversary|collector s edition|edition deluxe)\b.*""")
+    private val editionSuffix = Regex("""\s+(?:(?:19|20)\d{2} )?(?:super )?(?:\d{1,3}(?:st|nd|rd|th)? )?(?:remaster(?:ed|izad[oa])?|deluxe|expanded|special edition|anniversary|collector ?s edition|edition deluxe)\b.*""")
     private fun String.baseTitle() = key().replace(editionSuffix, "").trim().ifBlank { key() }
     private fun JSONObject.credits() = objects("relations").mapNotNull {
         val party = (it.optJSONObject("artist") ?: it.optJSONObject("place"))?.field("name")
@@ -119,6 +128,22 @@ internal object PhysicalEditions {
 
     private val mediaSuffix = Regex("""\s*(?:\(|\[)(?:official\s+)?(?:audio|music video|video|lyric video|lyrics?|visuali[sz]er)(?:\)|\])\s*$""",RegexOption.IGNORE_CASE)
     private fun String.artistKey() = replace(Regex("""(?i)\s*[-–—]\s*(topic|tópico)\s*$"""),"").key()
+    fun reusable(record: DiscRecord, vault: DiscVault): DiscEdition? {
+        val album = record.reference()?.album?.key()?.takeIf { it.isNotEmpty() } ?: return null
+        val artist = record.artist.artistKey().takeIf { it.isNotEmpty() } ?: return null
+        val other = when {
+            record.key.startsWith("album:") -> "title:"
+            record.key.startsWith("title:") -> "album:"
+            else -> return null
+        }
+        return vault.selections.filter { (id,item) ->
+            id.startsWith(other) && id in vault.automatic && id !in vault.personal &&
+                item.artist.artistKey() == artist && item.album.key() == album &&
+                item.pressing.official && item.pressing.groupId.matches(validId) &&
+                item.archive.scans.isNotEmpty() && item.archive.artChecked > 0
+        }.values.distinctBy { it.pressing.id }.singleOrNull()
+    }
+
     private fun String.trackKey() = replace(mediaSuffix,"").replace('×','x').key()
     private fun JSONObject.sameTrack(song: Track): Boolean {
         val recording = optJSONObject("recording") ?: this
@@ -261,12 +286,18 @@ internal object PhysicalEditions {
         val song = record.reference() ?: return@withContext null
         val trace = lookup.trace
         trace.note("Consulta","${song.artist} · ${song.album ?: "pela faixa " + song.title}")
+        val started = SystemClock.elapsedRealtime()
         val group = pinned?.groupId?.takeIf { it.matches(validId) } ?: resolveGroup(context,record,song,lookup)
+        trace.note("Identificação","%d ms".format(SystemClock.elapsedRealtime()-started))
         trace.note("releaseGroupId",group ?: "Grupo não confirmado")
         if (group==null) return@withContext null
         val artist = song.artist.artistKey()
         val expected = (song.title+" "+song.album.orEmpty()).tags()
-        val ranked = mutableListOf<Pair<Pressing,Int>>()
+        val requested = song.album.orEmpty()
+        val variants = requested.variants()
+        val required = requested.tags() - variants
+        data class Candidate(val pressing: Pressing, val tier: Int, val rank: Int)
+        val ranked = mutableListOf<Candidate>()
         var offset = 0
         var total = 0
         var backs = 0
@@ -288,7 +319,18 @@ internal object PhysicalEditions {
                 val p = row.pressing(group) ?: continue
                 if (!credit || !p.official || art?.optBoolean("artwork") != true) continue
                 val tags = (p.name+" "+p.note).tags()
-                if (!expected.containsAll(tags) || !tags.containsAll(song.album.orEmpty().tags())) continue
+                val kind = (p.name+" "+p.note).variants()
+                // A conventional jacket is allowed only inside the confirmed group,
+                // never across live/studio, acoustic, remix or different album titles.
+                if (p.groupId != group || !(tags-kind).containsAll(required) || !expected.containsAll(tags-kind)) continue
+                val tier = when {
+                    variants.isEmpty() -> if (expected.containsAll(tags)) 0 else continue
+                    p.name.baseTitle() != requested.baseTitle() -> continue
+                    kind == variants && p.name.key() == requested.key() -> 0
+                    kind.containsAll(variants) -> 1
+                    kind.isEmpty() && pinned == null -> 2
+                    else -> continue
+                }
                 if (pinned!=null && tags!=(pinned.name+" "+pinned.note).tags()) continue
                 if (pinned != null && (p.format != pinned.format ||
                         (pinned.tracks>0 && p.tracks>0 && p.tracks!=pinned.tracks))) continue
@@ -298,20 +340,24 @@ internal object PhysicalEditions {
                     art.optInt("count").coerceIn(0,20)*3 +
                     (if (p.year == record.year && p.year.isNotBlank()) 12 else 0) +
                     (if (p.tracks == record.songs.size && record.ordered) 25 else 0)
-                ranked += p to score
+                ranked += Candidate(p,tier,score)
             }
             trace.note("Edições", "$total de ${batch.optInt("release-count",total)} · $backs com back · ${ranked.size} compatíveis com arte")
             trace.note("pressing() / credit()", fields.mapIndexed { i,f -> "$f   ✓ ${passed[i]}   × ${total-passed[i]}" }.joinToString("\n"))
             offset += rows.size
         } while (rows.isNotEmpty() && offset < minOf(300,batch.optInt("release-count")))
-        val ordered = ranked.sortedWith(compareByDescending<Pair<Pressing,Int>> { it.second }
-            .thenBy { it.first.year.ifEmpty { "9999" } }).distinctBy { it.first.id }
+        trace.note("Catálogo","%d ms · %d candidatas".format(SystemClock.elapsedRealtime()-started,ranked.size))
+        val ordered = ranked.sortedWith(compareBy<Candidate> { it.tier }.thenByDescending { it.rank }
+            .thenBy { it.pressing.year.ifEmpty { "9999" } }).distinctBy { it.pressing.id }
         var best: DiscEdition? = null
         var transient: IOException? = null
         var top = Int.MIN_VALUE
-        for ((p,_) in ordered.take(15)) {
+        var acceptedTier = Int.MAX_VALUE
+        val attempts = IntArray(3)
+        for ((p,tier,_) in ordered) {
             ensureActive()
-            if (p.id in failedBacks) continue
+            if (tier > acceptedTier) break
+            if (p.id in failedBacks || attempts[tier]++ >= 6) continue
             val archive = try { art(context,p,lookup) }
             catch (busy: ArtBusy) {
                 trace.note("Espera", "${busy.provider} · ${busy.waitMs} ms")
@@ -322,19 +368,23 @@ internal object PhysicalEditions {
                 transient = error
                 continue
             }
-            if (archive.scans.isEmpty()) continue
-            val option = DiscEdition(p,archive)
+            if (archive.scans.none { it.roles().isNotEmpty() }) continue
+            val option = DiscEdition(p,archive,record.artist,record.title,conventional=tier == 2)
+            if (alternatives.isEmpty()) trace.note("Primeiro manifesto","%d ms".format(SystemClock.elapsedRealtime()-started))
             alternatives += option
             if (pinned==null && alternatives.size==1) provisional(option)
-            val score = quality(context,archive.scans,lookup) +
+            val quality = quality(context,archive.scans,lookup)
+            if (quality == 0) continue
+            val score = quality +
                 (if (p.year==record.year && p.year.isNotBlank()) 4 else 0) +
                 (if (record.ordered && p.tracks==record.songs.size) 9 else 0)
             if (pinned==null && score>top || pinned?.id==p.id) {
                 best = option
+                acceptedTier = tier
                 top = score
             }
             trace.note("Compatibilidade · ${p.id}","$score pontos · ${archive.scans.flatMap { it.roles() }.distinct().joinToString()}")
-            if (pinned==null && top>=134 && alternatives.size>=2) break
+            if (pinned==null && top>=124 && alternatives.size>=2) break
             if (alternatives.size>=6 && top>=78) break
         }
         if (best == null && transient != null) throw transient
