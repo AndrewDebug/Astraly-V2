@@ -33,7 +33,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.ui.DeckAction.*
 
@@ -163,14 +162,14 @@ internal fun ListeningRoom.Score() {
     }, second = {
         Cursor()
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(::previous) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+            IconButton(::previous, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
             val toggle = when {
                 state.failed -> "Tentar novamente"
                 state.playing -> "Pausar"
                 else -> "Reproduzir"
             }
             val tick = playerTick()
-            Text(toggle, Modifier.weight(1f).background(Color.White).clickable(role = Role.Button) {
+            Text(toggle, Modifier.weight(1f).background(Color.White).clickable(enabled = state.canToggle, role = Role.Button) {
                 tick(); player.toggle()
             }.padding(vertical = 13.dp, horizontal = 6.dp), style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center, color = Color.Black)
@@ -190,7 +189,7 @@ internal fun ListeningRoom.Score() {
             Text("Fila", fontWeight = FontWeight.Bold)
             Text(state.upcoming.firstOrNull()?.track?.title.orEmpty(), Modifier.weight(1f), color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state.upcoming.size.toString(), fontWeight = FontWeight.Light)
+            if (!state.external) Text(state.upcoming.size.toString(), fontWeight = FontWeight.Light)
         }
         HorizontalDivider(color = rule)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -222,7 +221,7 @@ internal fun ListeningRoom.SoundBoard() {
         Row(Modifier.fillMaxWidth(), gutter, Alignment.CenterVertically) {
             val side = (height * listOf(.38f, .31f, .46f)[LocalDesign.current.detail]).coerceIn(205.dp, 360.dp)
             Box(Modifier.weight(1f).height(side).clip(tile).background(c.surfaceContainerHigh)) {
-                if (cards) {
+                if (cards && !state.external) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp)) {
                         item { Key(QUEUE, legend = true) }
                         if (state.upcoming.isEmpty()) item { Text("Nenhuma próxima faixa") }
@@ -240,13 +239,13 @@ internal fun ListeningRoom.SoundBoard() {
             }
             Column(Modifier.width(82.dp), gutter, Alignment.CenterHorizontally) {
                 Column(Modifier.fillMaxWidth().background(c.primaryContainer, tile)
-                    .clickable(role = Role.Button) { cards = !cards }.padding(vertical = 12.dp),
+                    .clickable(role = Role.Button) { if (state.external) queue() else cards = !cards }.padding(vertical = 12.dp),
                     Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                     val song = state.upcoming.firstOrNull()?.track
                     if (cards || song == null) {
                         Icon(if (cards) Icons.Rounded.Album else Icons.AutoMirrored.Rounded.QueueMusic, null)
                     } else Cover(song, Modifier.size(44.dp))
-                    Text(if (cards) "Capa" else "Fila · ${state.upcoming.size}", textAlign = TextAlign.Center,
+                    Text(if (state.external) "Fila" else if (cards) "Capa" else "Fila · ${state.upcoming.size}", textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelLarge)
                 }
                 Column(Modifier.fillMaxWidth().background(c.surfaceContainerHigh, tile).padding(vertical = 4.dp),
@@ -264,7 +263,7 @@ internal fun ListeningRoom.SoundBoard() {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 PlayButton(player, state, 72.dp)
                 Row(Modifier.background(c.secondaryContainer, CircleShape)) {
-                    IconButton(::previous) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                    IconButton(::previous, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                     IconButton(::next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
                 }
                 Key(QUEUE)

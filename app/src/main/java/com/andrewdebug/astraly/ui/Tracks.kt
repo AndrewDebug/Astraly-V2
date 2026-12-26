@@ -50,7 +50,9 @@ fun Cover(
     val context = LocalContext.current
     val local = trackId?.let { LocalCovers.current[it] }
     val candidates = remember(local, url, trackId) {
-        listOfNotNull(local) + Artwork.candidates(url, trackId)
+        if (trackId?.startsWith("connect:") == true || url?.startsWith("connect-art:") == true)
+            listOfNotNull(url)
+        else listOfNotNull(local) + Artwork.candidates(url, trackId)
     }
     var index by remember(candidates) { mutableIntStateOf(0) }
     val data = candidates.getOrNull(index)
@@ -61,7 +63,10 @@ fun Cover(
             return@Box
         }
         val request = remember(context, data, sampleColor, previousArtwork) {
-            ImageRequest.Builder(context).data(data)
+            val external = data.startsWith("connect-art:")
+            val source = if (external) (context.applicationContext as com.andrewdebug.astraly.Astraly).connect.image(data) else data
+            ImageRequest.Builder(context).data(source)
+                .apply { if (external) diskCachePolicy(coil.request.CachePolicy.DISABLED) }
                 .precision(Precision.EXACT)
                 .allowRgb565(false)
                 .apply {
@@ -189,6 +194,7 @@ internal fun TrackActions(
 
 @Composable
 fun FavoriteButton(model: MusicViewModel, track: Track) {
+    if (track.id.startsWith("connect:")) return
     val library by model.library.collectAsStateWithLifecycle()
     val selected = library.favorites.any { it.id == track.id }
     IconButton({ model.save { favorite(track) } }) {
@@ -199,6 +205,7 @@ fun FavoriteButton(model: MusicViewModel, track: Track) {
 
 @Composable
 fun DownloadButton(model: MusicViewModel, track: Track) {
+    if (track.id.startsWith("connect:")) return
     val transfers by model.transfers.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
     val transfer by remember(track.id) { derivedStateOf { transfers[track.id] } }

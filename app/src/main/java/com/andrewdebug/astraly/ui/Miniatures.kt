@@ -22,12 +22,12 @@ import androidx.compose.ui.unit.*
 import com.andrewdebug.astraly.ui.Identity.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.playback.Playback
+import com.andrewdebug.astraly.playback.PlaybackRouter
 import com.andrewdebug.astraly.playback.PlaybackState
 
 // Each miniature borrows a working part from the full instrument.
 @Composable
-internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track, expand: () -> Unit) {
+internal fun InterfaceMini(player: PlaybackRouter, state: PlaybackState, track: Track, expand: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val motion = playerMotionEnabled()
     val tick = playerTick()
@@ -45,7 +45,7 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
                 Text(when {
                     state.failed -> "Falha ao tocar"
                     state.buffering -> "Carregando…"
-                    else -> track.artist
+                    else -> listOfNotNull(state.remote?.via, track.artist).joinToString(" · ")
                 }, Modifier.artistLink(track), color = ink.copy(.84f), style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -99,7 +99,7 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
                 Column(Modifier.fillMaxWidth().background(Color.Black).then(open)) {
                     line()
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ tick(); player.toggle() }) {
+                        IconButton({ tick(); player.toggle() }, enabled = state.canToggle) {
                             Icon(when {
                                 state.failed -> Icons.Rounded.Refresh
                                 state.playing -> Icons.Rounded.Pause
@@ -107,7 +107,7 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
                             }, if (state.playing) "Pausar" else "Reproduzir", Modifier.size(34.dp))
                         }
                         miniature(Modifier.weight(1f).padding(horizontal = 6.dp), c.onSurface)
-                        if (!tight) MiniClock(player)
+                        if (!tight && state.remote?.positionKnown != false) MiniClock(player)
                         nextKey()
                         portrait(Modifier.size(32.dp))
                     }
@@ -194,13 +194,13 @@ internal fun InterfaceMini(player: Playback, state: PlaybackState, track: Track,
 }
 
 @Composable
-private fun MiniClock(player: Playback) {
+private fun MiniClock(player: PlaybackRouter) {
     val current by player.position.collectAsStateWithLifecycle(player.positionMs)
     Text(time(current), fontWeight = FontWeight.Light, style = MaterialTheme.typography.labelLarge)
 }
 
 @Composable
-private fun MiniLine(player: Playback, duration: Long, ink: Color) {
+private fun MiniLine(player: PlaybackRouter, duration: Long, ink: Color) {
     if (duration <= 0) return
     val ms = player.position.collectAsStateWithLifecycle(player.positionMs)
     Canvas(Modifier.fillMaxWidth().height(2.dp)) {

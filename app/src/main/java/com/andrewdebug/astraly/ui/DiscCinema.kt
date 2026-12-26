@@ -282,7 +282,7 @@ internal fun ListeningSpace(desk: DiscDesk, record: DiscRecord, edition: DiscEdi
                 maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
             Text(song.artist, color = MaterialTheme.colorScheme.primary)
             if (words && active) RoomLines(model, state, song)
-            if (spectrum && enabled && active && session.id > 0 && state.advancing)
+            if (!state.external && spectrum && enabled && active && session.id > 0 && state.advancing)
                 Box(Modifier.fillMaxWidth().height(130.dp)) {
                     LiveCanvas(session.id, options, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 }
@@ -291,17 +291,17 @@ internal fun ListeningSpace(desk: DiscDesk, record: DiscRecord, edition: DiscEdi
                     roomTitles.forEachIndexed { i, label -> FilterChip(i == room, { room = i }, { Text(label) }) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ model.playback.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                    IconButton({ model.playback.previous() }, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                     PlayButton(model.playback, state)
-                    IconButton({ model.playback.next() }) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                    IconButton({ model.playback.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
                     IconButton({ if (full) controls = false else desk.go(DiscPage.DISPLAY) }) { Icon(Icons.Rounded.Fullscreen, "Exposição") }
                     if (full) IconButton(desk::back) { Icon(Icons.Rounded.Close, "Voltar") }
                 }
                 Strip {
                     TextButton({ view = (view + 1) % 3 }) { Text("Enquadramento") }
                     FilterChip(words, { words = !words }, { Text("Letras") })
-                    FilterChip(spectrum, { if (enabled) spectrum = !spectrum else desk.go(DiscPage.LAB) }, { Text("Visualizador") })
-                    TextButton({ desk.go(DiscPage.LAB) }) { Text("Audio Lab") }
+                    if (!state.external) FilterChip(spectrum, { if (enabled) spectrum = !spectrum else desk.go(DiscPage.LAB) }, { Text("Visualizador") })
+                    if (!state.external) TextButton({ desk.go(DiscPage.LAB) }) { Text("Audio Lab") }
                 }
             }
         }
@@ -326,7 +326,8 @@ private fun RoomLines(model: MusicViewModel, state: PlaybackState, song: Track) 
         val offset = model.calibration(song.id, ready.revision)
         credit = ready.lyrics.credits.joinToString(" · ")
         while (isActive) {
-            val index = ready.lyrics.indexAt(model.playback.positionMs + offset)
+            val index = if (model.playback.state.value.remote?.positionKnown == false) -1
+                else ready.lyrics.indexAt(model.playback.positionMs + offset)
             line = ready.lyrics.lines.getOrNull(index)?.text.orEmpty()
             delay(if (model.playback.advancing) 120L else 420L)
         }

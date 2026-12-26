@@ -269,6 +269,9 @@ private fun AppNavigation(model: MusicViewModel) {
                             MiniPlayer(model.playback, state) {
                                 if (route != "player") nav.navigate("player") { launchSingleTop = true }
                             }
+                        } else if (state.external) {
+                            val source by model.playback.connect.status.collectAsStateWithLifecycle()
+                            ConnectButton(model.playback, "${source.label} · ${source.reason}")
                         }
                         if (!identity.menuAtTop(LocalDesign.current) && !railLayout) InterfaceMenu(active) { navigate(it) }
                     }

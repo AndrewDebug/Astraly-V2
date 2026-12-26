@@ -56,9 +56,9 @@ internal fun ListeningRoom.Recorder() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 7.dp)) { Cursor() }
         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).background(Color(0xFF0A0908), RoundedCornerShape(6.dp))
             .padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            DeckKey("Anterior", ::previous, true, true)
+            DeckKey("Anterior", ::previous, true, state.canPrevious)
             val tick = playerTick()
-            DeckSwitch(Modifier.weight(1f).height(60.dp), state.playing, true, { tick(); player.toggle() }) {
+            DeckSwitch(Modifier.weight(1f).height(60.dp), state.playing, state.canToggle, { tick(); player.toggle() }) {
                 val symbol = when {
                     state.failed -> Icons.Rounded.Refresh
                     state.playing -> Icons.Rounded.Pause
@@ -81,7 +81,7 @@ internal fun ListeningRoom.Recorder() {
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(4.dp)) {
             for (command in listOf(RADIO, EFFECTS, LAB)) {
-                DeckSwitch(Modifier.weight(1f).heightIn(min = 50.dp), false, true, { activate(command) }) {
+                DeckSwitch(Modifier.weight(1f).heightIn(min = 50.dp), false, supported(command), { activate(command) }) {
                     Text(command.namePt.uppercase(), Modifier.padding(5.dp), color = Color.White,
                         style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                 }
@@ -105,7 +105,7 @@ internal fun ListeningRoom.PocketPlayer() {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
                 DotSymbol(if (state.advancing) Sprite.NOTE else Sprite.ALBUM)
                 DotLabel(if (browse && state.upcoming.isNotEmpty()) "Próximas" else "Faixa atual", Modifier.weight(1f), scale = 1.65.sp)
-                DotLabel("${state.upcoming.size}", scale = 1.65.sp)
+                if (!state.external) DotLabel("${state.upcoming.size}", scale = 1.65.sp)
             }
             Spacer(Modifier.fillMaxWidth().height(2.dp).background(LcdInk))
             // Track list and artwork share one LCD. Events remain mapped to their real queue entry.
@@ -150,7 +150,7 @@ internal fun ListeningRoom.PocketPlayer() {
     }, second = {
         Column(Modifier.fillMaxWidth().border(2.dp, c.outlineVariant).padding(8.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                DeckKey("Anterior", ::previous, true, true)
+                DeckKey("Anterior", ::previous, true, state.canPrevious)
                 PlayButton(player, state, if (short) 60.dp else 72.dp)
                 DeckKey("Próxima", ::next, false, state.hasNext)
             }
@@ -165,7 +165,7 @@ internal fun ListeningRoom.PocketPlayer() {
             for ((action, text, sprite) in listOf(Triple(RADIO, "Rádio", Sprite.RADIO),
                 Triple(EFFECTS, "Áudio", Sprite.SWITCH), Triple(LAB, "Lab", Sprite.SOUND))) {
                 Column(Modifier.weight(1f).background(c.surfaceContainerHigh).border(1.dp, c.primary)
-                    .clickable(role = Role.Button) { activate(action) }.padding(8.dp),
+                    .clickable(enabled = supported(action), role = Role.Button) { activate(action) }.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     DotSymbol(sprite)
                     DotLabel(text, scale = 1.6.sp)
@@ -205,7 +205,7 @@ internal fun ListeningRoom.Amplifier() {
     }, second = {
         val hardware: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-                SelectorButton(false, player::previous, Modifier.weight(1f)) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                SelectorButton(false, if (state.canPrevious) player::previous else null, Modifier.weight(1f)) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                 PlayButton(player, state, 58.dp)
                 SelectorButton(false, if (state.hasNext) player::next else null, Modifier.weight(1f)) {
                     Icon(Icons.Rounded.SkipNext, "Próxima", tint = Carbon.copy(if (state.hasNext) 1f else .4f))
@@ -214,7 +214,7 @@ internal fun ListeningRoom.Amplifier() {
         }
         BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             val scrub: @Composable () -> Unit = {
-                if (state.duration > 0L) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (state.canSeek) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     TuningDial(player, state)
                     Text("Posição", style = MaterialTheme.typography.labelMedium)
                 }

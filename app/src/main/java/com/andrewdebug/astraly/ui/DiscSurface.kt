@@ -840,7 +840,10 @@ internal suspend fun loadPrint(context: Context, link: String, limit: Int, face:
             }
             trace?.note("Arquivo · $face","$id · falha de leitura")
         }
-        val builder = request(link)
+        val builder = if (link.startsWith("connect-art:")) {
+            val data = (context.applicationContext as com.andrewdebug.astraly.Astraly).connect.image(link) ?: return null
+            request(data).diskCachePolicy(CachePolicy.DISABLED)
+        } else request(link)
         if (id != null) {
             builder.tag(ArtProbe::class.java,watch)
             if (refresh) builder.memoryCachePolicy(CachePolicy.WRITE_ONLY).diskCachePolicy(CachePolicy.WRITE_ONLY)

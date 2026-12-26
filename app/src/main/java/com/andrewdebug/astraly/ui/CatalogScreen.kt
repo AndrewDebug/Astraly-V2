@@ -157,6 +157,7 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
                 Box(Modifier.padding(horizontal = spacing.gutter)) {
                     CollectionTransport(complete, play = { model.playback.playAll(tracks) },
                         mix = { model.playback.playAll(tracks.shuffled()) }, radio = !route.album) {
+                        if (!model.playback.nativeOnly()) return@CollectionTransport
                         if (route.album) {
                             tracks.forEach { model.playback.enqueue(it) }
                             model.messages.tryEmit("Álbum adicionado à fila")

@@ -42,12 +42,12 @@ import androidx.media3.common.Player
 import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.data.PlayerBackdrop
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.playback.Playback
+import com.andrewdebug.astraly.playback.PlaybackRouter
 import com.andrewdebug.astraly.playback.PlaybackState
 import java.util.Locale
 
 @Composable
-fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
+fun MiniPlayer(player: PlaybackRouter, state: PlaybackState, expand: () -> Unit) {
     val track = state.current ?: return
     val choice = LocalDesign.current.mini
     if (choice == 0) {
@@ -58,7 +58,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
     val form = if (choice == 1) Modifier.padding(horizontal = 12.dp, vertical = 2.dp) else Modifier
     Column(form.widthIn(max = 720.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         MiniTransport(player, state, track, expand)
-        if (choice == 2) {
+        if (choice == 2 && !state.external) {
             val next = state.upcoming.firstOrNull()?.track
             Text(if (next != null) "A seguir  ·  ${next.title}  /  ${next.artist}" else "Fim da fila",
                 Modifier.padding(horizontal = 24.dp).fillMaxWidth()
@@ -69,7 +69,7 @@ fun MiniPlayer(player: Playback, state: PlaybackState, expand: () -> Unit) {
 }
 
 @Composable
-private fun MiniTransport(player: Playback, state: PlaybackState, track: Track, expand: () -> Unit) {
+private fun MiniTransport(player: PlaybackRouter, state: PlaybackState, track: Track, expand: () -> Unit) {
     if (LocalIdentity.current != Identity.NEBULA) {
         InterfaceMini(player, state, track, expand)
         return
@@ -102,7 +102,7 @@ private fun MiniTransport(player: Playback, state: PlaybackState, track: Track, 
                             Column(Modifier.weight(1f).padding(horizontal = spacing.medium)) {
                                 PlayerTitle(song.title, MaterialTheme.typography.titleMedium, motion)
                                 Text(
-                                    if (state.failed) "Erro ao tocar • Tente novamente" else song.artist,
+                                    if (state.failed) "Erro ao tocar • Tente novamente" else listOfNotNull(state.remote?.via, song.artist).joinToString(" · "),
                                     modifier = if (state.failed) Modifier else Modifier.artistLink(song),
                                     style = MaterialTheme.typography.bodyMedium, maxLines = 1,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis
@@ -122,7 +122,7 @@ private fun MiniTransport(player: Playback, state: PlaybackState, track: Track, 
 }
 
 @Composable
-fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = playerMotionEnabled()) {
+fun PlayButton(player: PlaybackRouter, state: PlaybackState, size: Dp = 48.dp, motion: Boolean = playerMotionEnabled()) {
     val iconScale = when (LocalDesign.current.transport) { 1 -> .79f; 2 -> 1.21f; else -> 1f }
     val icon = when {
         state.failed -> Icons.Rounded.Refresh
@@ -130,6 +130,10 @@ fun PlayButton(player: Playback, state: PlaybackState, size: Dp = 48.dp, motion:
         else -> Icons.Rounded.PlayArrow
     }
     val label = if (state.failed) "Tentar novamente" else if (state.playing) "Pausar" else "Reproduzir"
+    if (!state.canToggle) {
+        IconButton({}, enabled = false, modifier = Modifier.size(size)) { Icon(icon, label) }
+        return
+    }
     val tick = playerTick()
     if (LocalIdentity.current == Identity.CASSETTE) {
         DeckSwitch(Modifier.size(size), state.playing, true, { tick(); player.toggle() }) {
@@ -239,21 +243,24 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
     }
     val black = MaterialTheme.colorScheme.background == Color.Black
     val adaptive = !black && LocalIdentity.current != Identity.DISC && LocalAppearance.current.backdrop == PlayerBackdrop.ART
-    val artwork = remember { PlayerArtworkState() }
+    val artwork = remember(state.remote?.packageName) { PlayerArtworkState() }
     var lab by rememberSaveable { mutableStateOf(false) }
-    if (lab) {
+    if (state.external && lab) {
+        ExternalAudioNotice(state) { lab = false }
+    }
+    if (!state.external && lab) {
         AudioLab(model, state, track, artwork) { lab = false }
         return
     }
     val openLab = { lab = true }
     var effects by rememberSaveable { mutableStateOf(false) }
-    val openEffects = { effects = true }
-    if (effects) AudioCenter(model) { effects = false }
+    val openEffects = { if (state.external) lab = true else effects = true }
+    if (!state.external && effects) AudioCenter(model) { effects = false }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     val openLyrics = { lyricsOpen = true }
     var radio by remember(track.id) { mutableStateOf(false) }
-    val openRadio = { radio = true }
-    if (radio) RadioDialog(model, com.andrewdebug.astraly.data.RadioSeed(track)) { radio = false }
+    val openRadio = { if (state.external) lab = true else radio = true }
+    if (!state.external && radio) RadioDialog(model, com.andrewdebug.astraly.data.RadioSeed(track)) { radio = false }
     if (lyricsOpen) {
         LyricsScreen(model, state, track, artwork) { lyricsOpen = false }
         return
@@ -308,7 +315,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 horizontalArrangement = Arrangement.spacedBy(spacing.section)
             ) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
+                    PlayerHeader(back, queue, openLyrics, openRadio, openEffects, state.external)
                     Box(Modifier.weight(1f).padding(bottom = spacing.small), Alignment.Center) { cover() }
                 }
                 PlayerControls(model, state, track, openLab, Modifier.width(controlsWidth).verticalScroll(rememberScrollState()),
@@ -320,8 +327,8 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar") }
                     Box(Modifier.weight(1f).height(48.dp), Alignment.Center) { cover() }
-                    IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos") }
-                    IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
+                    if (!state.external) IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos") }
+                    if (!state.external) IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
                     IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
                     IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
                 }
@@ -338,7 +345,7 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
                 Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = inset, vertical = spacing.small),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PlayerHeader(back, queue, openLyrics, openRadio, openEffects)
+                PlayerHeader(back, queue, openLyrics, openRadio, openEffects, state.external)
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { cover() }
                 PlayerControls(model, state, track, openLab, Modifier.fillMaxWidth(), compact, motion, gap)
             }
@@ -347,12 +354,12 @@ fun PlayerScreen(model: MusicViewModel, state: PlaybackState, back: () -> Unit, 
 }
 
 @Composable
-private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> Unit, openRadio: () -> Unit, openEffects: () -> Unit) {
+private fun PlayerHeader(back: () -> Unit, queue: () -> Unit, openLyrics: () -> Unit, openRadio: () -> Unit, openEffects: () -> Unit, external: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar", Modifier.size(30.dp)) }
-        IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
+        if (!external) IconButton(openRadio) { Icon(Icons.Rounded.Radio, "Iniciar rádio") }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos", tint = MaterialTheme.colorScheme.primary) }
+            if (!external) IconButton(openEffects) { Icon(Icons.Rounded.Tune, "Áudio e efeitos", tint = MaterialTheme.colorScheme.primary) }
         }
         IconButton(openLyrics) { Icon(Icons.Rounded.Lyrics, "Abrir letras") }
         IconButton(queue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Abrir fila") }
@@ -384,7 +391,7 @@ private fun PlayerControls(
                         MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant), motion)
                 }
             }
-            IconButton(openLab) {
+            if (!state.external) IconButton(openLab) {
                 Icon(Icons.Rounded.GraphicEq, "Abrir Audio Lab", tint = MaterialTheme.colorScheme.primary)
             }
             FavoriteButton(model, track)
@@ -401,17 +408,17 @@ private fun PlayerControls(
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconToggleButton(state.shuffle, { tick(); player.shuffle() }) {
+                IconToggleButton(state.shuffle, { tick(); player.shuffle() }, enabled = state.canShuffle) {
                     Icon(Icons.Rounded.Shuffle, "Aleatório")
                 }
-                IconButton({ tick(); player.previous() }) {
+                IconButton({ tick(); player.previous() }, enabled = state.canPrevious) {
                     Icon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(32.dp))
                 }
                 PlayButton(player, state, size, motion)
                 IconButton({ tick(); player.next() }, enabled = state.hasNext) {
                     Icon(Icons.Rounded.SkipNext, "Próxima", Modifier.size(32.dp))
                 }
-                IconToggleButton(state.repeat != Player.REPEAT_MODE_OFF, { tick(); player.repeat() }) {
+                IconToggleButton(state.repeat != Player.REPEAT_MODE_OFF, { tick(); player.repeat() }, enabled = state.canRepeat) {
                     if (state.repeat == Player.REPEAT_MODE_ONE) Icon(Icons.Rounded.RepeatOne, "Repetir uma")
                     else Icon(Icons.Rounded.Repeat, "Repetir fila")
                 }

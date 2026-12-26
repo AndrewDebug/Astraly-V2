@@ -41,31 +41,31 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.AudioLabSettings
 import com.andrewdebug.astraly.data.Motion
-import com.andrewdebug.astraly.playback.Playback
+import com.andrewdebug.astraly.playback.PlaybackRouter
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.ui.Identity.*
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 @Composable
-internal fun Counter(player: Playback, state: PlaybackState) {
+internal fun Counter(player: PlaybackRouter, state: PlaybackState) {
     val raw = player.position.collectAsStateWithLifecycle(player.positionMs)
     val clock by remember(raw) { derivedStateOf { raw.value / 1000 * 1000 } }
     val tape = LocalIdentity.current == CASSETTE
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(time(clock), Modifier.weight(1f), color = c.primary,
+        Text(if (state.remote?.positionKnown == false) "–:––" else time(clock), Modifier.weight(1f), color = c.primary,
             fontFamily = if (tape) FontFamily.Monospace else FontFamily.SansSerif,
             fontSize = if (tape) 22.sp else 44.sp, lineHeight = if (tape) 26.sp else 50.sp,
             fontWeight = if (tape) FontWeight.Bold else FontWeight.Light)
-        if (state.duration > 0) Text("−" + time((state.duration - clock).coerceAtLeast(0)),
+        if (state.duration > 0 && state.remote?.positionKnown != false) Text("−" + time((state.duration - clock).coerceAtLeast(0)),
             style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
     }
 }
 
 @Composable
-internal fun TapeDrive(player: Playback, state: PlaybackState, motion: Boolean,
+internal fun TapeDrive(player: PlaybackRouter, state: PlaybackState, motion: Boolean,
     face: @Composable (() -> Float) -> Unit) {
     // Both the wind and the spindle angle use the same interpolated Media3
     // position, read only by TapeWindow when drawing. A seek snaps directly.
@@ -96,6 +96,10 @@ internal fun TapeDrive(player: Playback, state: PlaybackState, motion: Boolean,
 
 @Composable
 internal fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> Unit) {
+    if (state.external) {
+        Text("Áudio gerenciado pelo ${state.remote?.label}", style = MaterialTheme.typography.bodySmall)
+        return
+    }
     val session by model.playback.telemetry.session.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val available = ContextCompat.checkSelfPermission(LocalContext.current, Manifest.permission.RECORD_AUDIO) ==
@@ -122,9 +126,9 @@ internal fun RackMeter(model: MusicViewModel, state: PlaybackState, lab: () -> U
 }
 
 @Composable
-internal fun TuningDial(player: Playback, state: PlaybackState) {
+internal fun TuningDial(player: PlaybackRouter, state: PlaybackState) {
     val duration = state.duration
-    if (duration <= 0L) return
+    if (!state.canSeek) return
     val id = state.current?.id
     val position by player.position.collectAsStateWithLifecycle(player.positionMs)
     key(id, duration) {
@@ -228,8 +232,8 @@ internal fun DeckKey(label: String, press: () -> Unit, previous: Boolean, enable
 }
 
 @Composable
-internal fun PixelProgress(player: Playback, duration: Long) {
-    if (duration <= 0L) return
+internal fun PixelProgress(player: PlaybackRouter, duration: Long) {
+    if (!state.canSeek) return
     val position = player.position.collectAsStateWithLifecycle(player.positionMs)
     val c = MaterialTheme.colorScheme
     Canvas(Modifier.fillMaxWidth().height(5.dp)) {

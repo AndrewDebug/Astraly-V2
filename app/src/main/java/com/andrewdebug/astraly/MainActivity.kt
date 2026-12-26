@@ -17,6 +17,16 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<MusicViewModel>()
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    override fun onResume() {
+        super.onResume()
+        (application as Astraly).connect.foreground(true)
+    }
+
+    override fun onStop() {
+        (application as Astraly).connect.foreground(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(

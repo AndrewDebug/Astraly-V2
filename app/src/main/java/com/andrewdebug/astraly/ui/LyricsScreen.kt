@@ -208,6 +208,11 @@ private fun LyricsPage(
                             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                                 player.positionChanges.collectLatest {
                                     while (isActive) {
+                                        if (player.state.value.remote?.positionKnown == false) {
+                                            active.intValue = -1
+                                            gap.intValue = -1
+                                            break
+                                        }
                                         val ms = player.positionMs + offset
                                         val index = lyrics.indexAt(ms)
                                         val words = lyrics.lines.getOrNull(index)?.words.orEmpty()
@@ -272,7 +277,7 @@ private fun LyricsPage(
                         itemsIndexed(lyrics.lines) { index, verse ->
                             fun seek(line: Verse) {
                                 val at = line.at ?: return
-                                if (player.state.value.current?.id == track.id) {
+                                if (player.state.value.current?.id == track.id && (!state.external || state.canSeek)) {
                                     tick()
                                     manual = false
                                     player.seek((at - offset).coerceIn(0L, state.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
@@ -285,7 +290,7 @@ private fun LyricsPage(
                             } }
                             val live = index == active.intValue || overlap
                             VerseLeaf(verse, live, false, index) {
-                                VerseText(verse, style, live, clock, manual, false, wordEffects) { seek(verse) }
+                                VerseText(verse, style, live, clock, manual, false, wordEffects, !state.external || state.canSeek) { seek(verse) }
                             }
                             if (style.backing) verse.backing.forEach { voice ->
                                 val singing by remember(voice, clock) { derivedStateOf {
@@ -295,7 +300,7 @@ private fun LyricsPage(
                                         ?: lyrics.lines.getOrNull(index + 1)?.at ?: Long.MAX_VALUE)
                                 } }
                                 VerseLeaf(voice, singing, true, index) {
-                                    VerseText(voice, style, singing, clock, manual, true, style.immersive) { seek(voice) }
+                                    VerseText(voice, style, singing, clock, manual, true, style.immersive, !state.external || state.canSeek) { seek(voice) }
                                 }
                             }
                             if (gap.intValue == index) IntervalDots(moving)
@@ -349,7 +354,7 @@ private fun LyricsPage(
 }
 
 @Composable
-private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock: LongState, manual: Boolean, backing: Boolean, wordEffects: Boolean, seek: () -> Unit) {
+private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock: LongState, manual: Boolean, backing: Boolean, wordEffects: Boolean, canSeek: Boolean, seek: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val inactive = verse.at != null && !selected
     val accent = if (style.accent) colors.primary else colors.onSurface
@@ -390,7 +395,7 @@ private fun VerseText(verse: Verse, style: LyricsStyle, selected: Boolean, clock
         else -> FontWeight.Bold
     }
     Text(text, Modifier.fillMaxWidth()
-        .then(if (verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
+        .then(if (canSeek && verse.at != null) Modifier.clickable(onClickLabel = "Tocar a partir deste verso", onClick = seek)
             else Modifier)
         .heightIn(min = 48.dp).padding(vertical = 10.dp)
         .then(if (soften) Modifier.blur((style.blurStrength / 10f).dp) else Modifier)

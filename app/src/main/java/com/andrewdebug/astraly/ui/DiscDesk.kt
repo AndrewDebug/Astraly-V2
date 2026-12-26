@@ -78,6 +78,11 @@ internal class DiscDesk(val model: MusicViewModel) {
     fun play(record: DiscRecord, start: Int = 0, journey: Boolean = false) {
         if (start !in record.songs.indices) return
         val audio = model.playback
+        if (audio.external) {
+            audio.resumeExternal(record.songs[start])
+            return
+        }
+        if (record.songs.any { it.id.startsWith("connect:") }) return
         if (journey) {
             if (audio.state.value.shuffle) audio.shuffle()
             if (audio.state.value.repeat == Player.REPEAT_MODE_ONE) audio.repeat()
@@ -86,11 +91,17 @@ internal class DiscDesk(val model: MusicViewModel) {
         returnedKey = null
         audio.playAll(record.songs, start)
     }
-    fun playing(song: Track, shelf: List<DiscRecord>): DiscRecord =
-        mounted?.takeIf { record -> record.songs.any { it.id == song.id } }
+    fun playing(song: Track, shelf: List<DiscRecord>): DiscRecord {
+        if (song.id.startsWith("connect:")) {
+            val artist = model.playback.state.value.remote?.albumArtist ?: song.artist
+            val release = song.copy(artist=artist)
+            return discFrom(release)
+        }
+        return mounted?.takeIf { record -> record.songs.any { it.id == song.id } }
             ?: shelf.firstOrNull { it.key == song.discKey() && it.songs.any { t -> t.id == song.id } }
             ?: shelf.filter { it.ordered && song.albumId.isNullOrBlank() && it.songs.any { t -> t.id == song.id } }.singleOrNull()
             ?: discFrom(song)
+    }
 }
 
 internal val LocalDiscDesk = staticCompositionLocalOf<DiscDesk?> { null }
@@ -121,8 +132,10 @@ internal fun DiscHost(desk: DiscDesk) {
     val vault by model.vault.collectAsStateWithLifecycle()
     val state by model.playback.state.collectAsStateWithLifecycle()
     val song = state.current
-    val playing = remember(song, shelf, desk.mounted) { song?.let { desk.playing(it, shelf) } }
-    val follow = visit.page in listOf(DiscPage.DISPLAY, DiscPage.ROOM, DiscPage.LYRICS, DiscPage.LAB)
+    val playing = remember(song, shelf, desk.mounted, state.remote?.albumArtist) { song?.let { desk.playing(it, shelf) } }
+    val externalVisit = visit.record?.songs?.firstOrNull()?.id?.startsWith("connect:") == true
+    val follow = (externalVisit && state.external && visit.page in listOf(DiscPage.DECK, DiscPage.BOX, DiscPage.BOOK) &&
+        visit.preview == null) || visit.page in listOf(DiscPage.DISPLAY, DiscPage.ROOM, DiscPage.LYRICS, DiscPage.LAB)
     val record = if (follow) playing else visit.record?.let { initial ->
         shelf.firstOrNull { it.key == initial.key && (!initial.ordered || it.ordered) } ?: initial
     } ?: playing
@@ -159,6 +172,7 @@ internal fun DiscHost(desk: DiscDesk) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 when {
                     visit.page == DiscPage.LYRICS && song != null -> LyricsScreen(model, state, song, artwork, desk::back)
+                    visit.page == DiscPage.LAB && state.external -> ExternalAudioNotice(state,desk::back)
                     visit.page == DiscPage.LAB && song != null -> AudioLab(model, state, song, artwork, desk::back)
                     else -> Column(Modifier.fillMaxSize().discSafeBounds()) {
                         if (!full && visit.page != DiscPage.CREATOR) {
@@ -246,7 +260,7 @@ internal fun DiscTracks(desk: DiscDesk, record: DiscRecord) {
             key(index, track.id) {
                 Row(Modifier.fillMaxWidth().clickable { desk.play(record, index) }.heightIn(min = 52.dp),
                     Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                    Text((index + 1).toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary)
+                    Text(if (track.id.startsWith("connect:")) "•" else (index + 1).toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f)) {
                         Text(track.title, style = MaterialTheme.typography.titleMedium,
                             color = if (track.id == song?.id) MaterialTheme.colorScheme.primary else LocalContentColor.current)

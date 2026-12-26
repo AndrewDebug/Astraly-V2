@@ -45,7 +45,15 @@ data class PlaybackState(
     val failed: Boolean = false,
     val hasNext: Boolean = false,
     val radio: String? = null,
-)
+    val remote: RemoteSession? = null,
+) {
+    val external get() = remote != null
+    val canToggle get() = remote?.let { if (playing) it.actions.pause else it.actions.play } ?: true
+    val canPrevious get() = remote?.actions?.previous ?: true
+    val canSeek get() = duration > 0 && remote?.actions?.seek != false
+    val canShuffle get() = remote?.actions?.shuffle ?: true
+    val canRepeat get() = remote?.actions?.repeat ?: true
+}
 
 internal data class AudioDetails(
     val bytes: Long, val container: String, val nominalKbps: Int = 0, val itag: Int? = null,

@@ -235,6 +235,10 @@ internal fun trackCount(count: Int) = if (count == 1) "1 faixa" else "$count fai
 
 @Composable
 fun QueueScreen(model: MusicViewModel, state: PlaybackState) {
+    state.remote?.let {
+        ExternalQueue(model.playback, state, it)
+        return
+    }
     val player = model.playback
     val list = rootListState()
     val scope = rememberCoroutineScope()

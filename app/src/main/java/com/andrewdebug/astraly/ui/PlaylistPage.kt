@@ -66,6 +66,7 @@ internal fun PlaylistPage(model: MusicViewModel, library: Library, row: ShelfIte
         selected = if (song.id in selected) selected - song.id else selected + song.id
     }
     fun enqueue(songs: List<Track>) {
+        if (!model.playback.nativeOnly()) return
         val state = model.playback.state.value
         val used = state.upcoming.mapTo(hashSetOf()) { it.track.id }
         state.current?.let { used.add(it.id) }

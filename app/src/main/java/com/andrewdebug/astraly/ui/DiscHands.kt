@@ -76,7 +76,8 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
         insert.animateTo(0f, tween(duration))
     }
     val title = if (ejected) "Examinar disco" else "Ejetar disco"
-    val trackId = LocalDiscDesk.current?.model?.playback?.state?.collectAsStateWithLifecycle()?.value?.current?.id
+    val transport by rememberUpdatedState(LocalDiscDesk.current?.model?.playback?.state?.collectAsStateWithLifecycle()?.value)
+    val trackId = transport?.current?.id
     val medium = remember(record,trackId) {
         val active = record?.songs?.firstOrNull { it.id == trackId }
         if (record != null && active != null) record.copy(songs = listOf(active)) else record
@@ -119,7 +120,11 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                         if (k == null || currentKey == null) {
                             if (ejected || point.x < size.width*.73f) currentEject()
                         }
-                        else { pressed = k; currentKey?.invoke(k) }
+                        else if (when (k) {
+                            -1 -> transport?.canPrevious
+                            1 -> transport?.hasNext
+                            else -> transport?.canToggle
+                        } != false) { pressed = k; currentKey?.invoke(k) }
                     })
                 }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } },
                 deck=!returning,deckRecord=record,onMotor={ turning=it },onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
@@ -330,7 +335,7 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
         if (mode==Handling.REST && !braking) { yaw=0f; pitch=-4f }
     }
     fun action(target: Handling) {
-        if (docked && inPlayer && current?.playing == true) audio?.toggle()
+        if (docked && inPlayer && current?.playing == true) audio?.pause()
         mode = target
         reflective = false
         twist = 0f; incline = 0f; pull = 0f; cursor = 0
@@ -482,12 +487,12 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
                         val state = desk.model.playback.state.value
                         if (record.songs.any { it.id == state.current?.id }) {
                             desk.returnedKey=null
-                            if (!state.playing) desk.model.playback.toggle()
+                            if (!state.playing && state.canToggle) desk.model.playback.toggle()
                         } else desk.play(record,journey=true)
                     }) { Text("Inserir e ouvir") }
                 }
                 if (docked) {
-                    IconButton({ transport(0) }) { Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Reproduzir ou pausar") }
+                    IconButton({ transport(0) }, enabled = current?.canToggle != false) { Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Reproduzir ou pausar") }
                     TextButton({ desk?.go(DiscPage.DECK,record) }) { Text("Faixas") }
                 }
                 if (mode==Handling.OPEN && !compact)

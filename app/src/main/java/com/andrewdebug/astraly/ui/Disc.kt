@@ -124,7 +124,7 @@ private fun ListeningRoom.Tray() {
     val desk = LocalDiscDesk.current
     val shelf by model.discShelf.collectAsStateWithLifecycle()
     val vault by model.vault.collectAsStateWithLifecycle()
-    val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
+    val record = remember(shelf, track, desk?.mounted, state.remote?.albumArtist) { desk?.playing(track, shelf) ?: discFrom(track) }
     val tick = mechanicalClick()
     locatePressing(desk,record,vault,desk?.current == null)
     val ejected = desk?.returnedKey == record.key
@@ -134,7 +134,7 @@ private fun ListeningRoom.Tray() {
             when(action) { -1 -> previous(); 1 -> next(); else -> { tick(); player.toggle() } }
         }) {
         tick()
-        if (!ejected && state.playing) model.playback.toggle()
+        if (!ejected && state.playing) model.playback.pause()
         desk?.returnedKey = if (ejected) null else record.key
     }
 
@@ -145,7 +145,7 @@ internal fun ListeningRoom.DiscPlayer() {
     val c = MaterialTheme.colorScheme
     val desk = LocalDiscDesk.current
     val shelf by model.discShelf.collectAsStateWithLifecycle()
-    val record = remember(shelf, track, desk?.mounted) { desk?.playing(track, shelf) ?: discFrom(track) }
+    val record = remember(shelf, track, desk?.mounted, state.remote?.albumArtist) { desk?.playing(track, shelf) ?: discFrom(track) }
     Stage(Modifier.padding(horizontal = 14.dp), first = {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Key(HIDE)

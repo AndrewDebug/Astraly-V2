@@ -15,7 +15,7 @@ android {
         applicationId = "com.andrewdebug.astraly"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
+        versionCode = 24
         versionName = "0.0.6"
     }
 
@@ -48,6 +48,8 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
+    // Public compatibility transport for repeat and shuffle on legacy sessions.
+    implementation("androidx.media:media:1.7.0")
     implementation(libs.media3.okhttp)
     implementation(libs.datastore)
     implementation(libs.work)

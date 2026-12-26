@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.*
 import com.andrewdebug.astraly.data.Motion
 import com.andrewdebug.astraly.ui.Identity.*
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.playback.Playback
+import com.andrewdebug.astraly.playback.PlaybackRouter
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.data.Verse
 
@@ -106,7 +106,7 @@ internal fun LyricMasthead(
 }
 
 @Composable
-internal fun ListeningControls(player: Playback, state: PlaybackState, small: Boolean,
+internal fun ListeningControls(player: PlaybackRouter, state: PlaybackState, small: Boolean,
     resumeFollowing: (() -> Unit)?) {
     val ui = LocalIdentity.current
     val tick = playerTick()
@@ -116,19 +116,19 @@ internal fun ListeningControls(player: Playback, state: PlaybackState, small: Bo
         Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         when (ui) {
             PIXEL, CASSETTE -> {
-                DeckKey("Anterior", prev, true, true, small)
+                DeckKey("Anterior", prev, true, state.canPrevious, small)
                 PlayButton(player, state, if (small) 48.dp else 60.dp)
                 DeckKey("Próxima", next, false, state.hasNext, small)
             }
             HIFI -> {
-                SelectorButton(false, player::previous, Modifier.width(48.dp)) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                SelectorButton(false, if (state.canPrevious) player::previous else null, Modifier.width(48.dp)) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                 PlayButton(player, state)
                 SelectorButton(false, if (state.hasNext) player::next else null, Modifier.width(48.dp)) {
                     Icon(Icons.Rounded.SkipNext, "Próxima", tint = Carbon.copy(if (state.hasNext) 1f else .38f))
                 }
             }
             VAPOR -> {
-                IconButton(prev, Modifier.windowFrame()) { Icon(Icons.Rounded.SkipPrevious, "Anterior", tint = Lagoon) }
+                IconButton(prev, Modifier.windowFrame(), enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior", tint = Lagoon) }
                 PlayButton(player, state, if (small) 48.dp else 60.dp)
                 IconButton(next, Modifier.windowFrame(), enabled = state.hasNext) {
                     Icon(Icons.Rounded.SkipNext, "Próxima", tint = if (state.hasNext) Coral else Coral.copy(.42f))
@@ -137,18 +137,18 @@ internal fun ListeningControls(player: Playback, state: PlaybackState, small: Bo
             MOSAIC -> {
                 PlayButton(player, state, if (small) 48.dp else 60.dp)
                 Row(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.medium)) {
-                    IconButton(prev) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                    IconButton(prev, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                     IconButton(next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
                 }
             }
             MONOLITH -> {
                 PlayButton(player, state, if (small) 48.dp else 60.dp)
                 VerticalDivider(Modifier.height(26.dp))
-                IconButton(prev) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                IconButton(prev, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                 IconButton(next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
             }
             else -> {
-                IconButton(prev) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                IconButton(prev, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                 PlayButton(player, state)
                 IconButton(next, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
             }

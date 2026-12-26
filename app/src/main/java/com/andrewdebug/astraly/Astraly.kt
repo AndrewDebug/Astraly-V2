@@ -33,6 +33,7 @@ class Astraly : Application() {
     internal val discovery by lazy { Discovery(catalog, metadata) }
     val store by lazy { LibraryStore(this) }
     val offline by lazy { OfflineLibrary(this) }
+    internal val connect by lazy { com.andrewdebug.astraly.playback.ExternalPlaybackBridge(this) }
     val playback by lazy { Playback(this) }
     val settings by lazy {
         store.settings.stateIn(scope, SharingStarted.Eagerly, Settings())

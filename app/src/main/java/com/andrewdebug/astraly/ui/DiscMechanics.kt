@@ -296,28 +296,29 @@ internal fun CDPlayer(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?,
             if (!active) desk.play(record) else when(k) { -1 -> audio.previous(); 1 -> audio.next(); else -> audio.toggle() }
         }) {
             tick()
-            if (!ejected && active && state.playing) audio.toggle()
+            if (!ejected && active && state.playing) audio.pause()
             desk.returnedKey = if (ejected) null else record.key
         }
         Text(when {
             ejected -> "Disco no estojo"
             !active -> "Escolha uma faixa de ${record.title}"
+            state.external -> "${state.remote?.via} · ${state.current?.title}"
             else -> "${index + 1} / ${record.songs.size}   ·   ${state.current?.title}"
         }, style = MaterialTheme.typography.titleMedium)
         if (active && !ejected) {
             SeekBar(desk.model, state, playerMotionEnabled())
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                IconToggleButton(state.shuffle, { audio.shuffle() }) { Icon(Icons.Rounded.Shuffle, "Aleatório") }
-                IconButton({ audio.previous() }) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
+                IconToggleButton(state.shuffle, { audio.shuffle() }, enabled = state.canShuffle) { Icon(Icons.Rounded.Shuffle, "Aleatório") }
+                IconButton({ audio.previous() }, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                 PlayButton(audio, state, 56.dp)
-                IconButton({ audio.next() }) { Icon(Icons.Rounded.SkipNext, "Próxima") }
-                IconButton({ audio.repeat() }) {
+                IconButton({ audio.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                IconButton({ audio.repeat() }, enabled = state.canRepeat) {
                     Icon(if (state.repeat == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repetir",
                         tint = if (state.repeat == 0) LocalContentColor.current else MaterialTheme.colorScheme.primary)
                 }
             }
         }
-        FilledTonalButton({ desk.play(record, journey = true) }, enabled = record.songs.isNotEmpty()) {
+        if (!state.external) FilledTonalButton({ desk.play(record, journey = true) }, enabled = record.songs.isNotEmpty()) {
             Text(if (record.ordered) "Tocar álbum em ordem" else "Tocar seleção em ordem")
         }
         var contents by rememberSaveable { mutableStateOf(false) }

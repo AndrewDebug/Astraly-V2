@@ -39,13 +39,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.andrewdebug.astraly.data.Motion
-import com.andrewdebug.astraly.playback.Playback
+import com.andrewdebug.astraly.playback.PlaybackRouter
 import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun MiniProgress(player: Playback, state: PlaybackState, motion: Boolean) {
+internal fun MiniProgress(player: PlaybackRouter, state: PlaybackState, motion: Boolean) {
     val modifier = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.large).height(3.dp)
     if (state.buffering && motion) {
         LinearProgressIndicator(modifier)
@@ -74,39 +74,41 @@ internal fun MiniProgress(player: Playback, state: PlaybackState, motion: Boolea
 internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolean) {
     val player = model.playback
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var position by remember { mutableLongStateOf(player.positionMs) }
-    LaunchedEffect(player, lifecycle) {
+    var position by remember(player, state.current?.id) { mutableLongStateOf(player.positionMs) }
+    LaunchedEffect(player, lifecycle, state.current?.id) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             player.position.collect { position = it }
         }
     }
     val duration = state.duration.coerceAtLeast(0L)
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val current = (drag ?: position.toFloat()).coerceIn(0f, duration.toFloat())
+    var drag by remember(state.current?.id, state.remote?.identity, state.canSeek) { mutableStateOf<Float?>(null) }
+    val current = (drag ?: position.toFloat()).coerceIn(0f, if (duration > 0) duration.toFloat() else Float.MAX_VALUE)
     val colors = MaterialTheme.colorScheme
     val tick = playerTick()
-    val codec = LocalAppearance.current.codec
+    val codec = !state.external && LocalAppearance.current.codec
     var details by remember { mutableStateOf(false) }
     if (codec && details) AudioReport(model, diagnostics = false) { details = false }
     Column {
         Slider(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Posição na faixa" },
-            value = current,
+            value = if (duration > 0) current else 0f,
             onValueChange = { drag = it },
             onValueChangeFinished = {
                 val requested = drag
-                if (requested != null && duration > 0 && player.state.value.current?.id == state.current?.id) {
+                if (requested != null && state.canSeek &&
+                    player.state.value.remote?.identity == state.remote?.identity &&
+                    player.state.value.current?.id == state.current?.id) {
                     val target = requested.toLong().coerceIn(0L, duration)
                     player.seek(target)
-                    position = target
+                    if (!state.external) position = target
                     tick()
                 }
                 drag = null
             },
             valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-            enabled = duration > 0,
+            enabled = state.canSeek,
             thumb = {
-                LevelGrip(LocalIdentity.current, if (duration > 0) colors.primary else colors.outline, drag != null)
+                LevelGrip(LocalIdentity.current, if (state.canSeek) colors.primary else colors.outline, drag != null)
             },
             track = {
                 val ui = LocalIdentity.current
@@ -120,16 +122,17 @@ internal fun SeekBar(model: MusicViewModel, state: PlaybackState, motion: Boolea
             }
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(time(current.toLong()), style = MaterialTheme.typography.labelMedium)
-            Text(
-                if (codec && LocalIdentity.current == DISC && state.audioInfo != null) "Detalhes do áudio"
-                else if (codec) state.audioLabel.orEmpty() else "",
-                Modifier.weight(1f).clickable(enabled = codec && state.audioInfo != null,
+            Text(if (state.remote?.positionKnown == false && drag == null) "–:––" else time(current.toLong()),
+                style = MaterialTheme.typography.labelMedium)
+            ConnectButton(player, state.remote?.via ?: "Connect", Modifier.weight(1f))
+            if (codec && state.audioInfo != null) Text(
+                if (LocalIdentity.current == DISC) "Detalhes do áudio" else state.audioLabel.orEmpty(),
+                Modifier.weight(1f).clickable(
                     onClickLabel = "Detalhes do áudio") { details = true }, style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text(time(duration), style = MaterialTheme.typography.labelMedium)
+            Text(if (state.external && duration == 0L) "–:––" else time(duration), style = MaterialTheme.typography.labelMedium)
         }
     }
 }

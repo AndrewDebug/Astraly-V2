@@ -93,6 +93,7 @@ internal fun MixActions(model: MusicViewModel, mix: Mix, dismiss: () -> Unit) {
     val spacing = LocalSpacing.current
     val ui = LocalIdentity.current
     fun queue() {
+        if (!player.nativeOnly()) return
         val pending = player.state.value
         val used = pending.upcoming.mapTo(hashSetOf()) { it.track.id }
         pending.current?.let { used.add(it.id) }

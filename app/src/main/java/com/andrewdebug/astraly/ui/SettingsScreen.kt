@@ -31,11 +31,16 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     val version = remember(context) {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
+    val connect by model.playback.connect.status.collectAsStateWithLifecycle()
+    val external = connect.selected != null
+    val source = if (external) "${connect.label} · ${connect.reason}" else "Astraly · Reprodução nativa"
+    var showConnect by rememberSaveable { mutableStateOf(false) }
+    if (showConnect) ConnectSheet(model.playback) { showConnect = false }
     val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
     var studio by rememberSaveable { mutableStateOf(false) }
     if (studio) CustomStudio(model) { studio = false }
     var effects by remember { mutableStateOf(false) }
-    if (effects) AudioCenter(model) { effects = false }
+    if (!external && effects) AudioCenter(model) { effects = false }
     var providers by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var timer by remember { mutableStateOf(false) }
@@ -79,17 +84,22 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         }
         val studioEntry = Destination(if (ui == Identity.DISC) "Disc Studio" else "Custom Studio", Icons.Rounded.AutoAwesome,
             "Criar, comparar e salvar estilos") { studio = true }
-        DestinationIndex("Ajustes", listOf(studioEntry) + order.map { sections[it] }, directory) { YouTubeAccountSetting() }
+        val sourceEntry = Destination("Astraly Connect", Icons.Rounded.Devices, source) { showConnect = true }
+        val available = order.filterNot { external && it in listOf(1, 3) }
+        DestinationIndex("Ajustes", listOf(studioEntry, sourceEntry) + available.map { sections[it] }, directory) { YouTubeAccountSetting() }
     } else Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         if (!original) ReturnStrip(page.orEmpty(), { page = null })
         if (original) {
             Heading("Ajustes", page = true)
             StudioEntry { studio = true }
+            Setting(Icons.Rounded.Devices, "Astraly Connect", source, Modifier.clickable { showConnect = true }) {
+                IdentityIcon(Icons.Rounded.ChevronRight, null)
+            }
             Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title, Modifier.clickable(onClick = gallery)) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
             YouTubeAccountSetting()
-            Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
+            if (!external) Setting(Icons.Rounded.Tune, "Áudio e efeitos", "Equalizador, transições e volume",
                 Modifier.clickable { effects = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
             Setting(
                 Icons.Rounded.Palette, "Aparência", "${look.theme.label} • ${look.palette.label}",
@@ -100,7 +110,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             Setting(Icons.Rounded.Equalizer, "Seu universo musical", "Estatísticas, Astraly Recap e privacidade",
             Modifier.clickable(onClick = statistics)) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
         }
-        if (original || page == playbackTitle) {
+        if (!external && (original || page == playbackTitle)) {
             if (original) SettingsSection("Reprodução")
             Setting(
                 Icons.Rounded.GraphicEq, "Qualidade de áudio",

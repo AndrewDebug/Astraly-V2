@@ -33,7 +33,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.andrewdebug.astraly.data.Track
-import com.andrewdebug.astraly.playback.Playback
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.ui.DeckAction.*
 
@@ -63,7 +62,14 @@ internal class ListeningRoom(
     }
     fun previous() { tick(); player.previous() }
     fun next() { tick(); player.next() }
+    fun supported(action: DeckAction) = when (action) {
+        RADIO, EFFECTS, LAB -> !state.external
+        SHUFFLE -> state.canShuffle
+        REPEAT -> state.canRepeat
+        else -> true
+    }
     fun activate(action: DeckAction) {
+        if (!supported(action)) return
         when (action) {
             HIDE -> hide()
             QUEUE -> queue()
@@ -128,6 +134,7 @@ internal fun ListeningRoom.Stage(
 
 @Composable
 internal fun ListeningRoom.Key(action: DeckAction, modifier: Modifier = Modifier, legend: Boolean = false) {
+    if (!supported(action)) return
     val active = when (action) {
         SHUFFLE -> state.shuffle
         REPEAT -> state.repeat != Player.REPEAT_MODE_OFF
@@ -166,7 +173,7 @@ internal fun ListeningRoom.Key(action: DeckAction, modifier: Modifier = Modifier
 
 @Composable
 internal fun ListeningRoom.Transport(iconSize: Dp = 32.dp, playSize: Dp = 66.dp) {
-    IconButton(::previous) { IdentityIcon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(iconSize)) }
+    IconButton(::previous, enabled = state.canPrevious) { IdentityIcon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(iconSize)) }
     PlayButton(player, state, playSize, motion)
     IconButton(::next, enabled = state.hasNext) { IdentityIcon(Icons.Rounded.SkipNext, "Próxima", Modifier.size(iconSize)) }
 }

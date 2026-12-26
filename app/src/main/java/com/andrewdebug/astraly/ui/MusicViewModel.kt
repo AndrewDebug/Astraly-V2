@@ -69,7 +69,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as Astraly
     private val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
     private var controller: MediaController? = null
-    val playback = app.playback
+    val playback = com.andrewdebug.astraly.playback.PlaybackRouter(app,viewModelScope)
     val covers = app.offline.covers
     private val lyrics = LyricsRepository(app.http, application.noBackupFilesDir.resolve("lyrics"))
     internal val sources = app.store.sources
@@ -234,6 +234,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal suspend fun radioTracks(seed: RadioSeed): List<Track> {
+        if (!playback.nativeOnly()) return emptyList()
         val suggestions = app.discovery.next(seed, app.store.library.first(), setOfNotNull(seed.song?.id), 0)
         if (suggestions.isEmpty()) return emptyList()
         return (listOfNotNull(seed.song) + suggestions).distinctBy { it.id }
@@ -245,11 +246,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             messages.tryEmit("Aguarde a conexão com o player.")
             return
         }
-        playback.startRadio(seed, tracks, session)
+        if (playback.nativeOnly() && tracks.none { it.id.startsWith("connect:") }) app.playback.startRadio(seed, tracks, session)
     }
 
     // Unlike the Previous button, a swipe should never restart the current song.
     internal fun previousFromArtwork(trackId: String): Boolean {
+        if (playback.external) {
+            val state = playback.state.value
+            if (!state.canPrevious || state.current?.id != trackId) return false
+            playback.previous()
+            return true
+        }
         val session = controller ?: return false
         if (session.currentMediaItem?.mediaId != trackId ||
             !session.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) ||
@@ -261,14 +268,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun moveUpcoming(from: Int, to: Int, expected: List<QueueItem>) {
         val state = playback.state.value
-        if (from == to || state.upcoming != expected) return
+        if (playback.external || from == to || state.upcoming != expected) return
         val first = expected.getOrNull(from) ?: return
         val last = expected.getOrNull(to) ?: return
         val session = controller ?: return
         if (maxOf(first.index, last.index) >= session.mediaItemCount) return
         if (session.getMediaItemAt(first.index).mediaId != first.track.id ||
             session.getMediaItemAt(last.index).mediaId != last.track.id) return
-        if (state.shuffle) playback.moveShuffled(first.index, last.index)
+        if (state.shuffle) app.playback.moveShuffled(first.index, last.index)
         else if (session.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
             session.moveMediaItem(first.index, last.index)
         }
@@ -328,7 +335,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(tracks: List<Track>, album: OfflineAlbum? = null) = save {
-        app.offline.enqueue(tracks, album)
+        if (tracks.none { it.id.startsWith("connect:") }) app.offline.enqueue(tracks, album)
     }
 
     fun removeDownload(track: Track) = save { app.offline.remove(track.id) }

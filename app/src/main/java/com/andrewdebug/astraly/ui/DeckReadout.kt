@@ -70,7 +70,7 @@ internal fun DeckReadout(record: DiscRecord, edition: DiscEdition?, upload: (Pan
     val audio = LocalDiscDesk.current?.model?.playback
     val state = audio?.state?.collectAsStateWithLifecycle()?.value
     val track = state?.current?.takeIf { current -> record.songs.any { it.id == current.id } }
-    val number = track?.let { song ->
+    val number = if (track != null && state?.external == true) state.remote?.trackNumber?.toString() else track?.let { song ->
         edition?.archive?.media?.asSequence()?.flatMap { it.tracks.asSequence() }
             ?.singleOrNull { it.playableId == song.id }?.number?.takeIf { it.isNotBlank() }
             ?: if (record.ordered || record.print != null)
@@ -83,8 +83,9 @@ internal fun DeckReadout(record: DiscRecord, edition: DiscEdition?, upload: (Pan
     }
     val playing = state?.drives(record) == true
     val waiting = state?.buffering == true
-    LaunchedEffect(audio,track?.id,playing,waiting) {
-        if (audio == null || track == null) {
+    val known = state?.remote?.positionKnown != false
+    LaunchedEffect(audio,track?.id,playing,waiting,known) {
+        if (audio == null || track == null || !known) {
             upload(Panel.CLOCK,counter(null,false,false))
         } else {
             audio.position.map { it / 1000L }.distinctUntilChanged().collect { elapsed ->
