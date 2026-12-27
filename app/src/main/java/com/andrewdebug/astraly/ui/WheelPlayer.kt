@@ -248,7 +248,7 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
 }
 
 @Composable
-private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub: Scrub,inlineClock: Boolean=false) {
+internal fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub: Scrub,inlineClock: Boolean=false) {
     val player = model?.playback
     val clock = if(player!=null) player.position.collectAsStateWithLifecycle(player.positionMs).value else 0L
     val length = state.duration

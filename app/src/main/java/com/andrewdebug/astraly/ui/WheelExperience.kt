@@ -69,8 +69,8 @@ internal class Scrub {
 }
 
 @Composable
-internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
-    val style = LocalShelves.current[kind.id]?.wheel ?: kind.defaults
+internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: UiDocument?=null) {
+    val style = document?.style ?: LocalShelves.current[kind.id]?.wheel ?: kind.defaults
     val motion = playerMotionEnabled() && LocalMotion.current == Motion.NORMAL
     val f = remember(kind,style,motion) { Face(kind,style,motion) }
     val nav = rememberNavController()
@@ -108,7 +108,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
             }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(backdrop))
                 .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures))) {
-                WheelDeck(model,routes,f,state)
+                WheelDeck(model,routes,f,state,document)
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     if(state.external) ConnectNotice(player)
                     SnackbarHost(messages)
@@ -124,7 +124,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
 }
 
 @Composable
-private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: PlaybackState) {
+private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: PlaybackState, document: UiDocument?) {
     val nav = routes.nav
     val entry by nav.currentBackStackEntryAsState()
     val page = WheelPage.entries.find { it.name==entry?.destination?.route }
@@ -186,9 +186,10 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
     val artwork = remember(state.remote?.packageName) { PlayerArtworkState() }
     var mix by rememberSaveable { mutableStateOf("") }
     var record by rememberSaveable { mutableStateOf("") }
-    WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },collection={ routes.go(COLLECTION) }) {
+    val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
-            DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },
+            if(document!=null) UiToolbar(document,model,routes,f)
+            if(document==null || page!=HOME) DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },
                 { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) },
                 mode=when { scrub.adjusting -> "SEEK"; volumePage -> "VOL"; else -> "NAV" },
                 toggle=if(now || page==LAB || page==VERSES || volume?.isVolumeFixed!=false) null
@@ -207,7 +208,9 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                     composable(p.name) { node ->
                         CompositionLocalProvider(LocalDisplay provides Display(f,selector,node.id,song)) {
                             when(p) {
-                                HOME,MUSIC -> Directory(p,state,routes,model)
+                                HOME -> if(document!=null) UiHome(document,model,state,routes,f,actions,volume)
+                                    else Directory(p,state,routes,model)
+                                MUSIC -> Directory(p,state,routes,model)
                                 NOW -> if(song==null) WheelList(listOf(Option("Buscar música",symbol=2){ routes.go(SEARCH) },
                                     Option("Astraly Connect",symbol=7){ routes.go(CONNECT) })) else
                                     WheelPlayer(f,state,song,model,scrub,routes::go)
@@ -247,6 +250,9 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
             }
         }
     }
+    if(document==null) WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },
+        collection={ routes.go(COLLECTION) },screen=content)
+    else Box(Modifier.fillMaxSize().background(f.glass)) { content() }
 }
 
 @Composable
