@@ -47,7 +47,7 @@ private fun Preview(style: ClassicStyle, track: Track?, modifier: Modifier, snap
 
 @Composable
 internal fun ClassicTile(track: Track?, active: Boolean, open: () -> Unit) {
-    val style = LocalShelves.current[CLASSIC_ID]?.classic ?: ClassicStyle()
+    val style = LocalShelves.current[CLASSIC_ID]?.classic ?: classicDefault
     val c = MaterialTheme.colorScheme
     Box(Modifier.clip(MaterialTheme.shapes.medium)) {
         Column {
@@ -67,7 +67,7 @@ internal fun ClassicTile(track: Track?, active: Boolean, open: () -> Unit) {
 @Composable
 internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Unit) {
     val shelf = LocalShelves.current[CLASSIC_ID] ?: StudioShelf()
-    var draft by rememberSaveable(stateSaver = draftSaver) { mutableStateOf(shelf.classic ?: ClassicStyle()) }
+    var draft by rememberSaveable(stateSaver = draftSaver) { mutableStateOf(shelf.classic ?: classicDefault) }
     val active = model.interfaceId == CLASSIC_ID
     val current by model.playback.state.collectAsStateWithLifecycle()
     val song = current.current ?: track
@@ -79,20 +79,22 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
     val controls: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Heading("Acabamento")
-            StudioChoices(listOf("Graphite", "Silver", "Obsidian", "Ivory"), draft.finish) {
+            StudioChoices(classicFinishes, draft.finish) {
                 draft = draft.copy(finish = it)
             }
-            Heading("Destaque")
-            val labels = listOf("Lavanda", "Menta", "Âmbar", "Rosa", "Azul")
+            val labels = listOf("Lavanda", "Menta", "Âmbar", "Rosa", "Azul", "Original do acabamento")
+            Heading("Destaque · " + labels[draft.accent])
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()
                 .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                classicAccents.forEachIndexed { i, color ->
+                listOf(5, 0, 1, 2, 3, 4).forEach { i ->
+                    val option = draft.copy(accent = i)
+                    val color = option.highlight()
                     val on = draft.accent == i
                     Box(Modifier.size(52.dp).selectable(on, role = Role.RadioButton) {
                         draft = draft.copy(accent = i)
                     }.semantics { contentDescription = labels[i] }, Alignment.Center) {
                         Box(Modifier.size(32.dp).background(color, CircleShape), Alignment.Center) {
-                            if (on) Icon(Icons.Rounded.Check, null, tint = Color.Black)
+                            if (on) Icon(Icons.Rounded.Check, null, tint = option.onHighlight())
                         }
                     }
                 }
@@ -148,13 +150,13 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
                 // Keep the action reachable while the choices scroll independently.
                 Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), Alignment.Center) {
                     Row(Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(classicAccents[draft.accent]).clickable(role = Role.Button, onClick = ::applyStyle)
+                        .background(draft.highlight()).clickable(role = Role.Button, onClick = ::applyStyle)
                         .heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = Color(0xFF11121A))
+                        Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = draft.onHighlight())
                         Spacer(Modifier.width(9.dp))
                         Text(if (active) "Salvar Classic" else "Aplicar Classic Player",
-                            color = Color(0xFF11121A), style = MaterialTheme.typography.titleMedium)
+                            color = draft.onHighlight(), style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }

@@ -77,7 +77,7 @@ internal data class ClassicStyle(
     val haptics: Boolean = true
 ) {
     fun bounded() = copy(
-        finish = finish.coerceIn(0, 3), accent = accent.coerceIn(0, 4),
+        finish = finish.coerceIn(0, 3), accent = accent.coerceIn(0, 5),
         keys = keys.coerceIn(0, 2), display = display.coerceIn(0, 3)
     )
 }
