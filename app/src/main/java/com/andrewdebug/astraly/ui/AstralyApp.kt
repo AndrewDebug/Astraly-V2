@@ -141,13 +141,13 @@ fun AstralyApp(model: MusicViewModel) {
                     Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
                 } else {
                     if (welcome == Welcome.DONE) {
-                        // Classic shares the Disc catalog and navigation stack, not its player surface.
                         val selected = model.interfaceId
-                        val identity = if (selected == CLASSIC_ID) Identity.DISC else Identity.from(selected)
-                        InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
+                        val identity = Identity.from(selected)
+                        if (selected == CLASSIC_ID) ClassicOS(model)
+                        else InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
                         LaunchedEffect(selected) {
                             if (identity.id != selected && selected != CLASSIC_ID) model.selectInterface(Identity.NEBULA.id)
-                            else if (identity != Identity.NEBULA) {
+                            else if (selected == CLASSIC_ID || identity != Identity.NEBULA) {
                                 repeat(2) { withFrameNanos { } }
                                 model.save { confirmInterface(selected) }
                             }
@@ -359,13 +359,6 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     }
                                     composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
-                                    composable("favorites") { entry ->
-                                        Box(pageModifier) {
-                                            LibraryScreen(model, favoritesBack = {
-                                                if (tabNav.currentBackStackEntry == entry) tabNav.popBackStack()
-                                            })
-                                        }
-                                    }
                                     composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model, state) } }
                                     composable(Page.SETTINGS.name) {
                                         Box(pageModifier) {
@@ -427,22 +420,13 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     ) { playerEntry ->
                                         val colors = playerColors()
-                                        val classic = if (model.interfaceId == CLASSIC_ID) remember(tabNav, playerEntry) {
-                                            ClassicNavigation {
-                                                if (tabNav.currentBackStackEntry == playerEntry) {
-                                                    tabNav.navigate("favorites") { popUpTo("player") { inclusive = true } }
-                                                }
-                                            }
-                                        } else null
-                                        CompositionLocalProvider(LocalClassicPlayer provides classic) {
-                                            MaterialTheme(colorScheme = colors) {
-                                                Surface(color = colors.background) {
-                                                    PlayerScreen(
-                                                        model, state,
-                                                        back = { if (tabNav.currentBackStackEntry == playerEntry) tabNav.popBackStack() },
-                                                        queue = { if (tabNav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE, root = true) }
-                                                    )
-                                                }
+                                        MaterialTheme(colorScheme = colors) {
+                                            Surface(color = colors.background) {
+                                                PlayerScreen(
+                                                    model, state,
+                                                    back = { if (tabNav.currentBackStackEntry == playerEntry) tabNav.popBackStack() },
+                                                    queue = { if (tabNav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE, root = true) }
+                                                )
                                             }
                                         }
                                     }

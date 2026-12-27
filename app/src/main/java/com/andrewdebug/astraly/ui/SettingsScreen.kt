@@ -66,7 +66,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     BackHandler(!original && page != null && LocalTabVisible.current) { page = null }
     if (!original && page == null) {
         val sections = listOf(
-            Destination("Interfaces", Icons.Rounded.Dashboard, if (classic) "Classic Player" else ui.title, enter = gallery),
+            Destination("Interfaces", Icons.Rounded.Dashboard, if (classic) "Classic OS" else ui.title, enter = gallery),
             Destination("Áudio e efeitos", Icons.Rounded.Tune, "Equalizador e transições") { effects = true },
             Destination("Aparência", Icons.Rounded.Palette, look.palette.label, enter = appearance),
             Destination(playbackTitle, Icons.Rounded.GraphicEq, "Qualidade, sequência e timer") { page = playbackTitle },
@@ -91,7 +91,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         val available = order.filterNot { external && it in listOf(1, 3) }
         val studios = buildList {
             if (ui == Identity.DISC) add(Destination("Classic Studio", Icons.Rounded.GraphicEq,
-                if (classic) "Personalizar Classic Player" else "Alternar para Classic Player") { classicStudio = true })
+                if (classic) "Personalizar Classic OS" else "Alternar para Classic OS") { classicStudio = true })
             add(studioEntry)
             add(sourceEntry)
         }
@@ -100,11 +100,12 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         if (!original) ReturnStrip(page.orEmpty(), { page = null })
         if (original) {
             Heading("Ajustes", page = true)
-            StudioEntry { studio = true }
+            if (classic) ClassicRow("Classic Studio", highlighted = true) { classicStudio = true }
+            else StudioEntry { studio = true }
             Setting(Icons.Rounded.Devices, "Astraly Connect", source, Modifier.clickable { showConnect = true }) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
-            Setting(Icons.Rounded.Dashboard, "Interfaces", ui.title, Modifier.clickable(onClick = gallery)) {
+            Setting(Icons.Rounded.Dashboard, "Interfaces", if (classic) "Classic OS" else ui.title, Modifier.clickable(onClick = gallery)) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
             YouTubeAccountSetting()

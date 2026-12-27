@@ -86,9 +86,9 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
                         Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(if (classic) "Classic Player" else active.title, style = type.headlineMedium)
-                        Text(if (classic) "Player 2D com display integrado e controles táteis." else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
-                        if (active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
+                        Text(if (classic) "Classic OS" else active.title, style = type.headlineMedium)
+                        Text(if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        if (classic || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
                             IdentityIcon(Icons.Rounded.Restore, null)
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
                         }

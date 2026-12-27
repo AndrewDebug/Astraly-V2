@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -127,6 +128,7 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
         if (main?.next != null && (route.album || tracks.isEmpty())) loadMore(sections.indexOf(main))
     }
     val ui = LocalIdentity.current
+    val classic = LocalClassicOS.current != null
     val split = !route.album && sections.size > 1
     val panel = split && (ui == CASSETTE || ui == HIFI || ui == PIXEL || ui == VAPOR)
     val folding = split && ui == MONOLITH
@@ -180,7 +182,8 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
         Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = LocalBottomSpace.current + spacing.section)
     ) {
         item("header") {
-            CatalogHeader(route, page, tracks, complete, back)
+            if (classic) ClassicRecord(route, page, tracks)
+            else CatalogHeader(route, page, tracks, complete, back)
             if (requested != null || playback.external) {
                 val variant = if (route.album && requested != null && requested.editionTag() != (page?.name ?: route.name).editionTag())
                     " · edição convencional" else ""
@@ -194,8 +197,21 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
                         val target = if (route.album) MediaIdentity(Subject.ALBUM,page.name,credit,page.name,
                             albumArtist=credit,year=page.year,nativeId=route.id)
                             else MediaIdentity(Subject.ARTIST,page.name,page.name,nativeId=route.id)
-                        TextButton({ model.playback.request(target) },enabled=target.valid) {
+                        if (classic) ClassicRow("Ouvir · ${playback.remote?.via}", highlighted = true, enabled = target.valid) {
+                            model.playback.request(target)
+                        } else TextButton({ model.playback.request(target) },enabled=target.valid) {
                             Text("Ouvir · ${playback.remote?.via}",maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    } else if (classic) {
+                        Column {
+                            ClassicRow(if (complete) "Tocar em ordem" else "Carregando faixas…", highlighted = true,
+                                enabled = complete) { model.playback.playAll(tracks) }
+                            ClassicRow("Aleatório", enabled = complete) { model.playback.playAll(tracks.shuffled()) }
+                            if (!route.album) ClassicRow("Rádio") {
+                                if (model.playback.nativeOnly()) radio = RadioSeed(page.name, page.artists.firstOrNull()?.id ?: route.id)
+                            } else ClassicRow("Adicionar à fila", enabled = complete) {
+                                if (model.playback.nativeOnly()) tracks.forEach { model.playback.enqueue(it) }
+                            }
                         }
                     } else CollectionTransport(complete, play = { model.playback.playAll(tracks) },
                         mix = { model.playback.playAll(tracks.shuffled()) }, radio = !route.album) {
@@ -246,7 +262,7 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
                 }
                 val status = loads[index]
                 val songs = if (playback.external && route.album && section == main) tracks else section.tracks
-                val canExpand = kind != SectionKind.RELATED && section.cards.isNotEmpty()
+                val canExpand = !classic && kind != SectionKind.RELATED && section.cards.isNotEmpty()
                 if (kind != SectionKind.TRACKS && (!folding && !panel || canExpand)) {
                     item("title:$index") {
                         val more: @Composable () -> Unit = {
@@ -254,12 +270,18 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
                         }
                         if (panel || folding) Box(Modifier.fillMaxWidth().padding(horizontal = spacing.gutter), Alignment.CenterEnd) {
                             more()
-                        } else Heading(kind.title) { more() }
+                        } else if (classic) ClassicLabel(kind.title) else Heading(kind.title) { more() }
                     }
                 }
                 val inRows = ui == MONOLITH || ui == PIXEL || ui == CASSETTE || ui == HIFI
                 val inGrid = ui == MOSAIC || ui == VAPOR
-                if (section.cards.isNotEmpty() && (inRows || inGrid)) {
+                if (classic) {
+                    items(section.cards) { card ->
+                        ClassicRow(card.name, card.year, art = { Cover(card.cover, it) }) {
+                            selectCard(card, kind == SectionKind.RELATED)
+                        }
+                    }
+                } else if (section.cards.isNotEmpty() && (inRows || inGrid)) {
                     releaseRows(section.cards, ui, "releases:$index", if (inGrid) lanes.coerceAtLeast(1) else 1) {
                         selectCard(it, kind == SectionKind.RELATED)
                     }
@@ -283,8 +305,9 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
                     if (playback.external || route.album && !complete) model.playback.playNow(songs[position])
                     else model.playback.playAll(songs, position)
                 }
-                programme(ui, model, songs, lanes, "section:$index", play)
-                if ((section.cards.isEmpty() || inRows || inGrid) && section.next != null) {
+                if (classic) itemsIndexed(songs) { i, song -> ClassicSong(model, song) { play(i) } }
+                else programme(ui, model, songs, lanes, "section:$index", play)
+                if ((classic || section.cards.isEmpty() || inRows || inGrid) && section.next != null) {
                     item("more:$index") {
                         Box(Modifier.fillMaxWidth(), Alignment.Center) {
                             MoreButton(status) { loadMore(index) }

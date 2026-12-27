@@ -11,18 +11,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,9 +34,8 @@ import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.playback.PlaybackState
 
 internal const val CLASSIC_ID = "classic"
-internal class ClassicNavigation(val favorites: () -> Unit)
-internal val LocalClassicPlayer = compositionLocalOf<ClassicNavigation?> { null }
-internal val classicFinishes = listOf("Graphite", "Silver", "Obsidian", "Ivory")
+internal val LocalClassicOS = compositionLocalOf<ClassicNavigation?> { null }
+internal val classicFinishes = listOf("Graphite", "Silver", "Obsidian", "Ivory", "Stealth Carbon")
 // Indexes 0–4 retain saved choices. Only the new automatic option follows the finish.
 internal val classicDefault = ClassicStyle(accent = 5)
 internal fun ClassicStyle.highlight(): Color = when (accent) {
@@ -50,7 +46,7 @@ internal fun ClassicStyle.highlight(): Color = when (accent) {
     4 -> Color(0xFFB2D3FF)
     else -> when (finish) {
         1 -> Color(0xFF006966)
-        2 -> Color(0xFFDA0821)
+        2, 4 -> Color(0xFFDA0821)
         3 -> Color(0xFF9D4824)
         else -> Color(0xFF155EDD)
     }
@@ -58,9 +54,9 @@ internal fun ClassicStyle.highlight(): Color = when (accent) {
 internal fun ClassicStyle.onHighlight() = if (accent == 5) Color.White else Color(0xFF11121A)
 
 // All surfaces are opaque inks. Keep the housing, key bed and display in the same hue family.
-private class Finish(style: ClassicStyle) {
+internal class Finish(style: ClassicStyle) {
     val label = classicFinishes[style.finish]
-    val monoType = style.finish == 2 || style.display == 1
+    val monoType = style.finish == 2 || style.finish == 4 || style.display == 1
     val light = style.finish == 1 || style.finish == 3
     val body: Color
     val contour: Color
@@ -69,6 +65,13 @@ private class Finish(style: ClassicStyle) {
     private val panel: Color
     init {
         when (style.finish) {
+            4 -> {
+                body = Color(0xFF101116)
+                contour = Color(0xFF45464D)
+                ink = Color(0xFFF5F4F7)
+                bed = Color(0xFF202128)
+                panel = Color(0xFF020204)
+            }
             1 -> {
                 body = Color(0xFFD8E1EC)
                 contour = Color(0xFF8C9DB3)
@@ -113,7 +116,7 @@ private class Finish(style: ClassicStyle) {
         style.display == 1 -> text
         style.accent == 5 -> when (style.finish) {
             1 -> Color(0xFF80DED3)
-            2 -> Color(0xFFFF6671)
+            2, 4 -> Color(0xFFFF6671)
             3 -> Color(0xFFFFBC91)
             else -> Color(0xFF8EB6FF)
         }
@@ -123,37 +126,17 @@ private class Finish(style: ClassicStyle) {
     val keyStyle = style.keys
 }
 
-// Use the same radius at all four corners. The bounds come from the measured panel.
-private fun Modifier.enclosure(f: Finish) = drawWithCache {
-    val radius = androidx.compose.ui.geometry.CornerRadius(minOf(size.width * .096f, size.height * .12f))
-    val stroke = 1.4.dp.toPx().coerceAtLeast(1f)
-    onDrawBehind {
-        drawRoundRect(f.body, cornerRadius = radius)
-        drawRoundRect(f.contour, Offset(stroke / 2, stroke / 2),
-            androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke), radius, style = Stroke(stroke))
-    }
-}
-
+// The gallery, studio and running OS use the same measured shell. Only the display
+// changes destinations, leaving the transport and enclosure mounted throughout.
 @Composable
-internal fun ListeningRoom.ClassicPlayer() {
-    val style = LocalShelves.current[CLASSIC_ID]?.classic ?: classicDefault
-    var studio by rememberSaveable { mutableStateOf(false) }
-    var menu by remember(track.id, state.remote?.identity) { mutableStateOf(false) }
-    var connect by rememberSaveable { mutableStateOf(false) }
-    ClassicFace(style, track, this, { menu = true }, { connect = true }, { studio = true })
-    if (connect) ConnectSheet(player) { connect = false }
-    if (menu) ClassicMenu({ menu = false }, { studio = true })
-    if (studio) ClassicStudio(model, track) { studio = false }
-}
-
-// The studio uses this exact layout with a read-only snapshot. Only the live player
-// owns a clock, lyric lookup and command handlers.
-@Composable
-internal fun ClassicFace(style: ClassicStyle, track: Track?, room: ListeningRoom? = null,
-                         menu: () -> Unit = {}, connect: () -> Unit = {}, studio: () -> Unit = {},
-                         snapshot: PlaybackState? = null, samplePosition: Long? = null, sampleFavorite: Boolean = false) {
+internal fun ClassicFace(
+    style: ClassicStyle, track: Track?, room: ListeningRoom? = null,
+    snapshot: PlaybackState? = null, samplePosition: Long? = null, sampleFavorite: Boolean = false,
+    home: () -> Unit = {}, studio: () -> Unit = {}, display: (@Composable (Finish) -> Unit)? = null
+) {
     val f = remember(style) { Finish(style) }
-    val state = room?.state ?: snapshot?.takeIf { it.current != null }
+    val state = room?.state ?: snapshot
+    val preview = display == null
     val context = LocalContext.current
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
     val animate = room?.motion == true && LocalMotion.current == Motion.NORMAL && power?.isPowerSaveMode != true
@@ -165,39 +148,43 @@ internal fun ClassicFace(style: ClassicStyle, track: Track?, room: ListeningRoom
     val family = if (f.monoType) FontFamily.Monospace else FontFamily.SansSerif
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = family)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF09090C)), contentAlignment = Alignment.Center) {
-            val split = maxWidth >= 610.dp && maxWidth > maxHeight
-            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val gutter = (maxWidth * .041f).coerceIn(10.dp, 24.dp)
-            val width = minOf((maxWidth - gutter * 2).coerceAtLeast(1.dp), if (split) 900.dp else 458.dp)
-            val inset = (width * .059f).coerceIn(12.dp, 22.dp)
-            val wellWidth = if (split) (width - inset * 3) * .53f else width - inset * 2
-            val keyHeight = (if (split) wellWidth * .28f else width * .241f).coerceIn(60.dp, 96.dp)
-            val gap = (width * .067f).coerceIn(14.dp, 26.dp)
-            val contentHeight = maxOf(192.dp * scale, wellWidth * .66f)
-            val compact = style.display == 2 || wellWidth < 246.dp || scale > 1.23f ||
-                (if (split) maxHeight < 370.dp else maxHeight < 570.dp)
-            val display: @Composable () -> Unit = {
-                ClassicDisplay(f, style.display, track, room, state, samplePosition, compact, contentHeight, connect, menu)
+            val split = maxWidth >= 580.dp && maxWidth > maxHeight
+            val tight = maxHeight < 430.dp
+            val width = maxWidth * (if (tight) .92f else .90f)
+            val height = maxHeight * (if (tight) .90f else .86f)
+            val inset = (minOf(width, height) * .041f).coerceIn(6.dp, 22.dp)
+            val keyHeight = minOf(width * .218f, height * .13f).coerceIn(58.dp, 92.dp)
+            val gap = (height * .025f).coerceIn(6.dp, 19.dp)
+            val transport: @Composable () -> Unit = {
+                ClassicControls(f, room, state, animate, tick, keyHeight, sampleFavorite, preview)
             }
-            val controls: @Composable () -> Unit = {
-                ClassicControls(f, room, state, animate, tick, keyHeight, sampleFavorite)
+            val screen: @Composable (Modifier) -> Unit = { modifier ->
+                val shape = RoundedCornerShape((width * .042f).coerceIn(9.dp, 19.dp))
+                Box(modifier.clip(shape).background(f.display).border(1.dp, f.contour, shape).padding(1.dp)) {
+                    if (display != null) display(f)
+                    else Column(Modifier.fillMaxSize()) {
+                        ClassicBar(f, "Astraly OS", state, null, null, null)
+                        ClassicNow(f, style.display, track, null, state, samplePosition)
+                    }
+                }
             }
-            Column(Modifier.width(width).verticalScroll(rememberScrollState(), enabled = room != null)
-                .padding(vertical = 12.dp)) {
-                if (!split) ClassicHeader(f, room, studio)
-                Column(Modifier.fillMaxWidth().enclosure(f).padding(inset)) {
-                    if (split) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(inset), Alignment.CenterVertically) {
-                            Box(Modifier.weight(.53f)) { display() }
-                            Column(Modifier.weight(.47f)) {
-                                ClassicHeader(f, room, studio, inside = true)
-                                controls()
+            Column(Modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!split && !tight) ClassicHeader(f, preview, home, studio)
+                Column(Modifier.fillMaxWidth().height(height).then(classicShell(f, style)).padding(inset)) {
+                    if (split && height >= 215.dp) {
+                        Row(Modifier.fillMaxSize(), Arrangement.spacedBy(inset), Alignment.CenterVertically) {
+                            screen(Modifier.weight(.6f).fillMaxHeight())
+                            Column(Modifier.weight(.4f)) {
+                                ClassicHeader(f, preview, home, studio, inside = true)
+                                transport()
                             }
                         }
                     } else {
-                        display()
-                        Spacer(Modifier.height(gap))
-                        controls()
+                        screen(Modifier.weight(1f).fillMaxWidth())
+                        if (!tight) {
+                            Spacer(Modifier.height(gap))
+                            transport()
+                        }
                     }
                 }
             }
@@ -206,21 +193,21 @@ internal fun ClassicFace(style: ClassicStyle, track: Track?, room: ListeningRoom
 }
 
 @Composable
-private fun ClassicHeader(f: Finish, room: ListeningRoom?, studio: () -> Unit, inside: Boolean = false) {
+private fun ClassicHeader(f: Finish, preview: Boolean, home: () -> Unit, studio: () -> Unit, inside: Boolean = false) {
     val ink = if (inside) f.ink else if (f.monoType) f.signal else Color(0xFFEEEEF2)
-    Row(Modifier.fillMaxWidth().padding(bottom = 9.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        val name = if (f.monoType) "CLASSIC / " + f.label.uppercase() else "Classic · " + f.label
+        val name = if (f.monoType) f.label.uppercase() + " OS" else "Classic · " + f.label
         Text(name, Modifier.weight(1f).padding(start = 3.dp), color = ink, fontWeight = FontWeight.SemiBold,
             fontSize = if (f.monoType) 14.sp else 17.sp, letterSpacing = if (f.monoType) 1.sp else (-.3).sp,
-            lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val shape = RoundedCornerShape(11.dp)
         Box(Modifier.size(48.dp).clip(shape).border(1.dp, f.contour, shape)
-            .clickable(enabled = room != null, role = Role.Button) { room?.activate(DeckAction.HIDE) }, Alignment.Center) {
-            Icon(Icons.Rounded.KeyboardArrowDown, "Minimizar", tint = ink)
+            .clickable(enabled = !preview, role = Role.Button, onClick = home), Alignment.Center) {
+            Icon(Icons.Rounded.Home, "Menu principal", tint = ink)
         }
         Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(shape).background(f.accent)
-            .clickable(enabled = room != null, role = Role.Button, onClick = studio)
+            .clickable(enabled = !preview, role = Role.Button, onClick = studio)
             .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Tune, "Classic Studio", Modifier.size(20.dp), tint = f.onAccent)
             if (!inside && LocalDensity.current.fontScale < 1.25f)
@@ -230,122 +217,63 @@ private fun ClassicHeader(f: Finish, room: ListeningRoom?, studio: () -> Unit, i
 }
 
 @Composable
-private fun ClassicDisplay(f: Finish, mode: Int, track: Track?, room: ListeningRoom?, state: PlaybackState?,
-                           samplePosition: Long?, compact: Boolean, contentHeight: Dp, connect: () -> Unit, menu: () -> Unit) {
+internal fun ClassicNow(f: Finish, mode: Int, track: Track?, room: ListeningRoom?, state: PlaybackState?,
+                        samplePosition: Long? = null) {
     val album = remember(track, state?.remote?.albumArtist) { track?.albumRoute(state?.remote?.albumArtist) }
     val open = LocalCatalog.current
-    val shape = RoundedCornerShape(13.dp)
-    val status = when {
-        state?.failed == true -> "Falha ao tocar"
-        state?.buffering == true -> "Carregando"
-        state?.advancing == true -> "Tocando"
-        state?.current != null -> "Em pausa"
-        else -> "Prévia"
-    }
-    val header = lerp(f.display, f.text, .083f)
     val divider = lerp(f.display, f.text, .16f)
-    Column(Modifier.fillMaxWidth().clip(shape).background(f.display).border(1.dp, f.contour, shape)) {
-        Row(Modifier.fillMaxWidth().background(header).padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).background(if (state?.advancing == true) f.signal else f.text.copy(.55f), CircleShape))
-            Text(if (f.monoType) "ASTRALY.OS" else "Astraly OS",
-                Modifier.weight(1f).padding(start = 6.dp), color = if (f.monoType) f.signal else f.text,
-                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = room != null, role = Role.Button,
-                onClickLabel = "Escolher fonte", onClick = connect), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(state?.remote?.via ?: "Astraly", Modifier.weight(1f, fill = false), color = f.signal,
-                    fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = f.signal)
-            }
-        }
-        val shortcuts: @Composable (Boolean) -> Unit = { horizontal ->
-            val items = listOf("Fila", "Letras", "Menu")
-            val shortcut: @Composable (Int, Modifier) -> Unit = { i, modifier ->
-                Row(modifier.clickable(enabled = room != null, role = Role.Button) {
-                    when (i) {
-                        0 -> room?.activate(DeckAction.QUEUE)
-                        1 -> room?.activate(DeckAction.LYRICS)
-                        else -> menu()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val reserved = 66.dp + (if (mode == 3) 160.dp else 106.dp) * scale
+        val compact = mode == 2 || maxHeight < reserved + 112.dp
+        val side = minOf(maxWidth - 34.dp, maxHeight - reserved).coerceAtLeast(1.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = room != null)
+            .padding(horizontal = 13.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            val cover: @Composable (Dp) -> Unit = { size ->
+                val bounds = Modifier.size(size).clip(RoundedCornerShape(7.dp)).border(1.dp, divider, RoundedCornerShape(7.dp))
+                if (track == null) {
+                    Box(bounds.background(f.signal.copy(.12f)), Alignment.Center) {
+                        Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(.5f), tint = f.signal)
                     }
-                }.padding(horizontal = if (horizontal) 4.dp else 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (horizontal) Arrangement.Center else Arrangement.SpaceBetween) {
-                    Text(items[i], color = f.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (!horizontal) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
-                        Modifier.size(16.dp), tint = f.text.copy(.6f))
+                } else {
+                    val art = if (mode != 1) bounds else bounds.drawWithCache {
+                        val paint = Paint().apply {
+                            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+                        }
+                        onDrawWithContent {
+                            val canvas = drawContext.canvas
+                            canvas.saveLayer(Rect(Offset.Zero, this.size), paint)
+                            drawContent()
+                            canvas.restore()
+                        }
+                    }
+                    Cover(track.cover, art, track.id, RoundedCornerShape(7.dp))
                 }
             }
-            if (horizontal) Row(Modifier.fillMaxWidth().background(header)) {
-                items.indices.forEach { shortcut(it, Modifier.weight(1f).heightIn(min = 48.dp)) }
-            } else Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().weight(1f).background(f.selection).padding(horizontal = 11.dp), Alignment.CenterStart) {
-                    Text(status, color = f.selectionInk, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                        lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                items.indices.forEach { shortcut(it, Modifier.fillMaxWidth().weight(1f)) }
+            val info: @Composable () -> Unit = {
+                val align = if (compact) TextAlign.Start else TextAlign.Center
+                Text(track?.title ?: "Classic Player", Modifier.fillMaxWidth(), color = f.text, fontWeight = FontWeight.Bold,
+                    letterSpacing = (-.25).sp, fontSize = if (compact) 17.sp else 20.sp,
+                    lineHeight = if (compact) 21.sp else 24.sp, maxLines = 2, textAlign = align, overflow = TextOverflow.Ellipsis)
+                Text(track?.artist ?: "Astraly", Modifier.fillMaxWidth()
+                    .then(if (room != null) Modifier.artistLink(room.track) else Modifier).padding(vertical = 4.dp),
+                    color = f.text.copy(.82f), fontSize = 15.sp, lineHeight = 19.sp,
+                    maxLines = 1, textAlign = align, overflow = TextOverflow.Ellipsis)
+                if (album != null) Text(album.name, Modifier.fillMaxWidth().clickable(enabled = room != null,
+                    onClickLabel = "Abrir álbum") { open(album) }, color = f.signal,
+                    fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, textAlign = align, overflow = TextOverflow.Ellipsis)
             }
-        }
-        val cover: @Composable (Dp) -> Unit = { size ->
-            val bounds = Modifier.size(size).clip(RoundedCornerShape(7.dp)).border(1.dp, divider, RoundedCornerShape(7.dp))
-            if (track == null) {
-                Box(bounds.background(f.signal.copy(.12f)), Alignment.Center) {
-                    Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(.5f), tint = f.signal)
+            if (compact) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    cover(76.dp)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) { info() }
                 }
             } else {
-                val art = if (mode != 1) bounds else bounds.drawWithCache {
-                    val paint = Paint().apply {
-                        colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-                    }
-                    onDrawWithContent {
-                        val canvas = drawContext.canvas
-                        canvas.saveLayer(Rect(Offset.Zero, this.size), paint)
-                        drawContent()
-                        canvas.restore()
-                    }
-                }
-                Cover(track.cover, art, track.id, RoundedCornerShape(7.dp))
+                cover(side)
+                Spacer(Modifier.height(12.dp))
+                info()
             }
-        }
-        val info: @Composable () -> Unit = {
-            val align = if (compact) TextAlign.Start else TextAlign.Center
-            Text(track?.title ?: "Classic Player", Modifier.fillMaxWidth(), color = f.text, fontWeight = FontWeight.Bold,
-                letterSpacing = (-.25).sp, fontSize = if (compact) 17.sp else 15.sp,
-                lineHeight = if (compact) 21.sp else 18.sp, maxLines = 2, textAlign = align, overflow = TextOverflow.Ellipsis)
-            Text(track?.artist ?: "Astraly", Modifier.fillMaxWidth()
-                .then(if (room != null) Modifier.artistLink(room.track) else Modifier).padding(vertical = 4.dp),
-                color = f.text.copy(.82f), fontSize = 13.sp, lineHeight = 16.sp,
-                maxLines = 1, textAlign = align, overflow = TextOverflow.Ellipsis)
-            if (album != null) Text(album.name, Modifier.fillMaxWidth().clickable(enabled = room != null,
-                onClickLabel = "Abrir álbum") { open(album) }, color = f.signal,
-                fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, textAlign = align, overflow = TextOverflow.Ellipsis)
-        }
-        if (compact) {
-            Text(status, Modifier.fillMaxWidth().background(f.selection).padding(horizontal = 12.dp, vertical = 6.dp),
-                color = f.selectionInk, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                cover(64.dp)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) { info() }
-            }
-            shortcuts(true)
-        } else {
-            Row(Modifier.fillMaxWidth().height(contentHeight)) {
-                Box(Modifier.weight(.46f)) { shortcuts(false) }
-                Box(Modifier.fillMaxHeight().width(1.dp).background(divider))
-                Column(Modifier.weight(.54f).fillMaxHeight().background(lerp(f.display, f.text, .038f))
-                    .padding(horizontal = 7.dp, vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        cover(minOf(maxHeight, maxWidth * .72f))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    info()
-                }
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(divider))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 2.dp)) {
             key(track?.id, state?.remote?.identity) {
                 ClassicClock(room, f.signal, f.text, mode == 3, state?.duration ?: track?.durationMs ?: 0L, samplePosition)
             }
@@ -355,8 +283,8 @@ private fun ClassicDisplay(f: Finish, mode: Int, track: Track?, room: ListeningR
 
 @Composable
 private fun ClassicControls(f: Finish, room: ListeningRoom?, state: PlaybackState?,
-                            animate: Boolean, tick: () -> Unit, keyHeight: Dp, sampleFavorite: Boolean) {
-    val preview = room == null
+                            animate: Boolean, tick: () -> Unit, keyHeight: Dp, sampleFavorite: Boolean, preview: Boolean) {
+    val loaded = room != null || preview
     val desk = LocalDiscDesk.current
     val selected = if (room != null && !room.state.external) {
         val library by room.model.library.collectAsStateWithLifecycle()
@@ -378,32 +306,32 @@ private fun ClassicControls(f: Finish, room: ListeningRoom?, state: PlaybackStat
         Row(Modifier.fillMaxWidth().height(keyHeight).clip(shape).background(f.bed)
             .border(1.dp, f.contour, shape).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             TransportKey(f, TransportGlyph.PREVIOUS, "Faixa anterior", Modifier.weight(1f), animate,
-                state?.canPrevious != false, preview) { send { room?.player?.previous() } }
+                loaded && state?.canPrevious != false, preview) { send { room?.player?.previous() } }
             val playing = state?.playing == true
             TransportKey(f, if (playing) TransportGlyph.PAUSE else TransportGlyph.PLAY,
                 if (playing) "Pausar" else "Reproduzir", Modifier.weight(1.34f), animate,
-                state?.canToggle != false, preview) { send { room?.player?.toggle() } }
+                loaded && state?.canToggle != false, preview) { send { room?.player?.toggle() } }
             TransportKey(f, TransportGlyph.NEXT, "Próxima faixa", Modifier.weight(1f), animate,
-                state?.hasNext != false, preview) { send { room?.player?.next() } }
+                loaded && state?.hasNext != false, preview) { send { room?.player?.next() } }
         }
         Spacer(Modifier.height(9.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             ClassicKey(f, Icons.Rounded.Shuffle, "Aleatório", Modifier.weight(1f), animate, preview,
-                state?.canShuffle != false, state?.shuffle == true) { send { room?.player?.shuffle() } }
+                loaded && state?.canShuffle != false, state?.shuffle == true) { send { room?.player?.shuffle() } }
             if (state?.external == true) {
-                ClassicKey(f, Icons.Rounded.Album, "Abrir estojo", Modifier.weight(1f), animate, preview, preview || desk != null) {
+                ClassicKey(f, Icons.Rounded.Album, "Abrir estojo", Modifier.weight(1f), animate, preview, loaded && (preview || desk != null)) {
                     send { if (room != null && desk != null) desk.go(DiscPage.BOX, desk.playing(room.track, room.model.discShelf.value)) }
                 }
             } else {
                 ClassicKey(f, if (selected) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (selected) "Desfavoritar" else "Favoritar", Modifier.weight(1f), animate, preview, true, selected) {
+                    if (selected) "Desfavoritar" else "Favoritar", Modifier.weight(1f), animate, preview, loaded, selected) {
                     send { if (room != null) room.model.save { favorite(room.track) } }
                 }
             }
             val one = state?.repeat == Player.REPEAT_MODE_ONE
             val repeat = state != null && state.repeat != Player.REPEAT_MODE_OFF
             ClassicKey(f, if (one) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                if (one) "Repetir faixa" else "Repetir fila", Modifier.weight(1f), animate, preview, state?.canRepeat != false, repeat) {
+                if (one) "Repetir faixa" else "Repetir fila", Modifier.weight(1f), animate, preview, loaded && state?.canRepeat != false, repeat) {
                 send { room?.player?.repeat() }
             }
         }
@@ -500,11 +428,11 @@ private fun ClassicKey(f: Finish, icon: ImageVector, label: String, modifier: Mo
 }
 
 @Composable
-private fun ListeningRoom.ClassicMenu(close: () -> Unit, studio: () -> Unit) {
+internal fun ListeningRoom.ClassicMenu(close: () -> Unit, studio: () -> Unit) {
     val desk = LocalDiscDesk.current
     val open = LocalCatalog.current
     val album = track.albumRoute(state.remote?.albumArtist)
-    val navigation = LocalClassicPlayer.current
+    val navigation = LocalClassicOS.current
     GlassSheet(close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 8.dp)) {

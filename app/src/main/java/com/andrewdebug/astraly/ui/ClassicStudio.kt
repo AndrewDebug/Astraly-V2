@@ -30,8 +30,8 @@ import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.playback.PlaybackState
 
 private val draftSaver = listSaver<ClassicStyle, Int>(
-    save = { listOf(it.finish, it.accent, it.keys, it.display, if (it.haptics) 1 else 0) },
-    restore = { ClassicStyle(it[0], it[1], it[2], it[3], it[4] == 1).bounded() }
+    save = { listOf(it.finish, it.accent, it.keys, it.display, if (it.haptics) 1 else 0, it.pattern, it.intensity, it.pitch) },
+    restore = { ClassicStyle(it[0], it[1], it[2], it[3], it[4] == 1, it[5], it[6], it[7]).bounded() }
 )
 
 @Composable
@@ -54,7 +54,7 @@ internal fun ClassicTile(track: Track?, active: Boolean, open: () -> Unit) {
             val rim = if (active) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium).padding(4.dp) else Modifier
             Preview(style, track, Modifier.fillMaxWidth().then(rim).aspectRatio(.49f))
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Classic Player", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Text("Classic OS", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (active) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
                 else IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
@@ -80,7 +80,15 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Heading("Acabamento")
             StudioChoices(classicFinishes, draft.finish) {
-                draft = draft.copy(finish = it)
+                draft = if (it == 4 && draft.finish != 4) draft.copy(finish = it, pattern = 1,
+                    intensity = 48, pitch = 100, accent = 5) else draft.copy(finish = it)
+            }
+            Heading("Textura da carcaça")
+            StudioChoices(listOf("Lisa", "Fibra de carbono", "Microquadriculada", "Diagonal",
+                "Microperfurada", "Losangos"), draft.pattern) { draft = draft.copy(pattern = it) }
+            if (draft.pattern != 0) {
+                PatternControl("Intensidade", draft.intensity, 0f..100f) { draft = draft.copy(intensity = it) }
+                PatternControl("Escala", draft.pitch, 60f..180f) { draft = draft.copy(pitch = it) }
             }
             val labels = listOf("Lavanda", "Menta", "Âmbar", "Rosa", "Azul", "Original do acabamento")
             Heading("Destaque · " + labels[draft.accent])
@@ -155,11 +163,20 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = draft.onHighlight())
                         Spacer(Modifier.width(9.dp))
-                        Text(if (active) "Salvar Classic" else "Aplicar Classic Player",
+                        Text(if (active) "Salvar Classic" else "Aplicar Classic OS",
                             color = draft.onHighlight(), style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PatternControl(label: String, value: Int, range: ClosedFloatingPointRange<Float>, change: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+        Text("$label · $value%", style = MaterialTheme.typography.labelLarge)
+        Slider(value.toFloat(), { change(it.toInt()) }, valueRange = range,
+            modifier = Modifier.semantics { contentDescription = label })
     }
 }

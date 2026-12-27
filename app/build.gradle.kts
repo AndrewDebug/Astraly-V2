@@ -15,7 +15,7 @@ android {
         applicationId = "com.andrewdebug.astraly"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
+        versionCode = 32
         versionName = "0.0.6"
     }
 

@@ -74,10 +74,14 @@ internal data class ClassicStyle(
     val accent: Int = 0,
     val keys: Int = 0,
     val display: Int = 0,
-    val haptics: Boolean = true
+    val haptics: Boolean = true,
+    val pattern: Int = 0,
+    val intensity: Int = 42,
+    val pitch: Int = 100
 ) {
     fun bounded() = copy(
-        finish = finish.coerceIn(0, 3), accent = accent.coerceIn(0, 5),
+        pattern = pattern.coerceIn(0, 5), intensity = intensity.percent(), pitch = pitch.coerceIn(60, 180),
+        finish = finish.coerceIn(0, 4), accent = accent.coerceIn(0, 5),
         keys = keys.coerceIn(0, 2), display = display.coerceIn(0, 3)
     )
 }
