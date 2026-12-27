@@ -60,7 +60,9 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
     if(action) m=m.heightIn(min=44.dp).clickable(enabled=active,role=Role.Button) { session.dispatch(n) }
     Box(m.padding(n.padding.dp),contentAlignment=anchor) {
         val spacing=Arrangement.spacedBy(n.gap.dp)
-        when(n.type) {
+        if(session.preview && n.type in setOf("queue","favorites","visualizer","lyrics","progress")) {
+            Letter(session.face,n.type,ink=ink)
+        } else when(n.type) {
             "column" -> Column(verticalArrangement=spacing,horizontalAlignment=when(n.align) {
                 "start" -> Alignment.Start; "end" -> Alignment.End; else -> Alignment.CenterHorizontally
             }) {

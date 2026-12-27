@@ -43,7 +43,7 @@ internal fun UiToolbar(document: UiDocument, model: MusicViewModel, routes: Whee
 internal class UiSession(
     val doc: UiDocument, val model: MusicViewModel, val state: PlaybackState, val routes: WheelNav,
     val face: Face, val dial: DialActions, val volume: AudioManager?, val back: () -> Unit,
-    val push: (String)->Unit
+    val push: (String)->Unit, val preview: Boolean=false
 ) {
     private val song=state.current
     private val player=model.playback
@@ -65,6 +65,7 @@ internal class UiSession(
     }
 
     fun dispatch(n: UiNode) {
+        if(preview) return
         val live=player.state.value
         if(!enabled(n) || live!=state || routes.nav.currentDestination?.route!=HOME.name) return
         when(n.action) {
@@ -99,6 +100,12 @@ internal class UiSession(
 
     @Composable
     fun read(field: String): String {
+        if(preview) return when(field) {
+            "title" -> "Sua música"
+            "artist" -> "Artista"
+            "album" -> "Álbum"
+            else -> "—"
+        }
         val value=when(field) {
             "title" -> song?.title
             "artist" -> song?.artist
@@ -182,10 +189,10 @@ internal fun UiHome(doc: UiDocument, model: MusicViewModel, state: PlaybackState
     val wheel=DialActions(actions.owner to page,actions.enabled,
         { if(it==DialKey.MENU) back() else actions.click(it) },
         { stack=arrayListOf(start) },actions.rotate,actions.finish,actions.accelerating)
-    val session=UiSession(doc,model,state,routes,face,wheel,volume,::back) { next ->
+    val session=UiSession(doc,model,state,routes,face,wheel,volume,::back,{ next ->
         val index=stack.indexOf(next)
         stack=if(index<0) ArrayList(stack+next) else ArrayList(stack.take(index+1))
-    }
+    })
     key(page) {
         UiTree(session,doc.pack.pages.getValue(page),Modifier.fillMaxSize(),doc.pack.navigation.transition)
     }

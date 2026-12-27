@@ -54,6 +54,7 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
     val activeId = model.interfaceId
+    val imported = activeId.startsWith("pack:")
     val classic = activeId == CLASSIC_ID
     val wheel = WheelKind.entries.find { it.id == activeId }
     var customizing by rememberSaveable { mutableStateOf<WheelKind?>(null) }
@@ -89,14 +90,15 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
                         Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(if (classic) "Classic OS" else wheel?.title ?: active.title, style = type.headlineMedium)
-                        Text(if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
-                        if (classic || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
+                        Text(if (imported) packId(activeId) else if (classic) "Classic OS" else wheel?.title ?: active.title, style = type.headlineMedium)
+                        Text(if (imported) "Astraly UI Engine" else if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        if (imported || classic || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
                             IdentityIcon(Icons.Rounded.Restore, null)
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
                         }
                     }
                 }
+                item(span = { GridItemSpan(maxLineSpan) }) { UiGallery(model) }
                 WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(name + " · " + models.size, Modifier.semantics { heading() }, style = type.headlineSmall)
