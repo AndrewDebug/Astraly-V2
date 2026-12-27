@@ -78,32 +78,36 @@ internal fun CoverFlowBrowser(model: MusicViewModel,initialArtist: CatalogRoute?
     var retry by remember { mutableIntStateOf(0) }
     val profile=artist ?: playing.current?.artistRoute()
     val historyRevision by model.historyRevision.collectAsStateWithLifecycle()
-    val records by produceState<List<DiscRecord>?>(null,source,shelf,library,
-        if(source==ShelfSource.EXPLORE) feed else null,if(source==ShelfSource.ARTIST) profile else null,
-        if(source==ShelfSource.HISTORY) historyRevision else null,retry) {
-        failed=false
-        val filter=source
-        value=try {
-            withContext(Dispatchers.IO) {
-                val albums=shelf.filter { it.print==null && !it.key.startsWith("playlist:") }
-                val result=when(filter) {
-                    ShelfSource.LIBRARY -> albums+groupRecords(library.history)
-                    ShelfSource.ALBUMS -> albums.sortedBy { it.title.mediaKey() }
-                    ShelfSource.PHYSICAL -> shelf.filter { it.print!=null || it.key in vault.records ||
-                        it.key in vault.selections || it.key in vault.personal }
-                    ShelfSource.FAVORITES -> groupRecords(library.favorites)
-                    ShelfSource.HISTORY -> groupRecords(model.history("",LibraryOrder.ADDED,240).map { it.track })
-                    ShelfSource.ARTIST -> profile?.let { model.discography(it) }.orEmpty()
-                    ShelfSource.EXPLORE -> feed.items.map { item ->
-                        val route=item.route(true)
-                        DiscRecord("album:"+route.id,item.title,item.subtitle,item.cover,emptyList())
+    // A new collection must not keep interactive covers from a pending request.
+    val records by key(source,artist) {
+    produceState<List<DiscRecord>?>(null,source,shelf,library,
+            if(source==ShelfSource.PHYSICAL) vault else null,
+            if(source==ShelfSource.EXPLORE) feed else null,if(source==ShelfSource.ARTIST) profile else null,
+            if(source==ShelfSource.HISTORY) historyRevision else null,retry) {
+            failed=false
+            val filter=source
+            value=try {
+                withContext(Dispatchers.IO) {
+                    val albums=shelf.filter { it.print==null && !it.key.startsWith("playlist:") }
+                    val result=when(filter) {
+                        ShelfSource.LIBRARY -> albums+groupRecords(library.history)
+                        ShelfSource.ALBUMS -> albums.sortedBy { it.title.mediaKey() }
+                        ShelfSource.PHYSICAL -> shelf.filter { it.print!=null || it.key in vault.records ||
+                            it.key in vault.selections || it.key in vault.personal }
+                        ShelfSource.FAVORITES -> groupRecords(library.favorites)
+                        ShelfSource.HISTORY -> groupRecords(model.history("",LibraryOrder.ADDED,240).map { it.track })
+                        ShelfSource.ARTIST -> profile?.let { model.discography(it) }.orEmpty()
+                        ShelfSource.EXPLORE -> feed.items.map { item ->
+                            val route=item.route(true)
+                            DiscRecord("album:"+route.id,item.title,item.subtitle,item.cover,emptyList())
+                        }
                     }
+                    val existing=shelf.associateBy { it.key }
+                    result.distinctBy { it.key }.map { existing[it.key] ?: it }
                 }
-                val existing=shelf.associateBy { it.key }
-                result.distinctBy { it.key }.map { existing[it.key] ?: it }
-            }
-        } catch(e: CancellationException) { throw e }
-        catch(_: Exception) { failed=true; emptyList() }
+            } catch(e: CancellationException) { throw e }
+            catch(_: Exception) { failed=true; emptyList() }
+        }
     }
     val rows=records.orEmpty()
     val selected=rows.getOrNull(index.coerceIn(0,rows.lastIndex.coerceAtLeast(0)))

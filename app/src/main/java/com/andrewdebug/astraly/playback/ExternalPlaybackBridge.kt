@@ -122,6 +122,18 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         if(pkg!=null && current!=null) direct.start(pkg,current,target,restart=restart)
     },::checkBoundary)
 
+    init {
+        // A queue may finish or be superseded while the activity is stopped.
+        // Detach outside the current callback, unless a new request took over.
+        app.scope.launch {
+            order.view.collect { state ->
+                if(!visible && watching && !state.active) handler.post {
+                    if(!visible && watching && !order.monitoring) foreground(false)
+                }
+            }
+        }
+    }
+
     private fun checkBoundary() {
         val c=current ?: return
         if(!bound || !enabled || c.packageName!=selected || c.sessionToken!=pin || !allowed()) return

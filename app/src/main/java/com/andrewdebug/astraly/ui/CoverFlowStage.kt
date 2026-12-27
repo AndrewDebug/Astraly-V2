@@ -126,6 +126,13 @@ internal fun FlowStage(
             val frame=RoundedCornerShape(radius)
             for(i in max(0,nearest-style.density)..min(limit,nearest+style.density)) key(albums[i].key) {
                 val record=albums[i]
+                val interaction=if(preview) Modifier else Modifier.clickable(role=Role.Button,
+                    onClickLabel=if(i==target) "Abrir álbum" else "Selecionar álbum") {
+                    if(i==target) open(record) else snap(i)
+                }.semantics {
+                    contentDescription=record.title+" · "+record.artist
+                    selected=i==target
+                }
                 Box(Modifier.size(edge).zIndex(-abs(i-nearest).toFloat()).graphicsLayer {
                     val distance=i-offset
                     val depth=abs(distance).coerceAtMost(1f)
@@ -136,10 +143,7 @@ internal fun FlowStage(
                     cameraDistance=px*5.8f
                     scaleX=1-depth*style.depth/100f
                     scaleY=scaleX
-                }.then(if(preview) Modifier else Modifier.clickable(role=Role.Button,
-                    onClickLabel=if(i==target) "Abrir álbum" else "Selecionar álbum") {
-                        if(i==target) open(record) else snap(i)
-                    }).semantics { contentDescription=record.title+" · "+record.artist; selected=i==target })
+                }.then(interaction)
                     .echo(style.reflection,ground).clip(frame).background(colors.surfaceContainer)
                     .border(1.dp,contrast(ground).copy(.14f),frame)) {
                     FlowSleeve(record,vault,face?.kind==WheelKind.EINK || face?.kind==WheelKind.LCD)

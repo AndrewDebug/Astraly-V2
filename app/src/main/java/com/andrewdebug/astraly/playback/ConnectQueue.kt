@@ -265,7 +265,7 @@ internal class ConnectQueue(
             edge?.cancel(); edge=null
             return
         }
-        if(boundary && pos>=clock.duration && close && prior?.duration==clock.duration) {
+        if(boundary && matches && pos>=clock.duration && close && prior?.duration==clock.duration) {
             advance(plan ?: return)
             return
         }
