@@ -221,7 +221,7 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                                     else WheelList(listOf(Option("Audio Lab requer reprodução nativa","Selecionar fonte",7){ routes.go(CONNECT) }))
                                 COLLECTION -> WheelList(buildList {
                                     WheelKind.entries.forEach { design ->
-                                        val group = if(design.ordinal<6) "Classic Collection" else "Custom Firmware"
+                                        val group = design.group
                                         add(Option(design.title,if(design==f.kind) "Em uso" else group,8) {
                                             routes.studio=design
                                         })

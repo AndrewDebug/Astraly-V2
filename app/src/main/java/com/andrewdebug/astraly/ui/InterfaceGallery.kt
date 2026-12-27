@@ -97,8 +97,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                         }
                     }
                 }
-                listOf("Classic Collection" to WheelKind.entries.take(6),
-                    "Custom Firmware Collection" to WheelKind.entries.drop(6)).forEach { (name, models) ->
+                WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(name + " · " + models.size, Modifier.semantics { heading() }, style = type.headlineSmall)
                     }

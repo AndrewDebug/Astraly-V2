@@ -60,6 +60,11 @@ internal enum class WheelKind(
         WheelForm(385,44,24,24,224,240,24,4));
 
     val heritage get() = ordinal >= NANO.ordinal
+    val group get() = when {
+        heritage -> "SonicPod Heritage Collection"
+        ordinal < TERMINAL.ordinal -> "Classic Collection"
+        else -> "Custom Firmware Collection"
+    }
 
     val id get() = "wheel-" + name.lowercase()
     val defaults get() = when (this) {
@@ -249,7 +254,7 @@ private fun WheelRail(f: Face,studio: ()->Unit,collection: ()->Unit) {
                     }
                 },contrast(chip),style=line)
             }
-            Text("10 UIs",fontSize=13.sp,lineHeight=16.sp,color=contrast(chip),fontWeight=FontWeight.Bold,maxLines=1)
+            Text("${WheelKind.entries.size} UIs",fontSize=13.sp,lineHeight=16.sp,color=contrast(chip),fontWeight=FontWeight.Bold,maxLines=1)
         }
     }
 }
