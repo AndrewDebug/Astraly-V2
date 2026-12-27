@@ -1,5 +1,6 @@
 package com.andrewdebug.astraly.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -8,10 +9,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,44 +33,73 @@ import kotlinx.coroutines.delay
 // the counter. Lyrics follow the source clock, including an external seek confirmation.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ListeningRoom.ClassicClock(signal: Color, text: Color, showLine: Boolean) {
-    val position = player.position.collectAsStateWithLifecycle(player.positionMs)
-    if (showLine) CurrentLine(position, signal)
-    val duration = state.duration.coerceAtLeast(0L)
-    var drag by remember(state.canSeek, duration) { mutableStateOf<Float?>(null) }
-    val known = state.remote?.positionKnown != false
-    val current = drag ?: if (known) position.value.coerceAtLeast(0).toFloat() else 0f
-    val fraction = if (duration > 0) (current / duration).coerceIn(0f, 1f) else 0f
-    val elapsed = if (known || drag != null) time(current.toLong()) else "–:––"
-    val total = if (duration > 0) time(duration) else "–:––"
-    Slider(
-        value = fraction, enabled = state.canSeek,
-        modifier = Modifier.fillMaxWidth().semantics {
-            contentDescription = "Posição na faixa"
-            stateDescription = "$elapsed de $total"
-        },
-        onValueChange = { drag = it * duration },
-        onValueChangeFinished = {
-            val target = drag
-            drag = null
-            val live = player.state.value
-            if (target != null && live.canSeek && live.current?.id == track.id &&
-                live.remote?.identity == state.remote?.identity && live.duration == duration) {
-                player.seek(target.toLong().coerceIn(0, duration))
-            }
-        },
-        thumb = {
-            Box(Modifier.size(12.dp).background(if (state.canSeek) signal else text.copy(.45f), CircleShape))
-        },
-        track = {
-            Box(Modifier.fillMaxWidth().height(4.dp).background(text.copy(.18f), CircleShape)) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(signal, CircleShape))
-            }
+internal fun ClassicClock(room: ListeningRoom?, signal: Color, text: Color, showLine: Boolean,
+                          durationMs: Long, samplePosition: Long?) {
+    val clock = if (room != null) room.player.position.collectAsStateWithLifecycle(room.player.positionMs) else null
+    if (showLine) {
+        if (room != null && clock != null) room.CurrentLine(clock, signal)
+        else Box(Modifier.fillMaxWidth().heightIn(min = 54.dp), Alignment.Center) {
+            Text("Letra sincronizada", color = signal, fontSize = 16.sp)
         }
-    )
-    Row(Modifier.fillMaxWidth().padding(bottom = 9.dp), Arrangement.SpaceBetween) {
-        Text(elapsed, color = text, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-        Text(total, color = text.copy(.75f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+    }
+    val duration = durationMs.coerceAtLeast(0L)
+    val canSeek = room?.state?.canSeek == true
+    var drag by remember(canSeek, duration) { mutableStateOf<Float?>(null) }
+    val position = if (room?.state?.remote?.positionKnown == false) null else clock?.value ?: samplePosition
+    val current = drag ?: position?.coerceAtLeast(0)?.toFloat()
+    val fraction = if (duration > 0 && current != null) (current / duration).coerceIn(0f, 1f) else 0f
+    val elapsed = current?.let { time(it.toLong()) } ?: "–:––"
+    val total = if (duration > 0) time(duration) else "–:––"
+    val counter = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+        lineHeight = 16.sp, textDirection = TextDirection.Ltr)
+    val rail: @Composable (Modifier) -> Unit = { bounds ->
+        Slider(
+            value = fraction, enabled = canSeek,
+            modifier = bounds.semantics {
+                contentDescription = "Posição na faixa"
+                stateDescription = "$elapsed de $total"
+            },
+            onValueChange = { drag = it * duration },
+            onValueChangeFinished = {
+                val target = drag
+                drag = null
+                if (room != null && target != null) {
+                    val live = room.player.state.value
+                    if (live.canSeek && live.current?.id == room.track.id &&
+                        live.remote?.identity == room.state.remote?.identity && live.duration == duration) {
+                        room.player.seek(target.toLong().coerceIn(0, duration))
+                    }
+                }
+            },
+            thumb = {
+                Box(Modifier.size(if (drag == null) 10.dp else 14.dp)
+                    .background(if (canSeek || room == null) signal else text.copy(.5f), CircleShape))
+            },
+            track = {
+                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    val start = Offset(0f, center.y)
+                    drawLine(text.copy(.24f), start, Offset(size.width, center.y), 3.dp.toPx(), StrokeCap.Round)
+                    if (fraction > 0f) drawLine(signal, start, Offset(size.width * fraction, center.y),
+                        3.dp.toPx(), StrokeCap.Round)
+                }
+            }
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 196.dp * LocalDensity.current.fontScale || elapsed.length + total.length > 12
+        if (stacked) {
+            Column {
+                rail(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text(elapsed, color = text, style = counter)
+                    Text(total, color = text, style = counter)
+                }
+            }
+        } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Text(elapsed, color = text, style = counter)
+            rail(Modifier.weight(1f))
+            Text(total, color = text.copy(.76f), style = counter)
+        }
     }
 }
 

@@ -23,9 +23,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.ClassicStyle
 import com.andrewdebug.astraly.data.StudioShelf
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.playback.PlaybackState
 
 private val draftSaver = listSaver<ClassicStyle, Int>(
     save = { listOf(it.finish, it.accent, it.keys, it.display, if (it.haptics) 1 else 0) },
@@ -33,11 +35,12 @@ private val draftSaver = listSaver<ClassicStyle, Int>(
 )
 
 @Composable
-private fun Preview(style: ClassicStyle, track: Track?, modifier: Modifier) {
+private fun Preview(style: ClassicStyle, track: Track?, modifier: Modifier, snapshot: PlaybackState? = null,
+                    position: Long? = null, favorite: Boolean = false) {
     BoxWithConstraints(modifier.clip(RoundedCornerShape(15.dp)).clearAndSetSemantics {}) {
-        val scale = maxWidth / 360.dp
+        val scale = maxWidth / 384.dp
         if (scale > 0f) CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * scale, 1f)) {
-            ClassicFace(style, track)
+            ClassicFace(style, track, snapshot = snapshot, samplePosition = position, sampleFavorite = favorite)
         }
     }
 }
@@ -66,6 +69,13 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
     val shelf = LocalShelves.current[CLASSIC_ID] ?: StudioShelf()
     var draft by rememberSaveable(stateSaver = draftSaver) { mutableStateOf(shelf.classic ?: ClassicStyle()) }
     val active = model.interfaceId == CLASSIC_ID
+    val current by model.playback.state.collectAsStateWithLifecycle()
+    val song = current.current ?: track
+    val library by model.library.collectAsStateWithLifecycle()
+    val favorite = !current.external && library.favorites.any { it.id == song?.id }
+    val position = remember(current.current?.id, current.remote?.identity, current.playing, current.remote?.positionKnown) {
+        if (current.current != null && current.remote?.positionKnown != false) model.playback.positionMs else null
+    }
     val controls: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Heading("Acabamento")
@@ -101,36 +111,50 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
             }
             if (!LocalFoundation.current.haptics) Text("Vibração desativada nos ajustes gerais.",
                 Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.bodySmall)
-            Button({
-                val revised = shelf.copy(classic = draft)
-                model.save {
-                    saveStudio(CLASSIC_ID, revised)
-                    if (!active) model.selectInterface(CLASSIC_ID)
-                }
-                close()
-            }, Modifier.padding(16.dp).fillMaxWidth()) {
-                Text(if (active) "Salvar Classic" else "Aplicar Classic Player")
-            }
         }
+    }
+    fun applyStyle() {
+        val revised = shelf.copy(classic = draft)
+        model.save {
+            saveStudio(CLASSIC_ID, revised)
+            if (!active) model.selectInterface(CLASSIC_ID)
+        }
+        close()
     }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            // Dialog decor can consume the navigation bar insets before Compose sees them.
+            // Use the existing maximum of the activity and dialog bounds, once.
+            Column(Modifier.fillMaxSize().discSafeBounds()) {
                 ReturnStrip("Classic Studio", close)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (maxWidth >= 600.dp && maxWidth > maxHeight) {
+                    if (maxWidth >= 540.dp && maxWidth > maxHeight) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(.8f), Alignment.Center) {
-                                Preview(draft, track, Modifier.fillMaxHeight().aspectRatio(.49f, matchHeightConstraintsFirst = true))
+                                Preview(draft, song, Modifier.aspectRatio(.49f, matchHeightConstraintsFirst = true),
+                                    current, position, favorite)
                             }
                             Box(Modifier.weight(1.2f)) { controls() }
                         }
                     } else {
-                        val previewHeight = maxHeight * .42f
+                        val previewHeight = (maxHeight * .48f).coerceAtMost(maxWidth * 1.6f)
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Preview(draft, track, Modifier.height(previewHeight).aspectRatio(.49f, matchHeightConstraintsFirst = true))
+                            Preview(draft, song, Modifier.height(previewHeight).aspectRatio(.49f, matchHeightConstraintsFirst = true),
+                                current, position, favorite)
                             Box(Modifier.weight(1f)) { controls() }
                         }
+                    }
+                }
+                // Keep the action reachable while the choices scroll independently.
+                Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), Alignment.Center) {
+                    Row(Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(classicAccents[draft.accent]).clickable(role = Role.Button, onClick = ::applyStyle)
+                        .heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = Color(0xFF11121A))
+                        Spacer(Modifier.width(9.dp))
+                        Text(if (active) "Salvar Classic" else "Aplicar Classic Player",
+                            color = Color(0xFF11121A), style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
