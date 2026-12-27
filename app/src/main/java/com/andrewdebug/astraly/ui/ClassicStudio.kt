@@ -126,8 +126,9 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
                             Box(Modifier.weight(1.2f)) { controls() }
                         }
                     } else {
+                        val previewHeight = maxHeight * .42f
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Preview(draft, track, Modifier.height(maxHeight * .42f).aspectRatio(.49f, matchHeightConstraintsFirst = true))
+                            Preview(draft, track, Modifier.height(previewHeight).aspectRatio(.49f, matchHeightConstraintsFirst = true))
                             Box(Modifier.weight(1f)) { controls() }
                         }
                     }

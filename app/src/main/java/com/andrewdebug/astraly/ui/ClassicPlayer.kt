@@ -34,7 +34,8 @@ import com.andrewdebug.astraly.data.*
 import kotlin.random.Random
 
 internal const val CLASSIC_ID = "classic"
-internal val LocalClassicPlayer = compositionLocalOf { false }
+internal class ClassicNavigation(val favorites: () -> Unit)
+internal val LocalClassicPlayer = compositionLocalOf<ClassicNavigation?> { null }
 internal val classicAccents = listOf(0xFFA78BFA, 0xFF79DCD2, 0xFFFFBD70, 0xFFF19BAF, 0xFFB2D3FF).map { Color(it) }
 
 private class Finish(style: ClassicStyle) {
@@ -318,6 +319,7 @@ private fun ListeningRoom.ClassicMenu(close: () -> Unit, studio: () -> Unit) {
     val desk = LocalDiscDesk.current
     val open = LocalCatalog.current
     val album = track.albumRoute(state.remote?.albumArtist)
+    val navigation = LocalClassicPlayer.current
     GlassSheet(close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 8.dp)) {
@@ -327,6 +329,7 @@ private fun ListeningRoom.ClassicMenu(close: () -> Unit, studio: () -> Unit) {
             val choices = buildList {
                 add(Command(Icons.Rounded.Person, "Abrir artista") { open(track.artistRoute()) })
                 if (album != null) add(Command(Icons.Rounded.Album, "Abrir álbum") { open(album) })
+                if (navigation != null) add(Command(Icons.Rounded.Favorite, "Favoritas do Astraly", perform = navigation.favorites))
                 if (desk != null) {
                     add(Command(Icons.Rounded.Album, "Abrir estojo") { physical(DiscPage.BOX) })
                     add(Command(Icons.Rounded.MenuBook, "Folhear encarte") { physical(DiscPage.BOOK) })

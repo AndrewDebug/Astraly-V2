@@ -38,7 +38,7 @@ internal fun List<Track>.sortedByOrder(order: LibraryOrder) = when (order) {
 }
 
 @Composable
-fun LibraryScreen(model: MusicViewModel) {
+fun LibraryScreen(model: MusicViewModel, favoritesBack: (() -> Unit)? = null) {
     val library by model.library.collectAsStateWithLifecycle()
     val albums by model.albums.collectAsStateWithLifecycle()
     val transfers by model.transfers.collectAsStateWithLifecycle()
@@ -59,7 +59,7 @@ fun LibraryScreen(model: MusicViewModel) {
     }
     val priority = LocalDesign.current.firstLibrary
     val orderOfTabs = if (priority in tabs.indices) listOf(priority) + (naturalOrder - priority) else naturalOrder
-    var tab by rememberSaveable(priority) { mutableIntStateOf(orderOfTabs.first()) }
+    var tab by rememberSaveable(priority) { mutableIntStateOf(if (favoritesBack != null) 1 else orderOfTabs.first()) }
     var playlist by rememberSaveable { mutableStateOf<String?>(null) }
     var albumId by rememberSaveable { mutableStateOf<String?>(null) }
     val album = albums.find { it.id == albumId }
@@ -70,9 +70,15 @@ fun LibraryScreen(model: MusicViewModel) {
     var order by rememberSaveable { mutableStateOf(LibraryOrder.ADDED) }
     var limit by rememberSaveable(filter, order) { mutableIntStateOf(100) }
     val directory = androidx.compose.foundation.lazy.rememberLazyListState()
-    var browsing by rememberSaveable { mutableStateOf(false) }
+    var browsing by rememberSaveable { mutableStateOf(favoritesBack != null) }
     val index = ui != Identity.NEBULA && !browsing && playlist == null && albumId == null && !searching
-    fun toIndex() { browsing = false; albumId = null; playlist = null; filter = ""; searching = false }
+    fun toIndex() {
+        if (favoritesBack != null) {
+            favoritesBack()
+            return
+        }
+        browsing = false; albumId = null; playlist = null; filter = ""; searching = false
+    }
     OnReselect {
         if (ui != Identity.NEBULA) {
             toIndex()

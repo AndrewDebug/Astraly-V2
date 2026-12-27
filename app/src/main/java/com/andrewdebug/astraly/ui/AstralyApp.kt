@@ -359,6 +359,13 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     }
                                     composable(Page.LIBRARY.name) { Box(pageModifier) { LibraryScreen(model) } }
+                                    composable("favorites") { entry ->
+                                        Box(pageModifier) {
+                                            LibraryScreen(model, favoritesBack = {
+                                                if (tabNav.currentBackStackEntry == entry) tabNav.popBackStack()
+                                            })
+                                        }
+                                    }
                                     composable(Page.QUEUE.name) { Box(pageModifier) { QueueScreen(model, state) } }
                                     composable(Page.SETTINGS.name) {
                                         Box(pageModifier) {
@@ -420,7 +427,14 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     ) { playerEntry ->
                                         val colors = playerColors()
-                                        CompositionLocalProvider(LocalClassicPlayer provides (model.interfaceId == CLASSIC_ID)) {
+                                        val classic = if (model.interfaceId == CLASSIC_ID) remember(tabNav, playerEntry) {
+                                            ClassicNavigation {
+                                                if (tabNav.currentBackStackEntry == playerEntry) {
+                                                    tabNav.navigate("favorites") { popUpTo("player") { inclusive = true } }
+                                                }
+                                            }
+                                        } else null
+                                        CompositionLocalProvider(LocalClassicPlayer provides classic) {
                                             MaterialTheme(colorScheme = colors) {
                                                 Surface(color = colors.background) {
                                                     PlayerScreen(
