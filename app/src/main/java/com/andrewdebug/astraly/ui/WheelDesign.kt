@@ -154,7 +154,7 @@ internal fun WheelFace(
         val bezel = (unit*form.bezel).coerceAtLeast(1.dp)
         val radius = minOf(unit*form.screenCorner,width*.075f)
         val edge = when {
-            graphite -> Color(0xff09090b)
+            f.graphite -> Color(0xff09090b)
             k==SILVER -> Color(0xff27272a)
             k==CARBON -> Color(0xff3f3f46)
             k==HIFI -> lerp(f.body,f.accent,.54f)
