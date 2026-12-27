@@ -45,22 +45,35 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
     // lists it moves the same cursor as the wheel without confirming playback.
     var peek by remember(playing?.id,screen.owner) { mutableIntStateOf(0) }
     val position = if(browsing) index else peek.coerceIn(0,recent.lastIndex.coerceAtLeast(0))
+    // Keep the current song centred with context on both sides even on entry.
+    val cycle = !browsing && recent.size>2
     val selected = if(browsing) choice.label() else recent.getOrNull(position)
-    val previous = if(browsing) options.getOrNull(index-1)?.label() else recent.getOrNull(position-1)
-    val next = if(browsing) options.getOrNull(index+1)?.label() else recent.getOrNull(position+1)
+    val previous = if(browsing) options.getOrNull(index-1)?.label() else if(cycle) recent[(position+recent.size-1)%recent.size] else recent.getOrNull(position-1)
+    val next = if(browsing) options.getOrNull(index+1)?.label() else if(cycle) recent[(position+1)%recent.size] else recent.getOrNull(position+1)
     val move by rememberUpdatedState<(Int)->Boolean> { step ->
         if(browsing) screen.selector[screen.owner]?.turn?.invoke(step) ?: false
         else {
             val old=peek
-            peek=(peek+step).coerceIn(0,recent.lastIndex.coerceAtLeast(0))
+            peek=if(cycle) (position+step+recent.size)%recent.size
+                else (position+step).coerceIn(0,recent.lastIndex.coerceAtLeast(0))
             old!=peek
         }
     }
     val offset = remember(browsing,playing?.id.takeUnless { browsing }) { Animatable(position.toFloat()) }
+    val reveal = remember { Animatable(1f) }
+    LaunchedEffect(playing?.id,browsing,f.speed) {
+        if(!browsing && f.speed>0) {
+            reveal.snapTo(.35f)
+            reveal.animateTo(1f,tween(f.speed))
+        } else reveal.snapTo(1f)
+    }
     LaunchedEffect(position,f.speed) {
         val delta = position-offset.value
         if(f.speed==0) offset.snapTo(position.toFloat()) else {
-            if(abs(delta)>1f) offset.snapTo(position-delta.sign)
+            if(abs(delta)>1f) {
+                val direction = if(cycle && abs(delta)>recent.size/2f) -delta.sign else delta.sign
+                offset.snapTo(position-direction)
+            }
             offset.animateTo(position.toFloat(),tween(f.speed))
         }
     }
@@ -110,7 +123,7 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
                             translationX = edge.toPx()*d*.608f
                             scaleX = 1f-.64f*depth
                             scaleY = 1f-.235f*depth
-                            alpha = (1f-.35f*depth)*(2f-abs(d)).coerceIn(0f,1f)
+                            alpha = reveal.value*(1f-.35f*depth)*(2f-abs(d)).coerceIn(0f,1f)
                         }.perspectiveCut(distance).border(1.dp,f.text.copy(.13f),RoundedCornerShape(radius))
                         Cover(sleeve.url,if(k==LCD) slab.grayAlbum() else slab,sleeve.trackId,RoundedCornerShape(radius))
                     }

@@ -130,8 +130,14 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
             MINIMAL, HIFI -> !directory && covers
             else -> !directory && options.any { it.symbol==11 && (it.art!=null || it.song!=null) }
         }
-        val split = maxWidth>=248.dp*scale && maxHeight>=109.dp*scale &&
-            when(f.style.menuMode) { 1 -> true; 2 -> false; else -> nativeSplit }
+        // The compact Classic already scrolls both panes. Font scaling and
+        // keyboard height must not silently turn the two-column OS into a list.
+        val split = when {
+            f.style.menuMode==2 -> false
+            k==SILVER -> true
+            else -> maxWidth>=248.dp*scale && maxHeight>=109.dp*scale &&
+                (f.style.menuMode==1 || nativeSplit)
+        }
         val grid = !split && directory && maxWidth>=228.dp*scale &&
             (k==PIXEL || k==MOD || k==CLEAR) && f.style.menuMode==0
         val columns = if(!grid) 1 else if(k==PIXEL && maxWidth>=257.dp*scale) 3 else 2
