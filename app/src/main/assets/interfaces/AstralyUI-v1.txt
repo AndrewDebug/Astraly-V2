@@ -1,0 +1,148 @@
+ASTRALY UI · formato 1 · Engine 1
+Guia para autores e geradores de interfaces
+
+Faça um ZIP padrão de um único volume, sem senha, ZIP64, comentário ou pasta
+externa. Use ZIP_STORED ou ZIP_DEFLATED e a extensão .astralyui. Na raiz,
+inclua os cinco documentos abaixo em JSON UTF-8 estrito. Não use comentários,
+chaves duplicadas, campos extras, expressões ou código. Nomes diferenciam
+maiúsculas e minúsculas. Os dois exemplos completos são aurora.astralyui
+(painéis e grade) e orbita.astralyui (menu, roda e submenu).
+
+Exemplo mínimo completo, com o conteúdo de cada arquivo
+
+manifest.json
+{"id":"lume","name":"Lume","author":"Estúdio","description":"Player compacto","version":"1.0","formatVersion":1,"minEngine":1,"category":"Player","requires":[]}
+
+theme.json
+{"palette":{"surface":"#141828","ink":"#FEFAF4","dial":"#ECE5D9","accent":"#B9DEDE"},"font":"sans","wheel":"silver"}
+
+navigation.json
+{"start":"home","transition":"entrada"}
+
+animations.json
+{"entrada":{"effect":"rise","ms":220}}
+
+layout.json
+{"home":{"type":"column","padding":14,"gap":8,"children":[
+ {"type":"cover","weight":1,"radius":12,"action":"openAlbum"},
+ {"type":"text","binding":"title","size":23,"bold":true},
+ {"type":"text","binding":"artist","action":"openArtist"},
+ {"type":"progress","width":100},
+ {"type":"button","text":"Tocar ou pausar","action":"playPause","width":100,"background":"accent","color":"surface","radius":18},
+ {"type":"button","text":"Buscar","action":"search"}
+]}}
+
+Manifesto e tema
+
+Todos os campos do manifesto acima são obrigatórios. id, nomes de página,
+animações e cores seguem [a-z][a-z0-9_-]{0,47}. Para atualizar, mantenha o id.
+Limites em caracteres UTF-16 para name 64, author 80, description 400,
+version 32 e category 40. Textos em uma linha, sem controles ou marcas de
+direção. requires é uma lista de recursos do motor, dentre wheel, lyrics,
+visualizer, library e connect. A disponibilidade de dados e comandos também
+depende da música e da sessão ativa. preview opcional aponta para assets/nome.png.
+Sem preview, a galeria renderiza o início com controles inativos.
+
+palette contém 4 a 32 cores opacas #RRGGBB, incluindo surface, ink, dial e
+accent. Em nós, use o nome da cor ou o próprio hexadecimal. font aceita sans
+(padrão), mono ou serif. wheel escolhe a geometria do controle e do menu
+nativo entre silver (padrão), carbon, lcd, prism, clear, hifi, terminal,
+pixel, mod, minimal, nano, eink, atomic, gold, berry e cloud. sensitivity
+inteiro 50–180 (100), feedback booleano (true). As preferências de movimento
+e háptica do aplicativo continuam valendo.
+
+Composição
+
+layout.json mapeia 1 a 12 páginas a nós raiz. navigation.start deve existir.
+Use type em cada nó. Inclua children apenas em contêineres, com 1 a 40 nós.
+No máximo 160 nós somando as páginas e 9 níveis incluindo a raiz. A janela
+já respeita as áreas seguras e mantém uma faixa de recuperação do Astraly.
+A raiz ocupa o espaço disponível. As medidas são inteiros. width e height
+opcionais representam 1–100 por cento do espaço disponível. weight de 1 a
+12 divide o espaço restante entre filhos diretos de row ou column. Prefira
+weight em vez de somar alturas fixas. gap de 0 a 32 dp, padding 0–48 dp,
+radius 0–80 dp. align start, center (padrão) ou end. background é a cor de
+fundo. gradient junto de background aplica uma segunda cor na diagonal.
+color define a tinta do texto ou desenho. Teste fontes ampliadas e use
+listas para conteúdo extenso.
+
+Contêineres
+ column, row       fluxo vertical ou horizontal com gap e pesos
+ container, stack  camadas na ordem de desenho, alinhamento horizontal
+ list, grid        rolagem vertical, grid com columns de 1 a 4 (2)
+ menu              filhos button com text literal e action, sem binding.
+                   O estilo das opções é o tema da roda. O menu acompanha
+                   seleção circular, confirmação central e toque direto.
+
+Folhas
+ text, button      text de até 256 caracteres, binding opcional acrescentado
+                   ao texto, size 10–48 sp (16), lines 1–6 (2), bold booleano.
+                   button requer rótulo ou binding e uma action.
+ image             asset obrigatório, por exemplo assets/flor.png. text é
+                   a descrição acessível. Use apenas recursos autorizados.
+ cover             capa real quadrada da faixa atual
+ rectangle, ellipse  forma preenchida com color
+ path              polígono fechado com points [x,y,x,y,...] de 3 a 64
+                   pares de inteiros entre 0 e 100, relativos à caixa
+ texture           padrão vetorial em background com tinta color. pattern
+                   0 liso, 1 carbono, 2 grade, 3 diagonal, 4 perfurado,
+                   5 losangos. intensity 0–100 (30), scale 60–180 (100).
+ wheel             roda nativa quadrada. Gire para selecionar, pressione o
+                   centro para abrir, MENU volta e MENU longo vai ao início.
+                   Os controles de transporte seguem a fonte escolhida.
+ progress          tempo e controle de posição conforme a sessão
+ lyrics            linha sincronizada e relógio, toque abre letra completa
+ visualizer        medidor nativo quando disponível
+ queue, favorites  listas funcionais da fila ou dos favoritos
+
+No máximo uma seleção por página (menu, queue ou favorites). Use no máximo
+um wheel, um visualizer, um lyrics, uma texture e um binding volume por
+página. Deixe a seleção visível junto da roda. Dê a listas, menus, formas e
+capas uma região delimitada por peso ou tamanho proporcional.
+
+Bindings de text e button
+
+title, artist, album, state, source, connect, audio, position, duration,
+progress (percentual), volume (mídia do Android), favorite (estado atual),
+favorites (quantidade), queue (quantidade fornecida), shuffle e repeat.
+Dados desconhecidos usam travessão. Acesso somente para exibição. Não há
+interpolação de código, acesso a URLs ou substituição de IDs de catálogo.
+
+Interações
+
+action é aceita em button, text, cover e image. Ações de toque autorizadas
+ playPause, nextTrack, previousTrack, toggleFavorite, toggleShuffle,
+ toggleRepeat, search, openAlbum, openArtist, openQueue, openLyrics,
+ openAudioLab, openConnect, goBack, navigate, seek, setVolume.
+Apenas seek e setVolume recebem value inteiro de 0 a 100 (percentual).
+Apenas navigate recebe target, uma página local ou uma rota oficial
+ NOW MUSIC SEARCH FILES QUEUE VERSES LAB CONNECT SETTINGS SONGS ARTISTS
+ ALBUMS MIXES LIKES HISTORY GALLERY COLLECTION
+Exemplo de submenu
+{"type":"menu","children":[{"type":"button","text":"Música","action":"navigate","target":"music"},{"type":"button","text":"Fila","action":"openQueue"}]}
+Inclua a página music em layout.json. goBack no início abre a galeria.
+Rotas oficiais usam as telas do aplicativo. Ações não iniciam na abertura.
+
+Animação
+
+animations.json é um objeto vazio ou até 12 definições nomeadas com effect
+fade, slide, rise ou pulse e ms de 50 a 900. Use animation em um nó ou
+transition em navigation.json para a entrada da página. A animação da raiz
+tem prioridade. Sem repetição automática. No máximo 24 nós com animação ou
+textura por pacote.
+
+Arquivos e uso
+
+Até 4 MiB comprimidos, 256 KiB de JSON expandido, profundidade JSON 24.
+Até 16 PNGs estáticos referenciados, cada um até 1 MiB e 1024×1024 pixels,
+somados até 5 MiB e 2.097.152 pixels. Os limites também se aplicam após
+recodificação. Caminho exato assets/[a-z][a-z0-9_-]{0,47}.png. Não inclua
+fontes, executáveis, outros arquivos ou recursos não utilizados. O motor
+não carrega código, scripts ou arquivos remotos do pacote.
+
+Na galeria Interfaces, escolha Gerenciar e importar interfaces. Abra um
+exemplo ou importe um pacote, confira a prévia e use Instalar e aplicar.
+Para compartilhar, abra o item instalado e escolha Exportar .astralyui.
+Para atualizar, importe novamente o id e confirme a substituição. Até 32
+pacotes privados. Remover pede confirmação. A faixa superior permite voltar
+à Nebula. Interfaces nativas não são exportáveis pelo formato v1.
