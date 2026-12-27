@@ -45,7 +45,7 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
     @Composable fun cover(edge: Dp,radius: Int = 4, extra: Modifier=Modifier) {
         val display = Modifier.size(edge).then(extra)
             .clickable(role=Role.Button,onClickLabel="Opções da faixa"){ go(OPTIONS) }
-        Cover(song.cover,if(k==LCD) display.grayAlbum() else display,song.id,RoundedCornerShape(radius.dp))
+        Cover(song.cover,if(k==LCD || k==EINK) display.grayAlbum() else display,song.id,RoundedCornerShape(radius.dp))
     }
     @Composable fun details(size: Int,album: Boolean=true) {
         Letter(f,song.title,title,size,strong=true)
@@ -87,6 +87,32 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
             horizontalAlignment=Alignment.CenterHorizontally,
             verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
             when(k) {
+                NANO -> {
+                    cover(minOf(112.dp,edge),12)
+                    Letter(f,song.title,title,15,strong=true)
+                    Letter(f,song.artist,title,12,ink=f.signal)
+                    PlaybackRibbon(14,f.accent,pulse)
+                }
+                EINK, GOLD, ATOMIC -> Row(Modifier.fillMaxWidth().padding(4.dp),
+                    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    val trim=if(k==GOLD) Color(0xffd4af37) else f.signal
+                    cover(minOf(80.dp,edge),if(k==EINK) 0 else 6,Modifier.border(2.dp,trim,
+                        RoundedCornerShape(if(k==EINK) 0.dp else 6.dp)).padding(2.dp))
+                    Column(Modifier.weight(1f)) {
+                        if(k==GOLD) Letter(f,"◆  "+status,size=10,ink=trim)
+                        details(if(k==EINK) 16 else 14)
+                        if(k==ATOMIC) PlaybackRibbon(18,trim,pulse)
+                    }
+                }
+                BERRY, CLOUD -> Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    cover(minOf(80.dp,edge),16,Modifier.border(2.dp,f.accent,RoundedCornerShape(16.dp)).padding(2.dp))
+                    Column(Modifier.weight(1f)) {
+                        details(14,false)
+                        if(k==CLOUD) PlaybackRibbon(12,f.accent,pulse)
+                    }
+                    if(w>230.dp) HeritageBuddy(f,if(pulse) 1 else 0,Modifier.size(56.dp),cat=true)
+                }
                 SILVER -> {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(gap)) {

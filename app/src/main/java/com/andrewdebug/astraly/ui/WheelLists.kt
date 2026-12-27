@@ -125,7 +125,7 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
         val covers = options.any { it.symbol==11 || it.art!=null || it.song!=null }
         val nativeSplit = when(k) {
             SILVER -> true
-            PRISM, CLEAR -> directory || covers
+            BERRY, PRISM, CLEAR -> directory || covers
             MOD -> !directory && f.style.layout!=2 && covers
             MINIMAL, HIFI -> !directory && covers
             else -> !directory && options.any { it.symbol==11 && (it.art!=null || it.song!=null) }
@@ -149,7 +149,7 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
         val count = (available/((target.dp+gap)*scale)).toInt().coerceIn(1,options.size)
         val menuHeight = if(k==SILVER || k==CARBON) 28.dp
             else (available/count-gap).coerceIn(target.dp,target.dp+7.dp)
-        val left = when(k) { PRISM -> .56f; CLEAR -> .55f; SILVER -> .5f; MINIMAL -> .53f; else -> .57f }
+        val left = when(k) { BERRY -> .66f; PRISM -> .56f; CLEAR -> .55f; SILVER -> .5f; MINIMAL -> .53f; else -> .57f }
         Row(Modifier.fillMaxSize()) {
             LazyVerticalGrid(GridCells.Fixed(columns),Modifier.weight(if(split) left else 1f).fillMaxHeight(),state,
                 contentPadding=PaddingValues(horizontal=gutter,
@@ -165,7 +165,8 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
             }
             if(split) {
                 Spacer(Modifier.width(1.dp).fillMaxHeight().background(f.edge))
-                SleevePanel(screen,options,index,directory,context,Modifier.weight(1f-left).fillMaxHeight())
+                if(k==BERRY && directory) HeritageBuddy(f,index,Modifier.weight(1f-left).fillMaxHeight())
+                else SleevePanel(screen,options,index,directory,context,Modifier.weight(1f-left).fillMaxHeight())
             }
         }
     }
@@ -196,7 +197,7 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
         item.enabled -> f.text
         else -> f.quiet
     }
-    val shape = RoundedCornerShape(when(k){ PRISM -> 12; MOD -> 5; CLEAR -> 7; else -> 0 }.dp)
+    val shape = if(k==BERRY) RoundedCornerShape(topEnd=18.dp,bottomEnd=18.dp) else RoundedCornerShape(when(k){ PRISM -> 12; MOD -> 5; CLEAR -> 7; else -> 0 }.dp)
     val treatment = when {
         on && k==SILVER && f.style.accent==0 -> Modifier.background(Brush.verticalGradient(
             listOf(Color(0xff2b7fff),Color(0xff155dfc))))
@@ -263,6 +264,9 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
                 .padding(horizontal=margin,vertical=3.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(split) 5.dp else 8.dp)) {
                 when {
+                    k.heritage && on -> Letter(f,when(k) {
+                        BERRY -> "♥"; CLOUD -> "★"; GOLD -> "◆"; ATOMIC -> "◀"; else -> "▸"
+                    },size=11,ink=ink)
                     k==TERMINAL -> Letter(f,if(on) "›" else "·",size=15,ink=ink,strong=on)
                     k==MINIMAL || k==HIFI -> Letter(f,(i+1).toString().padStart(2,'0'),size=10,ink=ink,strong=k==HIFI)
                     k==LCD -> Letter(f,if(on) "▶" else "□",size=11,ink=ink)

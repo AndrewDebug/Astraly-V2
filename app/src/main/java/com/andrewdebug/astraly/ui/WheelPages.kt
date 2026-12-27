@@ -44,7 +44,15 @@ internal fun Directory(p: WheelPage,state: PlaybackState,routes: WheelNav,model:
         (library.history.asSequence()+library.favorites.asSequence()+library.downloads.asSequence())
             .distinctBy { it.albumId ?: it.cover ?: it.id }.take(4).toList()
     }
-    WheelList(directoryOptions(p,checkNotNull(LocalDisplay.current).face,state,routes::go),true,context=context)
+    val f=checkNotNull(LocalDisplay.current).face
+    val options=directoryOptions(p,f,state,routes::go)
+    if(f.kind==WheelKind.CLOUD) Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { WheelList(options,true,context=context) }
+        Row(Modifier.fillMaxWidth().background(f.edge).clickable { routes.go(NOW) }.padding(horizontal=12.dp,vertical=4.dp)) {
+            Letter(f,"☁  "+(state.current?.title ?: f.label),Modifier.weight(1f),size=11,strong=true)
+            Letter(f,"★  ♫  ♥",size=11,ink=f.signal)
+        }
+    } else WheelList(options,true,context=context)
 }
 
 @Composable

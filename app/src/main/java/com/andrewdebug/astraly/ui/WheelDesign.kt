@@ -45,7 +45,21 @@ internal enum class WheelKind(
     MOD("Mod OS","Mod",0xff2c3542,0xff101a24,0xff0e1620,0xff8fe4ce,.394f,155,
         WheelForm(382,25,18,23,216,260,13,3)),
     MINIMAL("Minimal OS","Astraly.",0xffedeae2,0xff222220,0xfffaf9f5,0xff20201f,.329f,225,
-        WheelForm(389,42,23,26,219,236,12,2));
+        WheelForm(389,42,23,26,219,236,12,2)),
+    NANO("Nano Chroma","CHROMA",0xffea580c,0xff242225,0xff09090b,0xfff97316,.36f,130,
+        WheelForm(308,42,17,20,192,304,16,2)),
+    EINK("Mini E-Ink","Paper • Mini",0xffeae7df,0xffdfdbd0,0xfff4f1ea,0xff18181b,.36f,50,
+        WheelForm(368,0,22,24,224,232,0,2)),
+    ATOMIC("Atomic Clear","ATOMIC",0xff334155,0xff526176,0xff1b140a,0xfff59e0b,.36f,115,
+        WheelForm(380,34,22,24,224,232,12,2)),
+    GOLD("Gold Atelier","◆ Atelier",0xff2d1d12,0xffc99b2b,0xff21140d,0xffb45309,.36f,210,
+        WheelForm(390,36,30,24,224,240,12,3)),
+    BERRY("Kawaii Strawberry","♥ Strawberry",0xffffc8dd,0xfffffbfc,0xfffff1f5,0xffec4899,.36f,205,
+        WheelForm(380,42,24,24,224,240,24,4)),
+    CLOUD("Kawaii Cloud","☁ Cloud",0xffe0f2fe,0xffffffff,0xfff2f6ff,0xff0ea5e9,.36f,245,
+        WheelForm(385,44,24,24,224,240,24,4));
+
+    val heritage get() = ordinal >= NANO.ordinal
 
     val id get() = "wheel-" + name.lowercase()
     val defaults get() = when (this) {
@@ -93,7 +107,7 @@ internal class Face(val kind: WheelKind, val style: WheelStyle, val motion: Bool
         style.body!=0 -> lerp(body,contrast(body),.29f)
         graphite || kind==CARBON -> Color(0xff3f3f46)
         kind==SILVER -> Color(0xffa1a1aa)
-        kind==LCD -> Color(0xff18181b)
+        kind==EINK || kind==LCD -> Color(0xff18181b)
         kind==HIFI -> Color(0xffbb9351)
         else -> lerp(body,contrast(body),.29f)
     }
@@ -104,8 +118,8 @@ internal class Face(val kind: WheelKind, val style: WheelStyle, val motion: Bool
         2 -> FontFamily.Monospace
         3 -> FontFamily.Serif
         else -> when (kind) {
-            CARBON, TERMINAL, LCD, PIXEL -> FontFamily.Monospace
-            MINIMAL -> FontFamily.Serif
+            ATOMIC, CARBON, TERMINAL, LCD, PIXEL -> FontFamily.Monospace
+            EINK, GOLD, MINIMAL -> FontFamily.Serif
             else -> FontFamily.SansSerif
         }
     }
@@ -157,6 +171,8 @@ internal fun WheelFace(
             f.graphite -> Color(0xff09090b)
             k==SILVER -> Color(0xff27272a)
             k==CARBON -> Color(0xff3f3f46)
+            k==GOLD -> Color(0xffbf9435)
+            k==NANO || k==ATOMIC || k==BERRY || k==CLOUD -> lerp(f.glass,f.accent,.52f)
             k==HIFI -> lerp(f.body,f.accent,.54f)
             k==PRISM -> lerp(f.body,f.accent,.43f)
             k==CLEAR -> lerp(f.glass,f.accent,.35f)
@@ -167,7 +183,10 @@ internal fun WheelFace(
         val shell = vectorShell(f.body,f.line,f.patternInk,if(carbon) 0 else s.pattern,s.intensity,s.pitch,rounding)
         Column(Modifier.width(width), horizontalAlignment=Alignment.CenterHorizontally) {
             if(toolbar) WheelRail(f,studio,collection)
-            Box(Modifier.fillMaxWidth().height(height).then(shell)
+            val ears = k==BERRY && !displayOnly && !side
+            if(ears) Spacer(Modifier.height(unit*20))
+            Box(Modifier.fillMaxWidth().height(height)
+                .then(if(ears) Modifier.drawBehind { berryEars(f) } else Modifier).then(shell)
                 .then(remember(f,span,carbon) { Modifier.housingInlay(f,span,carbon) }).padding(rim)) {
                 val cut = if(side) Modifier.padding(end=dial+gutter) else Modifier.padding(bottom=dial+gutter)
                 val frame = RoundedCornerShape(radius)
@@ -273,6 +292,10 @@ private fun Modifier.housingInlay(f: Face, span: Float, weave: Boolean) = drawWi
         f.style.body!=0 || f.style.pattern!=0 -> null
         f.graphite -> listOf(0xff27272a,0xff18181b,0xff09090b)
         f.kind==SILVER -> listOf(0xfff4f4f5,0xffe4e4e7,0xffd4d4d8)
+        f.kind==NANO -> listOf(0xffff8904,0xffea580c,0xffb45309)
+        f.kind==GOLD -> listOf(0xff3a2618,0xff24160d)
+        f.kind==BERRY -> listOf(0xffffe4ee,0xffffc8dd,0xffffafcc)
+        f.kind==CLOUD -> listOf(0xfff0f9ff,0xffe0f2fe,0xffddd6fe)
         f.kind==PRISM -> listOf(0xff55457b,0xff483a68,0xff382e5a)
         f.kind==CLEAR -> listOf(0xffc2e2ee,0xffa4cde1,0xff99bed4)
         else -> null
@@ -288,6 +311,7 @@ private fun Modifier.housingInlay(f: Face, span: Float, weave: Boolean) = drawWi
             if(zinc!=null) drawPath(outline,zinc)
             if(weave) drawPath(mesh,f.patternInk.copy(.03f*f.style.intensity/42f))
             when(f.kind) {
+                ATOMIC, GOLD, CLOUD, BERRY -> heritageInlay(f,edge,u)
                 CLEAR -> {
                     drawPath(rails,seam,style=stroke)
                     scale(-1f,1f) { drawPath(rails,seam,style=stroke) }
@@ -328,11 +352,13 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
         HIFI -> lerp(f.body,f.ring,.32f)
         PIXEL,PRISM,MOD -> f.accent
         MINIMAL -> f.ring
-        TERMINAL -> f.body
+        TERMINAL, GOLD, EINK -> f.body
+        ATOMIC -> lerp(f.ring,f.accent,.52f)
+        CLOUD, BERRY, NANO -> f.accent
     }
     val focus by animateFloatAsState(if(pressed!=null) 1f else 0f,tween(min(f.speed,78)),label="Pressão")
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-        val direct = k==SILVER || k==CARBON
+        val direct = k.heritage || k==SILVER || k==CARBON
         val axis = if(direct) 1f-32f/112 else (1f+k.hub)/2
         val menuAxis = if(direct) 1f-29f/112 else axis
         val font = (maxWidth.value * (if(direct) 11f/224 else .061f)).coerceIn(10.5f,16f).sp
@@ -351,6 +377,8 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
             }
             if(k==CARBON && f.style.dial==0 && f.style.accent==0)
                 drawCircle(Brush.verticalGradient(listOf(f.ring,Color(0xffc10007))),r)
+            else if(k==GOLD && f.style.dial==0)
+                drawCircle(Brush.linearGradient(listOf(Color(0xffe5c158),f.ring,Color(0xff9a7116))),r)
             else drawCircle(f.ring,r)
             rim(r-thin,edge,thin*1.5f)
             when(k) {
@@ -393,6 +421,11 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
                     sector(i*90f-40f,80f,r*.691f,r*.138f,lerp(f.ring,f.body,.44f))
                     sector(i*90f-4f,8f,r*.922f,thin*2,accent)
                 }
+                NANO -> rim(r-thin,f.body.copy(.65f))
+                ATOMIC -> rim(r-thin,Color.White.copy(.38f),2*thin)
+                EINK -> rim(r-thin,f.signal,2*thin)
+                GOLD -> rim(r-thin,Color(0xffffdf87),2*thin)
+                BERRY, CLOUD -> rim(r-2*thin,lerp(f.ring,f.accent,.32f),4*thin)
                 MINIMAL -> rim(c+r*.021f,lerp(f.ring,ink,.55f),thin*.83f)
             }
             val direction = when(pressed) {
@@ -407,6 +440,11 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
                 val stops = if(f.graphite) listOf(Color(0xff27272a),Color(0xff18181b))
                     else listOf(Color(0xffe4e4e7),Color(0xffd4d4d8))
                 drawCircle(Brush.verticalGradient(stops,r-c,r+c),c)
+            } else if(k==CLOUD || k==BERRY || k==NANO) {
+                val start=Offset(r-c,r-c)
+                val end=Offset(r+c,r+c)
+                val stops=if(k==CLOUD) listOf(hub,Color(0xffa78bfa)) else listOf(lerp(hub,Color.White,.27f),hub)
+                drawCircle(Brush.linearGradient(stops,start,end),c)
             } else drawCircle(hub,c)
             if(pressed==DialKey.CENTER) drawCircle(contrast(hub).copy(.17f*focus),c)
             rim(c,when(k) {

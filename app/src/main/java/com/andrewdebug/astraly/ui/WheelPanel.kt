@@ -125,7 +125,7 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
                             scaleY = 1f-.235f*depth
                             alpha = reveal.value*(1f-.35f*depth)*(2f-abs(d)).coerceIn(0f,1f)
                         }.perspectiveCut(distance).border(1.dp,f.text.copy(.13f),RoundedCornerShape(radius))
-                        Cover(sleeve.url,if(k==LCD) slab.grayAlbum() else slab,sleeve.trackId,RoundedCornerShape(radius))
+                        Cover(sleeve.url,if(k==LCD || k==EINK) slab.grayAlbum() else slab,sleeve.trackId,RoundedCornerShape(radius))
                     }
                 }
             }
