@@ -63,7 +63,7 @@ private fun WheelPreview(f: Face,state: PlaybackState,interactive: Boolean,playe
     WheelFace(f,dial,state.playing,preview=true) {
         CompositionLocalProvider(LocalDisplay provides Display(f,selector,p,state.current)) {
             Column {
-                DisplayBar(f,p.title,p==HOME,state,{ p=HOME },{ visit(NOW) })
+                DisplayBar(f,p.title,p==HOME,state,{ p=HOME },{ visit(NOW) },preview=true)
                 key(p) {
                     if(p==NOW) {
                         val song = state.current
@@ -131,6 +131,8 @@ internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, 
     val controls: @Composable ()->Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Choice("Prévia interativa",listOf("Menu","Player"),if(player) 1 else 0){ player=it==1 }
+            if(kind==WheelKind.SILVER) Choice("Paleta Classic",listOf("Silver","Space Gray"),
+                if(draft.spaceGray) 1 else 0) { draft=draft.copy(spaceGray=it==1) }
             Choice("Menu no display",listOf("Do modelo","Dividido","Largura total"),draft.menuMode){
                 draft=draft.copy(menuMode=it)
             }

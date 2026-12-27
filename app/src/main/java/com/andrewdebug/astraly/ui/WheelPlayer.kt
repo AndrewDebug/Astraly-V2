@@ -4,7 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.core.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
@@ -75,25 +75,43 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
         }
         val gap=if(small) 6.dp else 11.dp
         val integrated=k==PRISM || k==MINIMAL || k==MOD && style.layout==1
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=9.dp,vertical=4.dp),
+        val page = if(k==SILVER && style.glass==0) {
+            val ends = if(f.graphite) listOf(Color(0xff18181b),Color(0xff09090b))
+                else listOf(Color(0xfff8fafc),Color(0xfff1f5f9))
+            Modifier.background(Brush.verticalGradient(ends))
+        } else Modifier
+        val canDownload = !state.external && !song.id.startsWith("connect:") && w>214.dp
+        val sleeve = minOf(edge,w*.27f,90.dp)
+        val pulse = model!=null && state.advancing && f.speed>0 && playerMotionEnabled()
+        Column(Modifier.fillMaxSize().then(page).verticalScroll(rememberScrollState()).padding(horizontal=9.dp,vertical=4.dp),
             horizontalAlignment=Alignment.CenterHorizontally,
             verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
             when(k) {
-                SILVER -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
-                    cover(edge,5,Modifier.border(1.dp,f.edge,RoundedCornerShape(5.dp)))
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                        if(!small) Letter(f,status,size=10,ink=f.quiet)
-                        details(if(small) 14 else 16)
-                    }
-                }
-                CARBON -> Column(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                            tag(status.uppercase())
-                            details(14,!small)
+                SILVER -> {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(gap)) {
+                        cover(sleeve,6,Modifier.border(1.dp,f.edge,RoundedCornerShape(6.dp)))
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                            details(14)
+                            if(state.failed || state.buffering || state.external)
+                                Letter(f,if(state.advancing) state.remote?.via ?: status else status,size=10,ink=f.quiet)
                         }
-                        cover(edge,1)
+                        if(model!=null && canDownload) DownloadButton(model,song)
                     }
+                    PlaybackRibbon(18,f.accent,pulse)
+                }
+                CARBON -> Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(gap)) {
+                    cover(sleeve,8,Modifier.border(1.dp,f.accent.copy(.48f),RoundedCornerShape(8.dp)))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Letter(f,song.title,title,14,strong=true)
+                        val red = if(style.accent==0 && style.glass==0) Color(0xffff4655) else f.signal
+                        Letter(f,song.artist,title,12,ink=red)
+                        if(!small) song.album?.let { Letter(f,it,title,11,ink=f.quiet) }
+                        if(state.failed || state.buffering) Letter(f,status,size=10,ink=f.quiet)
+                        PlaybackRibbon(12,red,pulse)
+                    }
+                    if(model!=null && canDownload) DownloadButton(model,song)
                 }
                 LCD -> Row(Modifier.fillMaxWidth().border(1.dp,f.quiet).padding(5.dp),
                     horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -110,6 +128,7 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         if(!small) tag(status)
                         details(16,!small)
+                        if(!small) PlaybackRibbon(14,f.accent,pulse)
                         WheelClock(f,state,model,scrub,true)
                     }
                 }
@@ -119,7 +138,8 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Letter(f,song.title,title,14,strong=true)
                         Letter(f,song.artist,title,12,ink=f.signal)
-                        if(!small) module("ÁLBUM",song.album ?: "—")
+                        if(!small) song.album?.let { module("ÁLBUM",it) }
+                        if(!small) PlaybackRibbon(18,f.accent,pulse)
                     }
                 }
                 HIFI -> {
@@ -147,6 +167,7 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
                 PIXEL -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                     cover(minOf(edge,w*.3f),0,Modifier.border(2.dp,f.signal).padding(4.dp))
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        if(!small) Letter(f,if(state.playing) "▶ "+status else status,size=10,ink=f.quiet)
                         if(style.type==0) DotLabel(song.title,color=f.signal,scale=1.85.sp)
                         else Letter(f,song.title,title,14,ink=f.signal,strong=true)
                         Letter(f,song.artist,title,13,strong=true)
@@ -169,6 +190,10 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
                 }
                 MINIMAL -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
                     Column(Modifier.weight(1f)) {
+                        if(!small) {
+                            Letter(f,status.uppercase(),size=10,ink=f.quiet)
+                            Spacer(Modifier.padding(vertical=4.dp).width(27.dp).height(1.dp).background(f.text))
+                        }
                         Letter(f,song.title,size=if(small) 17 else 21,strong=true,lines=2)
                         Letter(f,song.artist,title,12,ink=f.quiet)
                         WheelClock(f,state,model,scrub,true)
@@ -241,20 +266,50 @@ private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub
         if(inlineClock && scrub.adjusting) Letter(f,"Progresso",size=10,ink=f.signal)
         Canvas(Modifier.fillMaxWidth().height(10.dp)) {
             val blocks = when(k) { LCD -> 28; PIXEL -> 20; TERMINAL -> 34; HIFI -> 48; else -> 1 }
+            val active = if(k==CARBON || k==SILVER) f.accent else f.signal
             val step = size.width/blocks
             if(blocks>1) for(i in 0 until blocks) {
-                drawRect(if(i+1<=fraction*blocks) f.signal else f.edge,Offset(i*step,0f),Size(step*.78f,size.height))
+                drawRect(if(i+1<=fraction*blocks) active else f.edge,Offset(i*step,0f),Size(step*.78f,size.height))
             } else {
                 val line = (if(k==MINIMAL) 1.5f else 4f).dp.toPx()
                 drawLine(f.edge,Offset(0f,center.y),Offset(size.width,center.y),line,StrokeCap.Round)
-                drawLine(f.signal,Offset(0f,center.y),Offset(size.width*fraction,center.y),line,StrokeCap.Round)
-                if(enabled) drawCircle(f.signal,size.height*.39f,Offset(size.width*fraction,center.y))
+                drawLine(active,Offset(0f,center.y),Offset(size.width*fraction,center.y),line,StrokeCap.Round)
+                if(enabled) drawCircle(active,size.height*.39f,Offset(size.width*fraction,center.y))
             }
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Letter(f,if(known || preview!=null) time(ms) else "–:––",size=12,strong=true)
             if(enabled && !inlineClock) Letter(f,if(scrub.adjusting) "◎ Progresso" else "◎ Volume",size=11,ink=f.signal)
             Letter(f,if(length>0) time(length) else "–:––",size=12)
+        }
+    }
+}
+
+// Decorative play-state cue from RetroAnimatedParts and eq-bar-dance.
+// One frame time for all columns, sampled only in DrawScope. No audio capture.
+@Composable
+private fun PlaybackRibbon(count: Int, paint: Color, active: Boolean) {
+    val elapsed = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(active) {
+        if(active) {
+            val start = withFrameMillis { it }
+            while(true) withFrameMillis { elapsed.longValue=it-start }
+        }
+    }
+    val times = remember { floatArrayOf(0f,.2f,.45f,.7f,.85f,1f) }
+    val heights = remember { floatArrayOf(.2f,.92f,.44f,.98f,.55f,.2f) }
+    Canvas(Modifier.fillMaxWidth().height(14.dp)) {
+        val tick = if(active) elapsed.longValue else 0L
+        val step = size.width/count
+        repeat(count) { i ->
+            val delay = i*137%700
+            val period = 520+i*53%45*10
+            val t = ((tick-delay).coerceAtLeast(0L)%period).toFloat()/period
+            val segment = (times.indexOfFirst { it>t }-1).coerceIn(0,4)
+            val fraction = (t-times[segment])/(times[segment+1]-times[segment])
+            val reach = heights[segment]+(heights[segment+1]-heights[segment])*FastOutSlowInEasing.transform(fraction)
+            val bar = size.height*(if(active) reach else .18f)
+            drawRoundRect(paint,Offset(i*step,size.height-bar),Size(step*.77f,bar),CornerRadius(step*.085f))
         }
     }
 }

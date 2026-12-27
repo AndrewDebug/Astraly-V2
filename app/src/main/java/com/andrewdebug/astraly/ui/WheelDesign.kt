@@ -24,39 +24,79 @@ import kotlin.math.*
 
 internal enum class WheelKind(
     val title: String, val brand: String, val shell: Long, val ring: Long, val panel: Long,
-    val keyColor: Long, val curve: Float, val bezel: Int, val diameter: Float,
-    val heightRatio: Float, val hub: Float, val tempo: Int
+    val keyColor: Long, val hub: Float, val tempo: Int, val form: WheelForm
 ) {
-    // Shell, dial, screen, accent, corner radius, screen radius, dial width,
-    // portrait height, hub radius and transition time. All ratios are local to the instrument.
-    SILVER("Classic Silver","Astraly",0xffc6cbd2,0xfffafbfc,0xfff7f9fc,0xff135fcc,.104f,9,.606f,.699f,.352f,175),
-    CARBON("Stealth Carbon","CARBON.OS",0xff15161b,0xffde0015,0xff030305,0xffde0015,.098f,8,.612f,.682f,.351f,90),
-    LCD("Retro LCD","ASTRALY",0xffded6b9,0xff39473e,0xffc7d1a7,0xff223628,.065f,4,.574f,.659f,.397f,45),
-    PRISM("Astraly Prism","Prism",0xff483a68,0xff21192f,0xff140f22,0xffc8a9ff,.135f,17,.632f,.715f,.375f,240),
-    CLEAR("Clear Edition","Clear",0xffa4cde1,0xffe3f5ff,0xff112d41,0xff91e3fc,.086f,13,.595f,.691f,.362f,190),
-    HIFI("Hi-Fi Reference","REFERENCE",0xff383d40,0xff101316,0xff0a1113,0xffffc478,.042f,5,.568f,.667f,.343f,120),
-    TERMINAL("Terminal OS","astraly",0xff21352f,0xff091914,0xff05100e,0xff90eab7,.068f,3,.581f,.656f,.385f,45),
-    PIXEL("Pixel OS","PIXEL",0xff8780ba,0xff302a4b,0xff211e39,0xffffdb7d,.077f,2,.588f,.674f,.367f,95),
-    MOD("Mod OS","Mod",0xff2c3542,0xff101a24,0xff0e1620,0xff8fe4ce,.055f,10,.592f,.702f,.394f,155),
-    MINIMAL("Minimal OS","Astraly.",0xffedeae2,0xff222220,0xfffaf9f5,0xff20201f,.116f,12,.603f,.693f,.329f,225);
+    SILVER("Classic Silver","Astraly OS",0xffe4e4e7,0xffffffff,0xffffffff,0xff155dfc,.36f,155,
+        WheelForm(395,36,22,24,224,0,12,4)),
+    CARBON("Stealth Carbon","CARBON.OS",0xff111216,0xffe7000b,0xff000000,0xffe7000b,.36f,90,
+        WheelForm(390,36,22,24,224,240,12,2)),
+    LCD("Retro LCD","RETRO LCD",0xffded6b9,0xff39473e,0xffc7d1a7,0xff223628,.36f,45,
+        WheelForm(368,19,22,24,218,232,4,3)),
+    PRISM("Astraly Prism","Prism",0xff483a68,0xff21192f,0xff140f22,0xffc8a9ff,.36f,230,
+        WheelForm(365,44,20,22,224,255,20,4)),
+    CLEAR("Clear Edition","Atomic",0xffa4cde1,0xffe3f5ff,0xff112d41,0xff91e3fc,.36f,190,
+        WheelForm(380,34,22,24,224,232,12,2)),
+    HIFI("Hi-Fi Reference","REFERENCE",0xff383d40,0xff101316,0xff0a1113,0xffffc478,.36f,120,
+        WheelForm(390,16,25,22,218,240,6,3)),
+    TERMINAL("Terminal OS","astraly",0xff21352f,0xff091914,0xff05100e,0xff90eab7,.385f,40,
+        WheelForm(374,15,17,21,210,250,4,2)),
+    PIXEL("Pixel OS","PIXEL",0xff8780ba,0xff302a4b,0xff211e39,0xffffdb7d,.367f,95,
+        WheelForm(356,30,20,20,204,252,6,4)),
+    MOD("Mod OS","Mod",0xff2c3542,0xff101a24,0xff0e1620,0xff8fe4ce,.394f,155,
+        WheelForm(382,25,18,23,216,260,13,3)),
+    MINIMAL("Minimal OS","Astraly.",0xffedeae2,0xff222220,0xfffaf9f5,0xff20201f,.329f,225,
+        WheelForm(389,42,23,26,219,236,12,2));
 
     val id get() = "wheel-" + name.lowercase()
-    val defaults get() = if (this == CARBON) WheelStyle(pattern = 1, intensity = 42) else WheelStyle()
+    val defaults get() = when (this) {
+        CARBON -> WheelStyle(pattern=1,intensity=42)
+        else -> WheelStyle()
+    }
+}
+
+// Design coordinates from SonicPod fa7ba95. A single measured unit relates the
+// border box, gutter, screen and dial. A screen height of zero denotes 4:3.
+internal data class WheelForm(
+    val maxSpan: Int, val corner: Int, val inset: Int, val gap: Int, val dial: Int,
+    val screen: Int, val screenCorner: Int, val bezel: Int
+) {
+    fun span(available: Dp, preview: Boolean): Float {
+        // Narrow phones use the original fluid shell inside the page gutters.
+        val target = if(preview) 360f else available.value*.91f
+        return target.coerceIn(min(350,maxSpan).toFloat(),maxSpan.toFloat())
+    }
+    fun height(width: Float): Float {
+        val panel = if(screen==0) (width-2*inset)*.75f else screen.toFloat()
+        return inset*2 + panel + gap + dial
+    }
 }
 
 internal fun contrast(c: Color) = if (c.luminance() > .179f) Color.Black else Color.White
 private fun Int.resolve(fallback: Long) = if (this == 0) Color(fallback) else Color(this)
 internal class Face(val kind: WheelKind, val style: WheelStyle, val motion: Boolean) {
-    val body = style.body.resolve(kind.shell)
-    val glass = style.glass.resolve(kind.panel)
+    val graphite = kind==SILVER && style.spaceGray
+    val label = when {
+        graphite -> "Classic · Space Gray"
+        kind==CARBON -> "STEALTH CARBON OS"
+        else -> kind.title
+    }
+    val body = style.body.resolve(if(graphite) 0xff18181b else kind.shell)
+    val glass = style.glass.resolve(if(graphite) 0xff09090b else kind.panel)
     val accent = style.accent.resolve(kind.keyColor)
-    val ring = if (kind == CARBON && style.dial == 0) accent else style.dial.resolve(kind.ring)
+    val ring = if (kind == CARBON && style.dial == 0) accent else style.dial.resolve(if(graphite) 0xff09090b else kind.ring)
     val text = contrast(glass)
     val quiet = lerp(glass, text, .72f)
     val edge = lerp(glass, text, .19f)
     val signal = if ((max(accent.luminance(), glass.luminance()) + .05f) /
         (min(accent.luminance(), glass.luminance()) + .05f) >= 4.5f) accent else text
-    val line = lerp(body, contrast(body), .29f)
+    val line = when {
+        style.body!=0 -> lerp(body,contrast(body),.29f)
+        graphite || kind==CARBON -> Color(0xff3f3f46)
+        kind==SILVER -> Color(0xffa1a1aa)
+        kind==LCD -> Color(0xff18181b)
+        kind==HIFI -> Color(0xffbb9351)
+        else -> lerp(body,contrast(body),.29f)
+    }
     val patternInk = if (style.ink == 0) contrast(body) else Color(style.ink)
     val speed = if (motion && style.animate) kind.tempo else 0
     val type = when (style.type) {
@@ -88,44 +128,51 @@ internal fun WheelFace(
         val displayOnly = typing || (!side && heightLimit < (if (preview) 272.dp else 370.dp)) || heightLimit < 210.dp
         val toolbar = !preview && !typing && heightLimit > 280.dp
         val bar = if (toolbar) 54.dp else 0.dp
+        val form = k.form
+        val span = form.span(widthLimit,preview)
+        val rise = form.height(span)
+        val unit = minOf(widthLimit*(if(preview) .97f else .91f)/span,
+            (heightLimit-bar)*(if(preview) .98f else .807f)/rise,
+            if(preview) 2.dp else 1.21.dp)
         val width = when {
             side && !displayOnly -> minOf(widthLimit * .9f, (heightLimit-bar)*2.18f)
             displayOnly -> minOf(widthLimit*.92f,heightLimit*1.9f)
-            preview -> minOf(widthLimit*.96f,heightLimit*.67f)
-            else -> minOf(widthLimit*.91f,heightLimit*.61f,494.dp)
+            else -> unit*span
         }
         val height = when {
             side && !displayOnly -> minOf(heightLimit*.77f,heightLimit-bar-8.dp,width*.60f)
             displayOnly -> (heightLimit-bar-6.dp).coerceAtLeast(1.dp)
-            preview -> width*1.46f
-            else -> (heightLimit*k.heightRatio).coerceIn(width*1.285f,width*1.49f)
+            else -> unit*rise
         }
-        val rim = width * when {
-            side || displayOnly -> .031f
-            k==LCD || k==HIFI -> .07f
-            k==MOD || k==TERMINAL -> .049f
-            else -> .059f
-        }
+        val rim = if(side || displayOnly) width*.031f else unit*form.inset
         val dial = when {
             displayOnly -> 0.dp
             side -> minOf(height-rim*2,width*.385f)
-            else -> minOf(width*k.diameter,height*.446f)
+            else -> unit*form.dial
         }
-        val gutter = if(displayOnly) 0.dp else rim * (if(k==MINIMAL) 1.23f else 1.06f)
-        val bezel = when (k) { PIXEL, LCD -> 4.dp; CLEAR, HIFI, SILVER -> 3.dp; else -> 2.dp }
-        val radius = minOf(k.bezel.dp, width*.045f)
-        val dark = Color(0xff0c0e14)
-        val contour = if (k==CARBON) Color(0xff393a41) else lerp(f.body,contrast(f.body),.25f)
-        val customCarbon = k==CARBON && s.pattern==1
-        val shell = vectorShell(f.body,contour,f.patternInk,if(customCarbon) 0 else s.pattern,s.intensity,s.pitch,k.curve)
+        val gutter = if(displayOnly) 0.dp else if(side) rim else unit*form.gap
+        val bezel = (unit*form.bezel).coerceAtLeast(1.dp)
+        val radius = minOf(unit*form.screenCorner,width*.075f)
+        val edge = when {
+            graphite -> Color(0xff09090b)
+            k==SILVER -> Color(0xff27272a)
+            k==CARBON -> Color(0xff3f3f46)
+            k==HIFI -> lerp(f.body,f.accent,.54f)
+            k==PRISM -> lerp(f.body,f.accent,.43f)
+            k==CLEAR -> lerp(f.glass,f.accent,.35f)
+            else -> Color(0xff0c0e14)
+        }
+        val carbon = k==CARBON && s.pattern==1
+        val rounding = form.corner/span
+        val shell = vectorShell(f.body,f.line,f.patternInk,if(carbon) 0 else s.pattern,s.intensity,s.pitch,rounding)
         Column(Modifier.width(width), horizontalAlignment=Alignment.CenterHorizontally) {
             if(toolbar) WheelRail(f,studio,collection)
             Box(Modifier.fillMaxWidth().height(height).then(shell)
-                .then(remember(f,customCarbon) { Modifier.housingInlay(f,customCarbon) }).padding(rim)) {
+                .then(remember(f,span,carbon) { Modifier.housingInlay(f,span,carbon) }).padding(rim)) {
                 val cut = if(side) Modifier.padding(end=dial+gutter) else Modifier.padding(bottom=dial+gutter)
                 val frame = RoundedCornerShape(radius)
-                Box(cut.fillMaxSize().background(dark,frame)
-                    .border(1.dp,if(k==CLEAR) f.line else lerp(dark,f.body,.27f),frame)
+                Box(cut.fillMaxSize().background(edge,frame)
+                    .border(1.dp,if(k==CLEAR) f.line else edge,frame)
                     .padding(bezel).clip(RoundedCornerShape((radius-bezel).coerceAtLeast(0.dp)))
                     .background(f.glass)) { screen() }
                 if(!displayOnly) DialSurface(f,actions,playing,
@@ -139,22 +186,24 @@ internal fun WheelFace(
 @Composable
 private fun WheelRail(f: Face,studio: ()->Unit,collection: ()->Unit) {
     val k = f.kind
-    val backdrop = Color(0xff0c0d11)
-    val bright = if(f.accent.luminance()<.33f) lerp(f.accent,Color.White,.39f) else f.accent
+    val lightRail = k==SILVER && !f.graphite
+    val backdrop = if(lightRail) Color(0xffe4e4e7) else Color(0xff0c0d11)
+    val bright = if(lightRail) Color(0xff27272a) else if(f.accent.luminance()<.33f) lerp(f.accent,Color.White,.39f) else f.accent
     val chip = when(k) {
-        MINIMAL,SILVER -> Color(0xffefeff2)
+        MINIMAL -> Color(0xffefeff2)
+        SILVER -> if(f.graphite) Color(0xfff4f4f5) else Color(0xff18181b)
         LCD -> f.glass
         else -> f.accent
     }
     Row(Modifier.fillMaxWidth().height(54.dp).padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(if(k==CARBON || k==HIFI) k.title.uppercase() else k.title,Modifier.weight(1f),
+        Text(if(k==HIFI) f.label.uppercase() else f.label,Modifier.weight(1f),
             fontFamily=f.type,fontSize=if(k==CARBON) 13.sp else 15.sp,lineHeight=17.sp,
             fontWeight=FontWeight.SemiBold,letterSpacing=if(k==CARBON) 1.2.sp else .1.sp,
-            color=if(k==CARBON && f.style.accent==0) Color(0xffff4454) else if(k==CARBON || k==TERMINAL) bright else Color(0xffededf1),
+            color=if(lightRail) Color(0xff3f3f46) else if(k==CARBON && f.style.accent==0) Color(0xffff4454) else if(k==CARBON || k==TERMINAL) bright else Color(0xffededf1),
             maxLines=2,overflow=TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp).clickable(role=androidx.compose.ui.semantics.Role.Button,
             onClickLabel="Click Wheel Studio",onClick=studio)
-            .padding(6.dp).border(1.dp,Color(0xff3a3b44),RoundedCornerShape(9.dp)),
+            .padding(6.dp).border(1.dp,if(lightRail) Color(0xffa1a1aa) else Color(0xff3a3b44),RoundedCornerShape(9.dp)),
             Alignment.Center) {
             Canvas(Modifier.size(18.dp).semantics { contentDescription="Click Wheel Studio" }) {
                 val u = size.width/18
@@ -186,58 +235,78 @@ private fun WheelRail(f: Face,studio: ()->Unit,collection: ()->Unit) {
     }
 }
 
-private fun Modifier.housingInlay(f: Face, weave: Boolean) = drawWithCache {
+private fun Modifier.housingInlay(f: Face, span: Float, weave: Boolean) = drawWithCache {
     val w = size.width
     val h = size.height
-    val u = min(w,h)/100
-    val radius = minOf(w*f.kind.curve,h*.115f,48.dp.toPx())
+    val u = min(w,h)/span
+    val radius = minOf(w*f.kind.form.corner/span,h*.115f,48.dp.toPx())
     val outline = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero,size),CornerRadius(radius))) }
     val rails = Path()
     val mesh = Path()
-    val pitch = (10.dp.toPx()*f.style.pitch/100).coerceAtLeast(3f)
-    if (weave && f.style.intensity>0) {
-        for(j in -2..ceil(h/pitch).toInt()*2 step 2) for(i in -1..ceil(w/pitch).toInt()) {
-            val x = i*pitch
-            val y = j*pitch*.5f
-            mesh.moveTo(x,y-.47f*pitch)
-            mesh.relativeLineTo(.46f*pitch,.47f*pitch)
-            mesh.relativeLineTo(-.46f*pitch,.47f*pitch)
-            mesh.relativeLineTo(-.46f*pitch,-.47f*pitch)
+    val stride = (12*u*f.style.pitch/100).coerceAtLeast(3f)
+    if(weave && f.style.intensity>0) {
+        // The two +/-45 degree CSS ramps cover opposite corners of a tile
+        // at 25% and 75%. Join adjacent half-tiles into a continuous mesh.
+        for(j in 0..ceil(h/stride).toInt()) for(i in 0..ceil(w/stride).toInt()) {
+            val x = i*stride
+            val y = j*stride
+            val half = stride/2
+            mesh.moveTo(x,y-half)
+            mesh.lineTo(x+half,y)
+            mesh.lineTo(x,y+half)
+            mesh.lineTo(x-half,y)
             mesh.close()
         }
     }
     if(f.kind==CLEAR) repeat(4) { i ->
-        val x = (2.4f + i*2.2f)*u
-        val y = h-(36-i*4)*u
-        rails.moveTo(x,h*.42f)
+        val x = (8+i*7)*u
+        val y = h-(131-i*13)*u
+        rails.moveTo(x,h*.38f)
         rails.lineTo(x,y)
-        rails.relativeLineTo(8*u,8*u)
-        rails.lineTo(x+8*u,h-8*u)
-        rails.addOval(Rect(Offset(x+8*u,h-7*u),u))
+        rails.relativeLineTo(29*u,29*u)
+        rails.lineTo(x+29*u,h-31*u)
+        rails.addOval(Rect(Offset(x+29*u,h-28*u),3*u))
     }
-    val stroke = Stroke(.9.dp.toPx())
+    val stroke = Stroke(max(1f,u))
+    val seam = lerp(f.body,contrast(f.body),.17f)
+    val zinc = when {
+        f.style.body!=0 || f.style.pattern!=0 -> null
+        f.graphite -> listOf(0xff27272a,0xff18181b,0xff09090b)
+        f.kind==SILVER -> listOf(0xfff4f4f5,0xffe4e4e7,0xffd4d4d8)
+        f.kind==PRISM -> listOf(0xff55457b,0xff483a68,0xff382e5a)
+        f.kind==CLEAR -> listOf(0xffc2e2ee,0xffa4cde1,0xff99bed4)
+        else -> null
+    }?.let { stops -> Brush.verticalGradient(stops.map { Color(it) }) }
+    fun seamPath(distance: Float) = Path().apply {
+        val d = min(distance*u,min(w,h)*.15f)
+        addRoundRect(RoundRect(Rect(d,d,w-d,h-d),CornerRadius((radius-d).coerceAtLeast(0f))))
+    }
+    val edge = seamPath(1f)
+    val inset = seamPath(if(f.kind==HIFI) 7f else 4f)
     onDrawBehind {
         clipPath(outline) {
-            if(weave) drawPath(mesh,f.patternInk.copy(f.style.intensity*.0011f))
-            val seam = lerp(f.body,contrast(f.body),.17f)
+            if(zinc!=null) drawPath(outline,zinc)
+            if(weave) drawPath(mesh,f.patternInk.copy(.03f*f.style.intensity/42f))
             when(f.kind) {
                 CLEAR -> {
                     drawPath(rails,seam,style=stroke)
                     scale(-1f,1f) { drawPath(rails,seam,style=stroke) }
-                    drawRoundRect(Color.White.copy(.52f),Offset(u,u),Size(w-2*u,h-2*u),CornerRadius(radius-u),style=stroke)
+                    drawPath(inset,Color.White.copy(.52f),style=stroke)
+                    if(f.style.pattern!=0) {
+                        drawCircle(f.accent,2.5f*u,Offset(w*.22f,h*.82f))
+                        drawCircle(f.glass,2.5f*u,Offset(w*.78f,h*.76f))
+                    }
                 }
-                SILVER, HIFI, PIXEL -> {
-                    val margin = if(f.kind==HIFI) u*1.55f else u*.85f
-                    drawRoundRect(seam,Offset(margin,margin),Size(w-2*margin,h-2*margin),
-                        CornerRadius((radius-margin).coerceAtLeast(0f)),style=stroke)
-                }
-                PRISM -> drawRect(Brush.verticalGradient(listOf(Color.White.copy(.055f),Color.Transparent,
-                    f.accent.copy(.075f))))
+                HIFI -> drawPath(inset,lerp(f.body,f.accent,.42f),style=stroke)
+                PIXEL -> drawPath(inset,seam,style=Stroke(u*2))
+                MOD -> drawPath(inset,lerp(f.body,f.accent,.24f),style=stroke)
+                TERMINAL -> drawPath(inset,lerp(f.body,f.accent,.17f),style=stroke)
                 LCD -> repeat(5) { i ->
-                    drawLine(seam,Offset((6+i*2)*u,h-10*u),Offset((6+i*2)*u,h-6*u),u*.75f,StrokeCap.Round)
+                    drawLine(seam,Offset((22+i*7)*u,h-36*u),Offset((22+i*7)*u,h-21*u),u*2.4f,StrokeCap.Round)
                 }
                 else -> Unit
             }
+            drawPath(edge,f.line,style=Stroke(u*2))
         }
     }
 }
@@ -245,10 +314,15 @@ private fun Modifier.housingInlay(f: Face, weave: Boolean) = drawWithCache {
 @Composable
 internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: DialKey?) {
     val k = f.kind
-    val ink = contrast(f.ring)
+    val ink = when {
+        f.style.dial!=0 -> contrast(f.ring)
+        k==SILVER -> if(f.graphite) Color(0xffa1a1aa) else Color(0xff656572)
+        k==CARBON && f.style.accent==0 -> Color(0xffffe2e2)
+        else -> contrast(f.ring)
+    }
     val hub = when(k) {
-        CARBON -> Color(0xff090a0d)
-        SILVER -> lerp(f.body,Color.White,.38f)
+        CARBON -> Color(0xff09090b)
+        SILVER -> f.body
         LCD -> f.glass
         CLEAR -> f.body
         HIFI -> lerp(f.body,f.ring,.32f)
@@ -258,11 +332,13 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
     }
     val focus by animateFloatAsState(if(pressed!=null) 1f else 0f,tween(min(f.speed,78)),label="Pressão")
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-        val axis = (1f+k.hub)/2
-        val font = (maxWidth.value*.063f).coerceIn(10f,16f).sp
+        val direct = k==SILVER || k==CARBON
+        val axis = if(direct) 1f-32f/112 else (1f+k.hub)/2
+        val menuAxis = if(direct) 1f-29f/112 else axis
+        val font = (maxWidth.value * (if(direct) 11f/224 else .061f)).coerceIn(10.5f,16f).sp
         Canvas(Modifier.fillMaxSize()) {
             val r = size.width/2
-            val c = r*k.hub
+            val c = r*k.hub*(if(pressed==DialKey.CENTER && f.speed>0) 1-.05f*focus else 1f)
             val thin = max(1f,r*.009f)
             val edge = lerp(f.ring,ink,.20f)
             val accent = if(f.accent==f.ring) ink else f.accent
@@ -273,13 +349,12 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
                 drawArc(color,start,sweep,false,center-Offset(radius,radius),Size(2*radius,2*radius),
                     style=Stroke(weight,cap=StrokeCap.Round))
             }
-            drawCircle(f.ring,r)
+            if(k==CARBON && f.style.dial==0 && f.style.accent==0)
+                drawCircle(Brush.verticalGradient(listOf(f.ring,Color(0xffc10007))),r)
+            else drawCircle(f.ring,r)
             rim(r-thin,edge,thin*1.5f)
             when(k) {
-                SILVER -> {
-                    rim(r*.966f,lerp(f.ring,ink,.07f))
-                    rim(c+r*.02f,lerp(f.ring,f.body,.72f),r*.032f)
-                }
+                SILVER -> rim(r-thin*.6f,if(f.graphite) Color(0xff3f3f46) else Color(0xffd4d4d8))
                 CARBON -> rim(r*.985f,lerp(f.ring,Color.White,.14f),thin*1.3f)
                 LCD -> repeat(4) { i ->
                     rotate(45f+90*i) { drawLine(f.body,center+Offset(0f,c),center+Offset(0f,r),r*.025f) }
@@ -328,8 +403,17 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
                 else -> null
             }
             if(direction!=null) sector(direction-20,40f,r*axis,r*.32f,ink.copy(focus*.12f))
-            drawCircle(if(pressed==DialKey.CENTER) lerp(hub,contrast(hub),.22f*focus) else hub,c)
-            rim(c,if(k==CARBON) Color(0xff403339) else edge,thin*1.35f)
+            if(k==SILVER && f.style.body==0) {
+                val stops = if(f.graphite) listOf(Color(0xff27272a),Color(0xff18181b))
+                    else listOf(Color(0xffe4e4e7),Color(0xffd4d4d8))
+                drawCircle(Brush.verticalGradient(stops,r-c,r+c),c)
+            } else drawCircle(hub,c)
+            if(pressed==DialKey.CENTER) drawCircle(contrast(hub).copy(.17f*focus),c)
+            rim(c,when(k) {
+                CARBON -> Color(0xff3f3f46)
+                SILVER -> if(f.graphite) Color(0xff52525b) else Color(0xffa1a1aa)
+                else -> edge
+            },if(k==CARBON) thin*2 else thin)
             val core = contrast(hub)
             when(k) {
                 TERMINAL -> {
@@ -348,7 +432,7 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
             }
             fun transport(key: DialKey, dx: Float, dy: Float, sign: Int) {
                 val color = ink.copy(if(actions.enabled(key)) .94f else .48f)
-                val a = r*(if(k==MINIMAL) .07f else .083f)
+                val a = r*(if(direct || k==MINIMAL) .07f else .083f)
                 translate(r+dx,r+dy) {
                     if(key==DialKey.PLAY && playing) {
                         for(i in listOf(-.73f,.21f)) drawRoundRect(color,Offset(a*i,-a),Size(a*.52f,2*a),CornerRadius(a*.12f))
@@ -373,7 +457,7 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
             transport(DialKey.NEXT,r*axis,0f,1)
             transport(DialKey.PLAY,0f,r*axis,1)
         }
-        Box(Modifier.align(Alignment.TopCenter).height(maxHeight*(1-axis)),Alignment.Center) {
+        Box(Modifier.align(Alignment.TopCenter).height(maxHeight*(1-menuAxis)),Alignment.Center) {
             Text(if(k==TERMINAL) "[menu]" else "MENU",color=ink.copy(.93f),fontFamily=f.type,
                 fontSize=font,lineHeight=font,letterSpacing=if(k==MINIMAL) 1.5.sp else .45.sp,
                 fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)

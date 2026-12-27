@@ -124,7 +124,8 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val covers = options.any { it.symbol==11 || it.art!=null || it.song!=null }
         val nativeSplit = when(k) {
-            SILVER, PRISM, CLEAR -> directory || covers
+            SILVER -> true
+            PRISM, CLEAR -> directory || covers
             MOD -> !directory && f.style.layout!=2 && covers
             MINIMAL, HIFI -> !directory && covers
             else -> !directory && options.any { it.symbol==11 && (it.art!=null || it.song!=null) }
@@ -137,14 +138,16 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
         val gutter = when(k) { PRISM -> 6; PIXEL, MOD, CLEAR -> 4; MINIMAL -> 9; else -> 0 }.dp
         val gap = if(grid || k==PRISM || k==MOD || k==CLEAR) 3.dp else 0.dp
         // Fit whole directory rows in the horizontal screen, including separators.
-        val target = when(k) { LCD -> 28; PRISM -> 35; MINIMAL -> 40; else -> 31 }
+        val target = when(k) { SILVER, CARBON, LCD -> 28; PRISM -> 35; MINIMAL -> 40; else -> 31 }
         val available = (maxHeight-gutter*2+gap).coerceAtLeast(0.dp)
         val count = (available/((target.dp+gap)*scale)).toInt().coerceIn(1,options.size)
-        val menuHeight = (available/count-gap).coerceIn(target.dp,target.dp+7.dp)
-        val left = when(k) { PRISM -> .56f; CLEAR -> .55f; SILVER -> .51f; MINIMAL -> .53f; else -> .57f }
+        val menuHeight = if(k==SILVER || k==CARBON) 28.dp
+            else (available/count-gap).coerceIn(target.dp,target.dp+7.dp)
+        val left = when(k) { PRISM -> .56f; CLEAR -> .55f; SILVER -> .5f; MINIMAL -> .53f; else -> .57f }
         Row(Modifier.fillMaxSize()) {
             LazyVerticalGrid(GridCells.Fixed(columns),Modifier.weight(if(split) left else 1f).fillMaxHeight(),state,
-                contentPadding=PaddingValues(gutter), horizontalArrangement=Arrangement.spacedBy(gap),
+                contentPadding=PaddingValues(horizontal=gutter,
+                    vertical=if(k==SILVER || k==CARBON) 4.dp else gutter), horizontalArrangement=Arrangement.spacedBy(gap),
                 verticalArrangement=Arrangement.spacedBy(gap)) {
                 items(options.size) { i ->
                     val item = options[i]
@@ -174,15 +177,27 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
         card -> lerp(f.glass,f.text,.075f)
         else -> f.glass
     }
-    val bg by animateColorAsState(fill,tween(f.speed),label="Seleção")
+    val transition = when(k) {
+        PIXEL -> androidx.compose.animation.core.Easing { step -> (step*4).toInt()/4f }
+        LCD, TERMINAL -> androidx.compose.animation.core.LinearEasing
+        else -> androidx.compose.animation.core.FastOutSlowInEasing
+    }
+    val bg by animateColorAsState(fill,tween(f.speed,easing=transition),label="Seleção")
     val ink = when {
+        on && (k==SILVER || k==PRISM) -> contrast(f.accent)
         on && (k==HIFI || k==TERMINAL) -> f.signal
         on || bg!=fill -> contrast(bg)
         item.enabled -> f.text
         else -> f.quiet
     }
     val shape = RoundedCornerShape(when(k){ PRISM -> 12; MOD -> 5; CLEAR -> 7; else -> 0 }.dp)
-    val base = Modifier.fillMaxWidth().clip(shape).background(bg)
+    val treatment = when {
+        on && k==SILVER && f.style.accent==0 -> Modifier.background(Brush.verticalGradient(
+            listOf(Color(0xff2b7fff),Color(0xff155dfc))))
+        on && k==PRISM -> Modifier.background(Brush.horizontalGradient(listOf(f.accent,lerp(f.accent,Color.White,.14f))))
+        else -> Modifier.background(bg)
+    }
+    val base = Modifier.fillMaxWidth().clip(shape).then(treatment)
         .then(if(k==CLEAR || k==PIXEL && on) Modifier.border(1.dp,if(on) f.signal else f.edge,shape) else Modifier)
     val caption = if(directory && (split || grid)) when(item.title) {
         WheelPage.QUEUE.title -> "Fila"
@@ -202,7 +217,11 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
         Column(base.then(tap).heightIn(min=when(k){ PIXEL -> 53; MOD -> 67-f.style.density*8; else -> 57 }.dp)
             .padding(horizontal=5.dp,vertical=4.dp),horizontalAlignment=if(k==PIXEL) Alignment.CenterHorizontally else Alignment.Start,
             verticalArrangement=Arrangement.spacedBy(3.dp,Alignment.CenterVertically)) {
-            if(k==MOD) Letter(f,(i+1).toString().padStart(2,'0'),size=10,ink=ink,strong=true)
+            if(k==MOD) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Letter(f,(i+1).toString().padStart(2,'0'),size=10,ink=ink,strong=true)
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.size(6.dp).background(if(on) ink else f.quiet,RoundedCornerShape(2.dp)))
+            }
             else WheelIcon(f,item.symbol,ink)
             Letter(f,caption,size=if(k==PIXEL) 11 else 13,ink=ink,strong=true,lines=2,center=k==PIXEL)
             if(k==MOD && f.style.density==0) item.note?.let { Letter(f,it,size=11,ink=ink) }
@@ -212,6 +231,7 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
     val ruled = k==HIFI || k==MINIMAL
     val rowHeight = if(directory) menuHeight-(if(ruled) 1.dp else 0.dp) else when {
         item.more!=null -> 44
+        k==SILVER || k==CARBON -> 28
         k==MINIMAL -> 40
         k==MOD -> 44-5*f.style.density
         k==LCD -> 28
@@ -220,19 +240,24 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
     }.dp
     val font = when(k) {
         MINIMAL -> if(split) 15 else 18
-        CARBON -> if(split) 12 else 14
-        SILVER -> if(split) 13 else 15
+        CARBON -> if(split) 12 else 13
+        SILVER -> if(split) 12 else 14
         TERMINAL, HIFI -> if(split) 12 else 13
         else -> 13
+    }
+    val margin = when(k) {
+        SILVER -> 10.dp
+        CARBON -> 12.dp
+        else -> if(split) 7.dp else 10.dp
     }
     Column(base) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             if(k==HIFI) Spacer(Modifier.width(3.dp).height(23.dp).background(if(on) f.signal else f.glass))
             Row(Modifier.weight(1f).then(tap).heightIn(min=rowHeight)
-                .padding(horizontal=if(split) 7.dp else 10.dp,vertical=3.dp),
+                .padding(horizontal=margin,vertical=3.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(split) 5.dp else 8.dp)) {
                 when {
-                    k==TERMINAL -> Letter(f,if(on) "›" else "·",size=15,ink=ink)
+                    k==TERMINAL -> Letter(f,if(on) "›" else "·",size=15,ink=ink,strong=on)
                     k==MINIMAL || k==HIFI -> Letter(f,(i+1).toString().padStart(2,'0'),size=10,ink=ink,strong=k==HIFI)
                     k==LCD -> Letter(f,if(on) "▶" else "□",size=11,ink=ink)
                     !split && item.art!=null && k!=CARBON -> Cover(item.art,Modifier.size(31.dp),item.song?.id)
@@ -240,14 +265,24 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
                 }
                 Column(Modifier.weight(1f)) {
                     if(k==LCD && f.style.type==0) DotLabel(caption,color=ink,scale=1.8.sp)
-                    else Letter(f,caption,size=font,ink=ink,strong=on && k!=MINIMAL,
+                    else Letter(f,caption,if(on && f.speed>0 && !directory) Modifier.basicMarquee(
+                        iterations=1,initialDelayMillis=1400) else Modifier,
+                        size=font,ink=ink,strong=on && k!=MINIMAL && k!=SILVER,
                         lines=if(directory || split || k==TERMINAL) 1 else 2)
                     if(!split && !directory && (k!=MOD || f.style.density!=2)) item.note?.let {
                         Letter(f,it,size=11,ink=if(on || bg!=fill) ink else f.quiet)
                     }
                 }
-                if(item.more==null && (k==SILVER || on && k==CARBON || k==PRISM && !split))
-                    Letter(f,if(k==CARBON) "▸" else "›",size=15,ink=ink)
+                if(on && k==TERMINAL && !split && item.more==null) {
+                    Letter(f,"["+(i+1).toString().padStart(2,'0')+"]",size=11,ink=f.signal)
+                }
+                if(item.more==null && k==SILVER) Canvas(Modifier.size(12.dp)) {
+                    val u = size.width/12
+                    val mark = Path().apply { moveTo(4.5f*u,3*u); lineTo(7.5f*u,6*u); lineTo(4.5f*u,9*u) }
+                    drawPath(mark,ink.copy(.75f),style=androidx.compose.ui.graphics.drawscope.Stroke(
+                        u*1.25f,cap=StrokeCap.Round,join=StrokeJoin.Round))
+                } else if(item.more==null && (on && k==CARBON || k==PRISM && !split))
+                    Letter(f,if(k==CARBON) "▸" else "›",size=13,ink=ink)
             }
             item.more?.let { action ->
                 Box(Modifier.size(width=if(split) 35.dp else 48.dp,height=44.dp)

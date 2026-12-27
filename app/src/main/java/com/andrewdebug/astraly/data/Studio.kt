@@ -105,7 +105,7 @@ internal data class WheelStyle(
     val ink: Int = 0, val sensitivity: Int = 100, val accelerate: Boolean = true,
     val feedback: Boolean = true, val animate: Boolean = true, val layout: Int = 0,
     val density: Int = 1, val shortcut: Int = 0, val technical: Boolean = true,
-    val lcdCover: Boolean = true, val menuMode: Int = 0
+    val lcdCover: Boolean = true, val menuMode: Int = 0, val spaceGray: Boolean = false
 ) {
     fun bounded() = copy(pattern = pattern.coerceIn(0, 5), intensity = intensity.coerceIn(0, 100),
         pitch = pitch.coerceIn(60, 180), sensitivity = sensitivity.coerceIn(50, 180),

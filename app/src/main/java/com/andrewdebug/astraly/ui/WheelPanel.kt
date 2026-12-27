@@ -9,7 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.unit.*
 import com.andrewdebug.astraly.data.Track
 import com.andrewdebug.astraly.ui.WheelKind.*
@@ -37,13 +39,24 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
     val browsing = !directory && (choice.art!=null || choice.song!=null || choice.symbol==11 || choice.symbol==12)
     val playing = screen.song
     val recent = remember(playing,context) {
-        (listOfNotNull(playing)+context).map { it.label() }.distinctBy { it.id }.take(3)
+        (listOfNotNull(playing)+context).map { it.label() }.distinctBy { it.id }.take(5)
     }
-    val selected = if(browsing) choice.label() else recent.firstOrNull()
-    val previous = if(browsing) options.getOrNull(index-1)?.label() else recent.getOrNull(1)
-    val next = if(browsing) options.getOrNull(index+1)?.label() else recent.getOrNull(2)
-    val position = if(browsing) index else 0
-    val offset = remember(browsing) { Animatable(position.toFloat()) }
+    // Swiping the menu preview browses only existing artwork. In catalog
+    // lists it moves the same cursor as the wheel without confirming playback.
+    var peek by remember(playing?.id,screen.owner) { mutableIntStateOf(0) }
+    val position = if(browsing) index else peek.coerceIn(0,recent.lastIndex.coerceAtLeast(0))
+    val selected = if(browsing) choice.label() else recent.getOrNull(position)
+    val previous = if(browsing) options.getOrNull(index-1)?.label() else recent.getOrNull(position-1)
+    val next = if(browsing) options.getOrNull(index+1)?.label() else recent.getOrNull(position+1)
+    val move by rememberUpdatedState<(Int)->Boolean> { step ->
+        if(browsing) screen.selector[screen.owner]?.turn?.invoke(step) ?: false
+        else {
+            val old=peek
+            peek=(peek+step).coerceIn(0,recent.lastIndex.coerceAtLeast(0))
+            old!=peek
+        }
+    }
+    val offset = remember(browsing,playing?.id.takeUnless { browsing }) { Animatable(position.toFloat()) }
     LaunchedEffect(position,f.speed) {
         val delta = position-offset.value
         if(f.speed==0) offset.snapTo(position.toFloat()) else {
@@ -57,9 +70,28 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
         MINIMAL, TERMINAL -> f.glass
         else -> lerp(f.glass,f.text,.055f)
     }
-    BoxWithConstraints(modifier.clipToBounds().background(fill)) {
-        val edge = minOf(maxWidth*.66f,(maxHeight-51.dp).coerceAtLeast(40.dp))
-        val radius = when(k) { PRISM -> 12; CLEAR, MOD -> 7; SILVER -> 4; else -> 1 }.dp
+    val surface = if(k==SILVER && f.style.glass==0 && !f.graphite)
+        Modifier.background(Brush.verticalGradient(listOf(Color(0xfff4f4f5),Color(0xffeaeaec))))
+        else Modifier.background(fill)
+    val gesture = if((browsing && options.size>1) || (!browsing && recent.size>1))
+        Modifier.pointerInput(screen.owner,browsing) {
+            var pixels=0f
+            detectHorizontalDragGestures(onDragStart={ pixels=0f }) { change,dx ->
+                change.consume()
+                pixels+=dx
+                val threshold=(size.width*.35f).coerceAtLeast(1f)
+                if(abs(pixels)>=threshold) {
+                    move(if(pixels<0) 1 else -1)
+                    pixels%=threshold
+                }
+            }
+        }.semantics {
+            customActions=listOf(CustomAccessibilityAction("Capa anterior"){ move(-1) },
+                CustomAccessibilityAction("Próxima capa"){ move(1) })
+        } else Modifier
+    BoxWithConstraints(modifier.clipToBounds().then(surface).then(gesture)) {
+        val edge = minOf(maxWidth*(if(k==SILVER) .61f else .66f),(maxHeight-51.dp).coerceAtLeast(40.dp))
+        val radius = when(k) { PRISM -> 12; CLEAR, MOD -> 7; SILVER -> 6; else -> 1 }.dp
         val entries = listOf(-1 to previous,1 to next,0 to selected)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             horizontalAlignment=Alignment.CenterHorizontally,
@@ -79,13 +111,15 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
                             scaleX = 1f-.64f*depth
                             scaleY = 1f-.235f*depth
                             alpha = (1f-.35f*depth)*(2f-abs(d)).coerceIn(0f,1f)
-                        }.perspectiveCut(distance)
+                        }.perspectiveCut(distance).border(1.dp,f.text.copy(.13f),RoundedCornerShape(radius))
                         Cover(sleeve.url,if(k==LCD) slab.grayAlbum() else slab,sleeve.trackId,RoundedCornerShape(radius))
                     }
                 }
             }
-            Letter(f,selected?.title ?: choice.title,Modifier.padding(horizontal=5.dp),
-                if(k==MINIMAL) 15 else 12,strong=true,center=true)
+            val caption = Modifier.padding(horizontal=7.dp)
+            Letter(f,selected?.title ?: choice.title,if(f.speed>0) caption.basicMarquee(iterations=1,
+                initialDelayMillis=1350) else caption,if(k==MINIMAL) 15 else if(k==SILVER) 11 else 12,
+                strong=true,center=true)
             if(k!=MINIMAL) (selected?.credit ?: choice.note)?.let {
                 Letter(f,it,Modifier.padding(horizontal=5.dp),11,f.quiet,center=true)
             }
@@ -93,19 +127,33 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
     }
 }
 
-// Flat trapezoidal masks and horizontal compression, no camera or 3D transform.
+// Project the whole bitmap into a quadrilateral on the 2D canvas.
+// All four corners stay in the original layer bounds. No camera or 3D surface.
 private fun Modifier.perspectiveCut(distance: ()->Float) = drawWithCache {
-    val mask = Path()
+    val transform = android.graphics.Matrix()
+    val w=size.width
+    val h=size.height
+    val rectangle=floatArrayOf(0f,0f,w,0f,w,h,0f,h)
+    val trapezoid=rectangle.copyOf()
     onDrawWithContent {
-        val inset = distance().coerceIn(-1f,1f)*size.height*.115f
+        val inset = distance().coerceIn(-1f,1f)*h*.135f
         val left = max(0f,-inset)
         val right = max(0f,inset)
-        mask.reset()
-        mask.moveTo(0f,left)
-        mask.lineTo(size.width,right)
-        mask.lineTo(size.width,size.height-right)
-        mask.lineTo(0f,size.height-left)
-        mask.close()
-        clipPath(mask) { this@onDrawWithContent.drawContent() }
+        trapezoid[1]=left
+        trapezoid[3]=right
+        trapezoid[5]=h-right
+        trapezoid[7]=h-left
+        if(inset==0f || !transform.setPolyToPoly(rectangle,0,trapezoid,0,4)) {
+            drawContent()
+        } else {
+            val canvas=drawContext.canvas.nativeCanvas
+            val save=canvas.save()
+            try {
+                canvas.concat(transform)
+                drawContent()
+            } finally {
+                canvas.restoreToCount(save)
+            }
+        }
     }
 }

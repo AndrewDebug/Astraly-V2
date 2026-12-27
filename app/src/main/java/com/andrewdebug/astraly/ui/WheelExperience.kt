@@ -91,7 +91,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
         primary=f.signal,onPrimary=contrast(f.signal),primaryContainer=f.accent,onPrimaryContainer=contrast(f.accent),
         surfaceContainer=lerp(f.glass,f.text,.067f),surfaceContainerHigh=lerp(f.glass,f.text,.11f),
         onSurfaceVariant=f.quiet,outlineVariant=f.edge) }
-    ImmersiveSystemBars(false,false)
+    ImmersiveSystemBars(false,kind==WheelKind.SILVER && !f.graphite)
     CompositionLocalProvider(LocalDiscDesk provides desk, LocalCatalog provides routes::detail,
         LocalVersions provides { query -> model.submit(query,Category.ALL); routes.go(SEARCH) },
         LocalPlayingTrack provides song?.id?.takeIf { state.advancing },
@@ -100,7 +100,13 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
         LocalSpacing provides Spacing(12.dp,medium=8.dp,large=12.dp,section=14.dp),
         LocalContentColor provides f.text) {
         MaterialTheme(colorScheme=colors) {
-            Box(Modifier.fillMaxSize().background(Color(0xff090a0e))
+            val backdrop = when(kind) {
+                WheelKind.SILVER -> if(f.graphite) listOf(Color(0xff09090b),Color(0xff18181b),Color(0xff09090b))
+                    else listOf(Color(0xffe4e4e7),Color(0xffd4d4d8),Color(0xffe4e4e7))
+                WheelKind.CARBON -> listOf(Color(0xff070709),Color(0xff070709))
+                else -> listOf(Color(0xff090a0e),Color(0xff0c0d12),Color(0xff090a0e))
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(backdrop))
                 .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures))) {
                 WheelDeck(model,routes,f,state)
                 Column(Modifier.align(Alignment.BottomCenter)) {
@@ -134,7 +140,8 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
             live.remote?.packageName == owner.provider && live.remote?.identity == owner.token
     }
     val now = page==NOW && song!=null
-    val volumePage = now || page==VERSES || page==LAB
+    var volumeOverride by remember(entry) { mutableStateOf(false) }
+    val volumePage = now || page==VERSES || page==LAB || volumeOverride
     val actions = DialActions(owner, { button ->
         when(button) {
             DialKey.CENTER -> true
@@ -182,7 +189,10 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
     WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },collection={ routes.go(COLLECTION) }) {
         Column(Modifier.fillMaxSize()) {
             DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },
-                { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) })
+                { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) },
+                mode=when { scrub.adjusting -> "SEEK"; volumePage -> "VOL"; else -> "NAV" },
+                toggle=if(now || page==LAB || page==VERSES || volume?.isVolumeFixed!=false) null
+                    else ({ volumeOverride=!volumeOverride }))
             NavHost(nav,HOME.name,Modifier.weight(1f),
                 enterTransition={ when(f.kind) {
                     WheelKind.SILVER,WheelKind.CLEAR -> slideInHorizontally(tween(f.speed)) { it/3 } + fadeIn(tween(f.speed))
@@ -240,12 +250,16 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
 }
 
 @Composable
-internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackState, back: () -> Unit, now: () -> Unit) {
+internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackState, back: () -> Unit, now: () -> Unit,
+                        mode: String = "NAV", toggle: (() -> Unit)? = null, preview: Boolean = false) {
     val k=f.kind
     val name=if(home) k.brand else title
+    if(k==WheelKind.CARBON || k==WheelKind.SILVER) {
+        ClassicReadout(f,name,home,state,back,now,preview,mode,toggle)
+        return
+    }
     val label=when(k) {
         WheelKind.TERMINAL -> "~/"+name.lowercase()
-        WheelKind.CARBON -> if(home) "$name // NAV" else name.uppercase()
         WheelKind.HIFI -> name.uppercase()
         WheelKind.CLEAR -> if(home) "A / "+name else name
         else -> name
@@ -258,7 +272,6 @@ internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackSt
     }
     val ink=contrast(fill)
     val tint=when(k) {
-        WheelKind.CARBON -> if(f.style.accent==0 && f.style.glass==0) Color(0xffff4054) else f.signal
         WheelKind.LCD, WheelKind.PIXEL, WheelKind.SILVER, WheelKind.MINIMAL -> ink
         else -> f.signal
     }
