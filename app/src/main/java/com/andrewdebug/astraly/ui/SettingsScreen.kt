@@ -37,6 +37,9 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     var showConnect by rememberSaveable { mutableStateOf(false) }
     if (showConnect) ConnectSheet(model.playback) { showConnect = false }
     val rates = remember { AudioQuality.entries.associate { it.kbps to it.label } }
+    var classicStudio by rememberSaveable { mutableStateOf(false) }
+    if (classicStudio) ClassicStudio(model, model.playback.state.value.current) { classicStudio = false }
+    val classic = model.interfaceId == CLASSIC_ID
     var studio by rememberSaveable { mutableStateOf(false) }
     if (studio) CustomStudio(model) { studio = false }
     var effects by remember { mutableStateOf(false) }
@@ -63,7 +66,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     BackHandler(!original && page != null && LocalTabVisible.current) { page = null }
     if (!original && page == null) {
         val sections = listOf(
-            Destination("Interfaces", Icons.Rounded.Dashboard, ui.title, enter = gallery),
+            Destination("Interfaces", Icons.Rounded.Dashboard, if (classic) "Classic Player" else ui.title, enter = gallery),
             Destination("Áudio e efeitos", Icons.Rounded.Tune, "Equalizador e transições") { effects = true },
             Destination("Aparência", Icons.Rounded.Palette, look.palette.label, enter = appearance),
             Destination(playbackTitle, Icons.Rounded.GraphicEq, "Qualidade, sequência e timer") { page = playbackTitle },
@@ -86,7 +89,13 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             "Criar, comparar e salvar estilos") { studio = true }
         val sourceEntry = Destination("Astraly Connect", Icons.Rounded.Devices, source) { showConnect = true }
         val available = order.filterNot { external && it in listOf(1, 3) }
-        DestinationIndex("Ajustes", listOf(studioEntry, sourceEntry) + available.map { sections[it] }, directory) { YouTubeAccountSetting() }
+        val studios = buildList {
+            if (ui == Identity.DISC) add(Destination("Classic Studio", Icons.Rounded.GraphicEq,
+                if (classic) "Personalizar Classic Player" else "Alternar para Classic Player") { classicStudio = true })
+            add(studioEntry)
+            add(sourceEntry)
+        }
+        DestinationIndex("Ajustes", studios + available.map { sections[it] }, directory) { YouTubeAccountSetting() }
     } else Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = LocalBottomSpace.current)) {
         if (!original) ReturnStrip(page.orEmpty(), { page = null })
         if (original) {

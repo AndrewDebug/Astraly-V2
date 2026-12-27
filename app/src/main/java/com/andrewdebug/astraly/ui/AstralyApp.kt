@@ -141,13 +141,15 @@ fun AstralyApp(model: MusicViewModel) {
                     Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
                 } else {
                     if (welcome == Welcome.DONE) {
-                        val identity = Identity.from(model.interfaceId)
+                        // Classic shares the Disc catalog and navigation stack, not its player surface.
+                        val selected = model.interfaceId
+                        val identity = if (selected == CLASSIC_ID) Identity.DISC else Identity.from(selected)
                         InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
-                        LaunchedEffect(model.interfaceId) {
-                            if (identity.id != model.interfaceId) model.selectInterface(Identity.NEBULA.id)
+                        LaunchedEffect(selected) {
+                            if (identity.id != selected && selected != CLASSIC_ID) model.selectInterface(Identity.NEBULA.id)
                             else if (identity != Identity.NEBULA) {
                                 repeat(2) { withFrameNanos { } }
-                                model.save { confirmInterface(identity.id) }
+                                model.save { confirmInterface(selected) }
                             }
                         }
                     }
@@ -418,13 +420,15 @@ private fun AppNavigation(model: MusicViewModel) {
                                         }
                                     ) { playerEntry ->
                                         val colors = playerColors()
-                                        MaterialTheme(colorScheme = colors) {
-                                            Surface(color = colors.background) {
-                                                PlayerScreen(
-                                                    model, state,
-                                                    back = { if (tabNav.currentBackStackEntry == playerEntry) tabNav.popBackStack() },
-                                                    queue = { if (tabNav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE, root = true) }
-                                                )
+                                        CompositionLocalProvider(LocalClassicPlayer provides (model.interfaceId == CLASSIC_ID)) {
+                                            MaterialTheme(colorScheme = colors) {
+                                                Surface(color = colors.background) {
+                                                    PlayerScreen(
+                                                        model, state,
+                                                        back = { if (tabNav.currentBackStackEntry == playerEntry) tabNav.popBackStack() },
+                                                        queue = { if (tabNav.currentBackStackEntry == playerEntry) navigate(Page.QUEUE, root = true) }
+                                                    )
+                                                }
                                             }
                                         }
                                     }

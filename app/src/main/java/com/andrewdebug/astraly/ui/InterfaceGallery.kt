@@ -53,11 +53,14 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
 @Composable
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
+    val activeId = model.interfaceId
+    val classic = activeId == CLASSIC_ID
+    var studio by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var changingTo by remember { mutableStateOf<String?>(null) }
     // Keep the current preview until the persisted choice reaches the host.
-    LaunchedEffect(active) {
-        if (changingTo == active.id) { selected = null; changingTo = null }
+    LaunchedEffect(activeId) {
+        if (changingTo == activeId) { selected = null; changingTo = null }
     }
     val detail = selected?.let { Identity.from(it) }
     val current = remember(model) { model.playback.state.map { it.current }.distinctUntilChanged() }
@@ -65,6 +68,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val library by model.library.collectAsStateWithLifecycle()
     val portrait = playing ?: library.history.firstOrNull() ?: library.favorites.firstOrNull()
         ?: library.downloads.firstOrNull()
+    if (studio) ClassicStudio(model, portrait) { studio = false }
     val gallery = rememberLazyGridState()
     val bottom = LocalBottomSpace.current + 22.dp
     fun close() { if (detail != null) selected = null else back() }
@@ -82,8 +86,8 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
                         Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(active.title, style = type.headlineMedium)
-                        Text(active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        Text(if (classic) "Classic Player" else active.title, style = type.headlineMedium)
+                        Text(if (classic) "Player 2D com display integrado e controles táteis." else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
                         if (active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
                             IdentityIcon(Icons.Rounded.Restore, null)
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
@@ -94,10 +98,13 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(group.label, Modifier.semantics { heading() }, style = type.headlineSmall)
                     }
+                    if (group == InterfaceGroup.RETRO) item(key = CLASSIC_ID) {
+                        ClassicTile(portrait, classic) { studio = true }
+                    }
                     items(Identity.entries.filter { it.group == group }, key = { it.id }) { ui ->
                         Column(Modifier.clip(MaterialTheme.shapes.medium)
                             .clickable(role = Role.Button, onClickLabel = "Ver detalhes de ${ui.title}") { selected = ui.id }) {
-                            val frame = if (ui == active) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium)
+                            val frame = if (ui.id == activeId) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium)
                                 .padding(4.dp) else Modifier
                             BoxWithConstraints(Modifier.fillMaxWidth().then(frame).clearAndSetSemantics {}) {
                                 // Render the actual record at phone width. The label and selected
@@ -110,7 +117,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(ui.title, Modifier.weight(1f), style = type.titleLarge)
-                                if (ui == active) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
+                                if (ui.id == activeId) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
                                 else IdentityIcon(Icons.Rounded.ChevronRight, "Ver detalhes")
                             }
                         }
@@ -144,8 +151,8 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                         }
                     }
                     Button({ changingTo = detail.id; model.selectInterface(detail.id) },
-                        Modifier.fillMaxWidth().padding(top = 13.dp), enabled = active != detail) {
-                        Text(if (active == detail) "Interface em uso" else "Aplicar interface")
+                        Modifier.fillMaxWidth().padding(top = 13.dp), enabled = activeId != detail.id) {
+                        Text(if (activeId == detail.id) "Interface em uso" else "Aplicar interface")
                     }
                     Text("A música, a fila e os efeitos continuam como estão.", style = type.bodySmall,
                         color = c.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))

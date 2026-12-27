@@ -106,7 +106,7 @@ internal fun InterfacePlayer(
                 HIFI -> Amplifier()
                 VAPOR -> WaterTheatre()
                 LUMEN -> LumenPlayer()
-                DISC -> DiscPlayer()
+                DISC -> if (LocalClassicPlayer.current) ClassicPlayer() else DiscPlayer()
                 NEBULA -> Unit // Original immersive player stays in PlayerScreen.
             }
         }

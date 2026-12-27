@@ -69,11 +69,26 @@ internal data class StudioDesign(
 internal data class StudioPreset(val name: String, val design: StudioDesign)
 
 @Serializable
+internal data class ClassicStyle(
+    val finish: Int = 0,
+    val accent: Int = 0,
+    val keys: Int = 0,
+    val display: Int = 0,
+    val haptics: Boolean = true
+) {
+    fun bounded() = copy(
+        finish = finish.coerceIn(0, 3), accent = accent.coerceIn(0, 4),
+        keys = keys.coerceIn(0, 2), display = display.coerceIn(0, 3)
+    )
+}
+
+@Serializable
 internal data class StudioShelf(
     val design: StudioDesign = StudioDesign(),
-    val presets: List<StudioPreset> = emptyList()
+    val presets: List<StudioPreset> = emptyList(),
+    val classic: ClassicStyle? = null
 ) {
-    fun bounded() = copy(design = design.bounded(), presets = presets.map {
+    fun bounded() = copy(classic = classic?.bounded(), design = design.bounded(), presets = presets.map {
         StudioPreset(it.name.trim().take(48), it.design.bounded())
     }.filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() })
 }
