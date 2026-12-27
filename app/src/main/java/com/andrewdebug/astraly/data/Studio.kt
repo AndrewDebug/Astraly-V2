@@ -90,9 +90,25 @@ internal data class ClassicStyle(
 internal data class StudioShelf(
     val design: StudioDesign = StudioDesign(),
     val presets: List<StudioPreset> = emptyList(),
-    val classic: ClassicStyle? = null
+    val classic: ClassicStyle? = null,
+    val wheel: WheelStyle? = null
 ) {
-    fun bounded() = copy(classic = classic?.bounded(), design = design.bounded(), presets = presets.map {
+    fun bounded() = copy(wheel = wheel?.bounded(), classic = classic?.bounded(), design = design.bounded(), presets = presets.map {
         StudioPreset(it.name.trim().take(48), it.design.bounded())
     }.filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() })
+}
+
+@Serializable
+internal data class WheelStyle(
+    val body: Int = 0, val dial: Int = 0, val glass: Int = 0, val accent: Int = 0,
+    val type: Int = 0, val pattern: Int = 0, val intensity: Int = 44, val pitch: Int = 100,
+    val ink: Int = 0, val sensitivity: Int = 100, val accelerate: Boolean = true,
+    val feedback: Boolean = true, val animate: Boolean = true, val layout: Int = 0,
+    val density: Int = 1, val shortcut: Int = 0, val technical: Boolean = true,
+    val lcdCover: Boolean = true
+) {
+    fun bounded() = copy(pattern = pattern.coerceIn(0, 5), intensity = intensity.coerceIn(0, 100),
+        pitch = pitch.coerceIn(60, 180), sensitivity = sensitivity.coerceIn(50, 180),
+        type = type.coerceIn(0, 3), layout = layout.coerceIn(0, 2), density = density.coerceIn(0, 2),
+        shortcut = shortcut.coerceIn(0, 3))
 }

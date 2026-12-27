@@ -55,6 +55,8 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val active = LocalIdentity.current
     val activeId = model.interfaceId
     val classic = activeId == CLASSIC_ID
+    val wheel = WheelKind.entries.find { it.id == activeId }
+    var customizing by rememberSaveable { mutableStateOf<WheelKind?>(null) }
     var studio by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var changingTo by remember { mutableStateOf<String?>(null) }
@@ -68,6 +70,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val library by model.library.collectAsStateWithLifecycle()
     val portrait = playing ?: library.history.firstOrNull() ?: library.favorites.firstOrNull()
         ?: library.downloads.firstOrNull()
+    customizing?.let { WheelStudio(model, it, portrait) { customizing = null } }
     if (studio) ClassicStudio(model, portrait) { studio = false }
     val gallery = rememberLazyGridState()
     val bottom = LocalBottomSpace.current + 22.dp
@@ -86,12 +89,21 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
                         Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(if (classic) "Classic OS" else active.title, style = type.headlineMedium)
-                        Text(if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
-                        if (classic || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
+                        Text(if (classic) "Classic OS" else wheel?.title ?: active.title, style = type.headlineMedium)
+                        Text(if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        if (classic || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
                             IdentityIcon(Icons.Rounded.Restore, null)
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
                         }
+                    }
+                }
+                listOf("Classic Collection" to WheelKind.entries.take(6),
+                    "Custom Firmware Collection" to WheelKind.entries.drop(6)).forEach { (name, models) ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(name + " · " + models.size, Modifier.semantics { heading() }, style = type.headlineSmall)
+                    }
+                    items(models, key = { it.id }) { kind ->
+                        WheelTile(kind, portrait, activeId == kind.id) { customizing = kind }
                     }
                 }
                 InterfaceGroup.entries.forEach { group ->

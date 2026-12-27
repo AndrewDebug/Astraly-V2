@@ -143,11 +143,13 @@ fun AstralyApp(model: MusicViewModel) {
                     if (welcome == Welcome.DONE) {
                         val selected = model.interfaceId
                         val identity = Identity.from(selected)
-                        if (selected == CLASSIC_ID) ClassicOS(model)
+                        val wheel = WheelKind.entries.find { it.id == selected }
+                        if (wheel != null) key(wheel) { WheelExperience(model, wheel) }
+                        else if (selected == CLASSIC_ID) ClassicOS(model)
                         else InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
                         LaunchedEffect(selected) {
-                            if (identity.id != selected && selected != CLASSIC_ID) model.selectInterface(Identity.NEBULA.id)
-                            else if (selected == CLASSIC_ID || identity != Identity.NEBULA) {
+                            if (wheel == null && identity.id != selected && selected != CLASSIC_ID) model.selectInterface(Identity.NEBULA.id)
+                            else if (wheel != null || selected == CLASSIC_ID || identity != Identity.NEBULA) {
                                 repeat(2) { withFrameNanos { } }
                                 model.save { confirmInterface(selected) }
                             }

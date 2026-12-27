@@ -127,6 +127,13 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
     LaunchedEffect(main?.next, page != null) {
         if (main?.next != null && (route.album || tracks.isEmpty())) loadMore(sections.indexOf(main))
     }
+    if (LocalDisplay.current != null) {
+        if (page != null) WheelCatalog(model, route, page, tracks, complete, playback.external,
+            route.album && requested != null && requested.editionTag() != page.name.editionTag(), ::loadMore)
+        else if (initial == Load.LOADING) WheelList(emptyList(), empty = "Carregando…")
+        else WheelList(listOf(Option("Tentar novamente", route.name) { attempt++ }))
+        return
+    }
     val ui = LocalIdentity.current
     val classic = LocalClassicOS.current != null
     val split = !route.album && sections.size > 1

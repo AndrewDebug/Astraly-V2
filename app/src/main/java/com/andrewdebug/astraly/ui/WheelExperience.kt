@@ -1,0 +1,262 @@
+package com.andrewdebug.astraly.ui
+
+import android.media.AudioManager
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.*
+import androidx.navigation.toRoute
+import com.andrewdebug.astraly.data.*
+import com.andrewdebug.astraly.playback.PlaybackState
+import com.andrewdebug.astraly.ui.WheelPage.*
+
+internal enum class WheelPage(val title: String, val icon: Int = 1) {
+    HOME("Início"), NOW("Tocando agora",0), MUSIC("Música"), SEARCH("Buscar",2), FILES("Downloads",3),
+    QUEUE("Fila de reprodução",4), VERSES("Letras sincronizadas",5), LAB("Audio Lab",6),
+    CONNECT("Astraly Connect",7), SETTINGS("Ajustes",8), SONGS("Todas as músicas"), ARTISTS("Artistas",12),
+    ALBUMS("Álbuns",11), MIXES("Playlists",4), LIKES("Favoritos",9), HISTORY("Histórico",10),
+    MIX("Playlist"), OFFLINE("Álbum"), EDIT("Organizar playlist"), MANAGE("Organizar fila"),
+    OPTIONS("Opções da faixa"), GALLERY("Interfaces"), PREFERENCES("Preferências"),
+    STATS("Estatísticas"), ABOUT("Sobre"), LOOK("Aparência"), STUDIO("Click Wheel Studio",8)
+}
+
+internal val mainMenu = listOf(NOW,MUSIC,SEARCH,FILES,QUEUE,VERSES,LAB,CONNECT,SETTINGS)
+internal val musicMenu = listOf(SONGS,ARTISTS,ALBUMS,MIXES,LIKES,HISTORY)
+internal val shortcuts = listOf(LIKES,QUEUE,LAB,SEARCH)
+
+internal class WheelNav(val nav: NavHostController, val clear: () -> Unit) {
+    var studio by mutableStateOf(false)
+    var connect by mutableStateOf(false)
+    var audio by mutableStateOf(false)
+    fun go(page: WheelPage) {
+        clear()
+        when(page) {
+            HOME -> nav.popBackStack(HOME.name,false)
+            STUDIO -> studio=true
+            CONNECT -> connect=true
+            else -> nav.navigate(page.name) { launchSingleTop=true }
+        }
+    }
+    fun back() {
+        clear()
+        if(nav.previousBackStackEntry != null) nav.popBackStack()
+    }
+    fun detail(route: CatalogRoute) {
+        clear()
+        val entry = nav.currentBackStackEntry ?: return
+        if(!entry.destination.hasRoute<CatalogRoute>() || entry.toRoute<CatalogRoute>().id != route.id)
+            nav.navigate(route)
+    }
+}
+
+private data class DialOwner(val entry: String?, val track: String?, val provider: String?, val token: Int?)
+internal class Scrub {
+    var adjusting by mutableStateOf(false)
+    var pending by mutableStateOf<Long?>(null)
+    fun switch() { adjusting = !adjusting; pending = null }
+}
+
+@Composable
+internal fun WheelExperience(model: MusicViewModel, kind: WheelKind) {
+    val style = LocalShelves.current[kind.id]?.wheel ?: kind.defaults
+    val motion = playerMotionEnabled() && LocalMotion.current == Motion.NORMAL
+    val f = remember(kind,style,motion) { Face(kind,style,motion) }
+    val nav = rememberNavController()
+    val focus = LocalFocusManager.current
+    val routes = remember(nav,focus) { WheelNav(nav) { focus.clearFocus() } }
+    val desk = remember(model) { DiscDesk(model) }
+    val player = model.playback
+    val state by player.state.collectAsStateWithLifecycle()
+    if(state.external) SessionAlbumArt(desk,state)
+    val song = state.current
+    val messages = remember { SnackbarHostState() }
+    LaunchedEffect(model) { model.messages.collect { messages.showSnackbar(it) } }
+    val base = LocalFoundation.current
+    val look = remember(f,base) { base.copy(theme=ThemeMode.DARK, palette=Palette.CUSTOM,
+        custom=f.signal.toArgb() and 0xffffff, glass=Glass(GlassMode.OFF), backdrop=PlayerBackdrop.BLACK) }
+    val colors = remember(f) { tonalScheme(f.signal,light=f.text!=Color.White,black=false).copy(
+        background=f.glass,surface=f.glass,onSurface=f.text,onBackground=f.text,
+        primary=f.signal,onPrimary=contrast(f.signal),primaryContainer=f.accent,onPrimaryContainer=contrast(f.accent),
+        surfaceContainer=lerp(f.glass,f.text,.067f),surfaceContainerHigh=lerp(f.glass,f.text,.11f),
+        onSurfaceVariant=f.quiet,outlineVariant=f.edge) }
+    ImmersiveSystemBars(false,false)
+    CompositionLocalProvider(LocalDiscDesk provides desk, LocalCatalog provides routes::detail,
+        LocalVersions provides { query -> model.submit(query,Category.ALL); routes.go(SEARCH) },
+        LocalPlayingTrack provides song?.id?.takeIf { state.advancing },
+        LocalAppearance provides look,LocalGlass provides look.glass,
+        LocalGlassPreview provides remember { mutableStateOf<Glass?>(null) },
+        LocalSpacing provides Spacing(12.dp,medium=8.dp,large=12.dp,section=14.dp),
+        LocalContentColor provides f.text) {
+        MaterialTheme(colorScheme=colors) {
+            Box(Modifier.fillMaxSize().background(Color(0xff090a0e))
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures))) {
+                WheelDeck(model,routes,f,state)
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    if(state.external) ConnectNotice(player)
+                    SnackbarHost(messages)
+                }
+                if(routes.studio) WheelStudio(model,kind,song) { routes.studio=false }
+                if(routes.connect) ConnectSheet(player) { routes.connect=false }
+                if(routes.audio && !state.external) AudioCenter(model) { routes.audio=false }
+                if(state.external) LaunchedEffect(Unit) { routes.audio=false }
+            }
+        }
+        if(desk.current != null) InterfaceTheme(Identity.DISC) { DiscHost(desk) }
+    }
+}
+
+@Composable
+private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: PlaybackState) {
+    val nav = routes.nav
+    val entry by nav.currentBackStackEntryAsState()
+    val page = WheelPage.entries.find { it.name==entry?.destination?.route }
+    val selector = remember { Selector() }
+    val volume = LocalContext.current.getSystemService(AudioManager::class.java)
+    val player = model.playback
+    val song = state.current
+    val owner = DialOwner(entry?.id,song?.id,state.remote?.packageName,state.remote?.identity)
+    val scrub = remember(owner,state.canSeek) { Scrub() }
+    fun active(): Boolean {
+        val live = player.state.value
+        return nav.currentBackStackEntry == entry && live.current?.id == owner.track &&
+            live.remote?.packageName == owner.provider && live.remote?.identity == owner.token
+    }
+    val now = page==NOW && song!=null
+    val volumePage = now || page==VERSES || page==LAB
+    val actions = DialActions(owner, { button ->
+        when(button) {
+            DialKey.CENTER -> true
+            DialKey.MENU -> true
+            DialKey.NEXT -> song!=null && state.hasNext
+            DialKey.PLAY -> song!=null && state.canToggle
+            DialKey.PREVIOUS -> song!=null && state.canPrevious
+        }
+    }, { button ->
+        if(active()) when(button) {
+            DialKey.MENU -> if(scrub.adjusting) scrub.switch() else routes.back()
+            DialKey.PLAY -> player.toggle()
+            DialKey.NEXT -> player.next()
+            DialKey.PREVIOUS -> player.previous()
+            DialKey.CENTER -> when {
+                now && state.canSeek -> scrub.switch()
+                now -> routes.go(OPTIONS)
+                else -> entry?.let { selector[it.id]?.confirm?.invoke() }
+            }
+        }
+    }, { routes.go(HOME) }, { n ->
+        when {
+            !active() -> false
+            now && scrub.adjusting && state.canSeek -> {
+                val old = scrub.pending ?: player.positionMs
+                val target = (old+n*(state.duration/72).coerceIn(1000L,10000L)).coerceIn(0L,state.duration)
+                scrub.pending = target
+                target!=old
+            }
+            volumePage && volume!=null && !volume.isVolumeFixed -> try {
+                volume.adjustStreamVolume(AudioManager.STREAM_MUSIC, if(n>0) AudioManager.ADJUST_RAISE
+                    else AudioManager.ADJUST_LOWER,AudioManager.FLAG_SHOW_UI)
+                false
+            } catch (_: SecurityException) { false }
+            else -> entry?.let { selector[it.id]?.turn?.invoke(n) } ?: false
+        }
+    }, { completed ->
+        val target = scrub.pending
+        scrub.pending = null
+        if(completed && target!=null && active() && player.state.value.canSeek) player.seek(target)
+    }, !volumePage, if(now && state.canSeek) "Alternar progresso e volume" else if(now) "Opções da faixa" else "Confirmar seleção")
+    val artwork = remember(state.remote?.packageName) { PlayerArtworkState() }
+    var mix by rememberSaveable { mutableStateOf("") }
+    var record by rememberSaveable { mutableStateOf("") }
+    WheelFace(f,actions,state.playing) {
+        Column(Modifier.fillMaxSize()) {
+            DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },{ routes.go(STUDIO) })
+            NavHost(nav,HOME.name,Modifier.weight(1f),
+                enterTransition={ when(f.kind) {
+                    WheelKind.SILVER,WheelKind.CLEAR -> slideInHorizontally(tween(f.speed)) { it/3 } + fadeIn(tween(f.speed))
+                    WheelKind.PRISM,WheelKind.MOD -> slideInVertically(tween(f.speed)) { it/7 } + fadeIn(tween(f.speed))
+                    WheelKind.PIXEL -> slideInVertically(tween(f.speed)) { 8 }
+                    else -> fadeIn(tween(f.speed))
+                } },
+                exitTransition={ fadeOut(tween(f.speed/2)) },
+                popEnterTransition={ fadeIn(tween(f.speed)) },
+                popExitTransition={ fadeOut(tween(f.speed/2)) }) {
+                WheelPage.entries.forEach { p ->
+                    composable(p.name) { node ->
+                        CompositionLocalProvider(LocalDisplay provides Display(f,selector,node.id,song)) {
+                            when(p) {
+                                HOME,MUSIC -> Directory(p,state,routes)
+                                NOW -> if(song==null) WheelList(listOf(Option("Buscar música",symbol=2){ routes.go(SEARCH) },
+                                    Option("Astraly Connect",symbol=7){ routes.go(CONNECT) })) else
+                                    WheelPlayer(f,state,song,model,scrub,routes::go)
+                                SEARCH -> WheelSearch(model)
+                                QUEUE -> WheelQueue(model,routes,state)
+                                MANAGE -> QueueScreen(model,state)
+                                SETTINGS,OPTIONS -> WheelSettings(model,p,routes,state)
+                                VERSES -> if(song!=null) LyricsScreen(model,state,song,artwork,routes::back)
+                                    else WheelList(listOf(Option("Escolher música") { routes.go(MUSIC) }))
+                                LAB -> if(song!=null && !state.external) AudioLab(model,state,song,artwork,routes::back)
+                                    else WheelList(listOf(Option("Audio Lab requer reprodução nativa","Selecionar fonte",7){ routes.go(CONNECT) }))
+                                GALLERY -> InterfaceGallery(model,routes::back)
+                                PREFERENCES -> SettingsScreen(model,{ routes.go(GALLERY) },{ routes.go(ABOUT) },
+                                    { routes.go(STATS) },{ routes.go(LOOK) })
+                                STATS -> StatisticsScreen(model,false,routes::back)
+                                ABOUT -> AboutScreen(routes::back)
+                                LOOK -> AppearanceScreen(model,routes::back)
+                                else -> WheelLibrary(model,routes,p,mix,record,{ mix=it },{ record=it })
+                            }
+                        }
+                    }
+                }
+                composable<CatalogRoute> { node ->
+                    CompositionLocalProvider(LocalDisplay provides Display(f,selector,node.id,song)) {
+                        CatalogScreen(model,node.toRoute<CatalogRoute>(),routes::back)
+                    }
+                }
+            }
+            if(song!=null && page !in listOf(NOW,HOME,LAB,VERSES,MANAGE,EDIT,GALLERY,SEARCH) &&
+                WindowInsets.ime.getBottom(LocalDensity.current)==0) {
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(f.edge)
+                    .clickable(role=Role.Button){ routes.go(NOW) }.padding(horizontal=9.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Cover(song,Modifier.size(32.dp))
+                    Letter(f,song.title,Modifier.weight(1f),13,strong=true)
+                    Letter(f,if(state.playing) "▶" else "Ⅱ",ink=f.signal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackState, back: () -> Unit, studio: () -> Unit) {
+    val k = f.kind
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(lerp(f.glass,f.text,.075f)),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).heightIn(min=48.dp).clickable(role=Role.Button,
+            onClickLabel=if(home) "Click Wheel Studio" else "Voltar",onClick=if(home) studio else back)
+            .padding(horizontal=10.dp),Alignment.CenterStart) {
+            val name = if(home) k.brand else title
+            when(k) {
+                WheelKind.LCD,WheelKind.PIXEL -> DotLabel(if(home) name else "< $name",color=f.text)
+                WheelKind.TERMINAL -> Letter(f,"~/"+name.lowercase(),size=14,ink=f.signal,strong=true)
+                WheelKind.CARBON -> Letter(f,if(home) "$name // NAV" else "‹ "+name.uppercase(),ink=f.signal,strong=true)
+                else -> Letter(f,if(home) name else "‹  $name",size=if(k==WheelKind.MINIMAL) 20 else 15,strong=true)
+            }
+        }
+        Letter(f,state.remote?.via ?: if(state.playing) "▶" else if(home) "" else "Astraly",Modifier.widthIn(max=100.dp),11,f.quiet)
+        Box(Modifier.size(48.dp).clickable(role=Role.Button,onClickLabel="Click Wheel Studio",onClick=studio),
+            Alignment.Center) { Letter(f,"◉",size=19,ink=f.signal) }
+    }
+}

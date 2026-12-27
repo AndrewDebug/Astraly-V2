@@ -17,19 +17,24 @@ import kotlin.math.ceil
 // Paths are rebuilt only when their inputs, density or measured bounds change.
 @Composable
 internal fun classicShell(f: Finish, style: ClassicStyle): Modifier =
-    remember(f.body, f.contour, f.light, style.pattern, style.intensity, style.pitch) {
+    vectorShell(f.body, f.contour, if (f.light) Color.Black else Color.White,
+        style.pattern, style.intensity, style.pitch, .096f)
+
+@Composable
+internal fun vectorShell(body: Color, contour: Color, ink: Color, patternId: Int,
+                         intensity: Int, scalePercent: Int, rounding: Float): Modifier =
+    remember(body, contour, ink, patternId, intensity, scalePercent, rounding) {
         Modifier.drawWithCache {
-            val radius = CornerRadius(minOf(size.width * .096f, size.height * .115f, 48.dp.toPx()))
+            val radius = CornerRadius(minOf(size.width * rounding, size.height * .115f, 48.dp.toPx()))
             val stroke = 1.4.dp.toPx().coerceAtLeast(1f)
             val outline = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), radius)) }
-            val motif = style.pattern.takeIf { style.intensity > 0 } ?: 0
-            val ink = if (f.light) Color.Black else Color.White
-            val opacity = style.intensity * .00165f
+            val motif = patternId.takeIf { intensity > 0 } ?: 0
+            val opacity = intensity * .00165f
             val pitch = (when (motif) {
                 1, 5 -> 11.dp
                 3 -> 9.dp
                 else -> 7.dp
-            }.toPx() * style.pitch / 100).coerceAtLeast(2f)
+            }.toPx() * scalePercent / 100).coerceAtLeast(2f)
             val pattern = Path()
             val weave = Path()
             val cols = ceil(size.width / pitch).toInt()
@@ -73,7 +78,7 @@ internal fun classicShell(f: Finish, style: ClassicStyle): Modifier =
             }
             val thin = Stroke((pitch * .085f).coerceAtLeast(.7f))
             onDrawBehind {
-                drawPath(outline, f.body)
+                drawPath(outline, body)
                 if (motif != 0) clipPath(outline) {
                     when (motif) {
                         1 -> {
@@ -84,7 +89,7 @@ internal fun classicShell(f: Finish, style: ClassicStyle): Modifier =
                         else -> drawPath(pattern, ink.copy(opacity), style = thin)
                     }
                 }
-                drawRoundRect(f.contour, Offset(stroke / 2, stroke / 2),
+                drawRoundRect(contour, Offset(stroke / 2, stroke / 2),
                     Size(size.width - stroke, size.height - stroke), radius, style = Stroke(stroke))
             }
         }
