@@ -60,7 +60,7 @@ private fun WheelPreview(f: Face,state: PlaybackState,interactive: Boolean,playe
             else -> Unit
         }
     },{ p=HOME },{ n -> interactive && selector[p]?.turn?.invoke(n)==true })
-    WheelFace(f,dial,state.playing) {
+    WheelFace(f,dial,state.playing,preview=true) {
         CompositionLocalProvider(LocalDisplay provides Display(f,selector,p,state.current)) {
             Column {
                 DisplayBar(f,p.title,p==HOME,state,{ p=HOME },{ visit(NOW) })
@@ -171,7 +171,7 @@ internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, 
                         Box(Modifier.weight(1f)) { preview() }
                         Box(Modifier.weight(1f)) { controls() }
                     } else Column {
-                        Box(Modifier.fillMaxWidth().weight(1.14f)) { preview() }
+                        Box(Modifier.fillMaxWidth().weight(1.5f)) { preview() }
                         Box(Modifier.fillMaxWidth().weight(1f)) { controls() }
                     }
                 }

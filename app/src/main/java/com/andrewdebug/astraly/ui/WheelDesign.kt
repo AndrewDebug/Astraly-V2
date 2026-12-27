@@ -63,22 +63,26 @@ internal class Face(val kind: WheelKind, val style: WheelStyle, val motion: Bool
         else -> when (kind) {
             CARBON, TERMINAL, LCD, PIXEL -> FontFamily.Monospace
             MINIMAL -> FontFamily.Serif
-            HIFI -> FontFamily.SansSerif
-            CLEAR -> FontFamily.SansSerif
             else -> FontFamily.SansSerif
         }
     }
 }
 
 @Composable
-internal fun WheelFace(f: Face, actions: DialActions, playing: Boolean, screen: @Composable () -> Unit) {
+internal fun WheelFace(f: Face, actions: DialActions, playing: Boolean, preview: Boolean = false, screen: @Composable () -> Unit) {
     val k = f.kind
     val s = f.style
     val shell = vectorShell(f.body, f.line, f.patternInk, s.pattern, s.intensity, s.pitch, k.curve)
     BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
-        val side = maxWidth > maxHeight * 1.14f || maxHeight < 375.dp && maxWidth >= 340.dp
-        val hidden = maxHeight < 355.dp && !side || maxHeight < 190.dp || maxWidth < 165.dp
-        val width = minOf(maxWidth * .948f, maxHeight * (if (side || hidden) 2.75f else 1.1f))
+        val side = maxWidth > maxHeight * 1.14f || maxHeight < 390.dp && maxWidth >= 450.dp
+        val threshold = if (preview) 290.dp else 390.dp
+        val hidden = maxHeight < threshold && !side || maxHeight < 190.dp || maxWidth < 165.dp
+        val aspect = when {
+            side || hidden -> 2.75f
+            preview -> .72f
+            else -> 1.1f
+        }
+        val width = minOf(maxWidth * .948f, maxHeight * aspect)
         val height = maxHeight * .968f
         val inset = minOf(if (k == TERMINAL || k == HIFI) 12.dp else 17.dp, width * .045f, height * .06f)
         val space = if (side) minOf(height * .86f, width * .435f) else minOf(width * k.diameter, height * k.share)
@@ -204,9 +208,10 @@ internal fun DialArt(f: Face, actions: DialActions, playing: Boolean, pressed: D
             glyph(DialKey.PREVIOUS,-offset,0f,-1)
             glyph(DialKey.NEXT,offset,0f,1)
         }
+        val labelSize = (maxWidth.value*.061f).coerceIn(10f,16f).sp
         Box(Modifier.align(Alignment.TopCenter).height(maxHeight*(1-2*keyPosition)), Alignment.Center) {
             Text(if (k==TERMINAL) "[menu]" else "MENU",color=ink.copy(if(pressed==DialKey.MENU) .54f else .92f),
-                fontFamily=f.type,fontSize=(maxWidth.value*.061f).coerceIn(10f,16f).sp,
+                fontFamily=f.type,fontSize=labelSize,
                 letterSpacing=if(k==MINIMAL) 2.sp else .6.sp, fontWeight=FontWeight.SemiBold,
                 maxLines=1,overflow=TextOverflow.Ellipsis)
         }

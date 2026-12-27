@@ -131,9 +131,11 @@ internal fun WheelList(options: List<Option>, directory: Boolean = false, empty:
                 Column(Modifier.weight(.42f).fillMaxHeight().background(lerp(f.glass,f.text,.052f))
                     .padding(10.dp).verticalScroll(rememberScrollState()), horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)) {
-                    if (song != null) Cover(song,Modifier.fillMaxWidth().aspectRatio(1f)) else WheelIcon(f,chosen.symbol,f.signal)
+                    if (song != null) Cover(song,Modifier.fillMaxWidth().aspectRatio(1f))
+                    WheelIcon(f,chosen.symbol,f.signal)
+                    if(song!=null) Letter(f,chosen.title,size=11,ink=f.signal,center=true)
                     Letter(f,song?.title ?: chosen.title,size=14,strong=true,lines=2,center=true)
-                    Letter(f,chosen.note ?: song?.artist ?: f.kind.brand,size=12,ink=f.quiet,lines=2,center=true)
+                    Letter(f,song?.artist ?: chosen.note ?: f.kind.brand,size=12,ink=f.quiet,lines=2,center=true)
                 }
             }
         }
@@ -159,7 +161,7 @@ private fun SelectionRow(f: Face, item: Option, i: Int, on: Boolean, grid: Boole
         Column(base.then(tap).heightIn(min=when(k){ PIXEL -> 78; MOD -> 86-density*12; else -> 63 }.dp)
             .padding(7.dp),horizontalAlignment=if(k==PIXEL) Alignment.CenterHorizontally else Alignment.Start,
             verticalArrangement=Arrangement.spacedBy(5.dp,Alignment.CenterVertically)) {
-            if (k==MOD) Letter(f,"0"+(i+1),size=11,ink=ink,strong=true)
+            if (k==MOD) Letter(f,(i+1).toString().padStart(2,'0'),size=11,ink=ink,strong=true)
             else WheelIcon(f,item.symbol,ink)
             Letter(f,item.title,size=if(k==PIXEL) 12 else 14,ink=ink,strong=true,lines=2,center=k==PIXEL)
             if (k==MOD && density==0) item.note?.let { Letter(f,it,size=12,ink=ink) }

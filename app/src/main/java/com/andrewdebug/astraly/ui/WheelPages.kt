@@ -28,8 +28,8 @@ internal fun directoryOptions(p: WheelPage, f: Face, state: PlaybackState, go: (
     }
     return pages.map { dest ->
         val note = when(dest) {
-            NOW -> state.current?.title
-            CONNECT -> state.remote?.via ?: "Astraly"
+            NOW -> state.current?.title?.takeUnless { f.kind==WheelKind.CARBON }
+            CONNECT -> state.remote?.via
             MUSIC -> if(f.kind==WheelKind.MOD) "Biblioteca" else null
             else -> null
         }
@@ -50,7 +50,7 @@ internal fun WheelSettings(model: MusicViewModel,p: WheelPage,routes: WheelNav,s
     val open = LocalCatalog.current
     if(p==SETTINGS) {
         WheelList(buildList {
-            listOf(STUDIO,GALLERY,CONNECT).forEach { add(Option(it.title,symbol=it.icon){ routes.go(it) }) }
+            listOf(STUDIO,COLLECTION,GALLERY,CONNECT).forEach { add(Option(it.title,symbol=it.icon){ routes.go(it) }) }
             if(!state.external) add(Option("Áudio e efeitos",symbol=6) { routes.audio=true })
             listOf(PREFERENCES,STATS,ABOUT).forEach { add(Option(it.title,symbol=8){ routes.go(it) }) }
         },true)
@@ -104,7 +104,7 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
     val player = model.playback
     val revision by model.historyRevision.collectAsStateWithLifecycle()
     var limit by rememberSaveable { mutableIntStateOf(80) }
-    val songs by produceState(emptyList<Track>(),library,albums,p,mix,record,limit,revision) {
+    val songs by produceState<List<Track>?>(null,library,albums,p,mix,record,limit,revision) {
         value = withContext(Dispatchers.Default) {
             when(p) {
                 MIXES -> emptyList()
@@ -132,7 +132,8 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
         }
     }
     val transfers = if(p==FILES) model.transfers.collectAsStateWithLifecycle().value.values.toList() else emptyList()
-    val entries = songs
+    // Do not replace restored scroll/selection with a temporary one-row empty menu.
+    val entries = songs ?: return WheelList(emptyList(),empty="Carregando…")
     WheelList(buildList {
         when(p) {
             MIXES -> {
