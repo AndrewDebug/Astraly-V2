@@ -179,9 +179,10 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
     val artwork = remember(state.remote?.packageName) { PlayerArtworkState() }
     var mix by rememberSaveable { mutableStateOf("") }
     var record by rememberSaveable { mutableStateOf("") }
-    WheelFace(f,actions,state.playing) {
+    WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },collection={ routes.go(COLLECTION) }) {
         Column(Modifier.fillMaxSize()) {
-            DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },{ routes.go(STUDIO) })
+            DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },
+                { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) })
             NavHost(nav,HOME.name,Modifier.weight(1f),
                 enterTransition={ when(f.kind) {
                     WheelKind.SILVER,WheelKind.CLEAR -> slideInHorizontally(tween(f.speed)) { it/3 } + fadeIn(tween(f.speed))
@@ -196,7 +197,7 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                     composable(p.name) { node ->
                         CompositionLocalProvider(LocalDisplay provides Display(f,selector,node.id,song)) {
                             when(p) {
-                                HOME,MUSIC -> Directory(p,state,routes)
+                                HOME,MUSIC -> Directory(p,state,routes,model)
                                 NOW -> if(song==null) WheelList(listOf(Option("Buscar música",symbol=2){ routes.go(SEARCH) },
                                     Option("Astraly Connect",symbol=7){ routes.go(CONNECT) })) else
                                     WheelPlayer(f,state,song,model,scrub,routes::go)
@@ -234,47 +235,58 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                     }
                 }
             }
-            if(song!=null && page !in listOf(NOW,HOME,LAB,VERSES,MANAGE,EDIT,GALLERY,SEARCH) &&
-                WindowInsets.ime.getBottom(LocalDensity.current)==0) {
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(f.edge)
-                    .clickable(role=Role.Button){ routes.go(NOW) }.padding(horizontal=9.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Cover(song,Modifier.size(32.dp))
-                    Letter(f,song.title,Modifier.weight(1f),13,strong=true)
-                    Letter(f,if(state.playing) "▶" else "Ⅱ",ink=f.signal)
-                }
-            }
         }
     }
 }
 
 @Composable
-internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackState, back: () -> Unit, studio: () -> Unit) {
-    val k = f.kind
-    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(lerp(f.glass,f.text,.075f)),
-        verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).heightIn(min=48.dp).clickable(role=Role.Button,
-            onClickLabel=if(home) "Click Wheel Studio" else "Voltar",onClick=if(home) studio else back)
-            .padding(horizontal=10.dp),Alignment.CenterStart) {
-            val name = if(home) k.brand else title
-            when(k) {
-                WheelKind.LCD,WheelKind.PIXEL -> DotLabel(if(home) name else "< $name",color=f.text)
-                WheelKind.HIFI -> Letter(f,if(home) name else "‹ "+name.uppercase(),size=13,ink=f.signal,strong=true)
-                WheelKind.CLEAR -> Letter(f,if(home) name else "‹ "+name,size=14,ink=f.signal,strong=true)
-                WheelKind.MOD -> Letter(f,if(home) "MOD" else "‹ "+name,size=16,ink=f.signal,strong=true)
-                WheelKind.TERMINAL -> Letter(f,"~/"+name.lowercase(),size=14,ink=f.signal,strong=true)
-                WheelKind.CARBON -> Letter(f,if(home) "$name // NAV" else "‹ "+name.uppercase(),ink=f.signal,strong=true)
-                else -> Letter(f,if(home) name else "‹  $name",size=if(k==WheelKind.MINIMAL) 20 else 15,strong=true)
+internal fun DisplayBar(f: Face, title: String, home: Boolean, state: PlaybackState, back: () -> Unit, now: () -> Unit) {
+    val k=f.kind
+    val name=if(home) k.brand else title
+    val label=when(k) {
+        WheelKind.TERMINAL -> "~/"+name.lowercase()
+        WheelKind.CARBON -> if(home) "$name // NAV" else name.uppercase()
+        WheelKind.HIFI -> name.uppercase()
+        WheelKind.CLEAR -> if(home) "A / "+name else name
+        else -> name
+    }
+    val fill=when(k) {
+        WheelKind.MINIMAL -> f.glass
+        WheelKind.LCD -> f.text
+        WheelKind.PIXEL -> lerp(f.glass,f.accent,.16f)
+        else -> lerp(f.glass,f.text,.084f)
+    }
+    val ink=contrast(fill)
+    val tint=when(k) {
+        WheelKind.CARBON -> if(f.style.accent==0 && f.style.glass==0) Color(0xffff4054) else f.signal
+        WheelKind.LCD, WheelKind.PIXEL, WheelKind.SILVER, WheelKind.MINIMAL -> ink
+        else -> f.signal
+    }
+    val current=state.current
+    val readout=state.remote?.via ?: when {
+        k==WheelKind.HIFI && state.audioLabel!=null -> state.audioLabel
+        current!=null && !home && title!=NOW.title -> current.title
+        current==null && home -> "Fonte"
+        !home -> k.brand
+        else -> ""
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min=29.dp).background(fill),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).heightIn(min=29.dp).clickable(enabled=!home,role=Role.Button,
+                onClickLabel="Voltar",onClick=back).padding(horizontal=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                if(!home) Letter(f,"‹  ",size=16,ink=tint,strong=true)
+                if((k==WheelKind.LCD || k==WheelKind.PIXEL) && f.style.type==0)
+                    DotLabel(label,color=tint,scale=1.55.sp)
+                else Letter(f,label,size=if(k==WheelKind.MINIMAL) 15 else 12,ink=tint,strong=true)
+            }
+            Row(Modifier.widthIn(min=44.dp,max=104.dp).heightIn(min=29.dp)
+                .clickable(role=Role.Button,onClickLabel=if(current!=null && title!=NOW.title) NOW.title else CONNECT.title,
+                    onClick=now).padding(horizontal=7.dp),horizontalArrangement=Arrangement.End,
+                verticalAlignment=Alignment.CenterVertically) {
+                if(current!=null) Letter(f,if(state.playing) "▶ " else "Ⅱ ",size=10,ink=tint)
+                Letter(f,readout,size=11,ink=ink)
             }
         }
-        val readout = state.remote?.via ?: when {
-            k==WheelKind.HIFI && state.audioLabel!=null -> state.audioLabel
-            state.playing -> "▶"
-            home -> ""
-            else -> "Astraly"
-        }
-        Letter(f,readout,Modifier.widthIn(max=100.dp),11,f.quiet)
-        Box(Modifier.size(48.dp).clickable(role=Role.Button,onClickLabel="Click Wheel Studio",onClick=studio),
-            Alignment.Center) { Letter(f,"◉",size=19,ink=f.signal) }
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(f.edge))
     }
 }

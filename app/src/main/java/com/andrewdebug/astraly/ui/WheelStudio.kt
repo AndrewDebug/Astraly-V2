@@ -131,6 +131,9 @@ internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, 
     val controls: @Composable ()->Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Choice("Prévia interativa",listOf("Menu","Player"),if(player) 1 else 0){ player=it==1 }
+            Choice("Menu no display",listOf("Do modelo","Dividido","Largura total"),draft.menuMode){
+                draft=draft.copy(menuMode=it)
+            }
             Swatches("Carcaça",draft.body){ draft=draft.copy(body=it) }
             Swatches("Roda",draft.dial){ draft=draft.copy(dial=it) }
             Swatches("Display",draft.glass){ draft=draft.copy(glass=it) }

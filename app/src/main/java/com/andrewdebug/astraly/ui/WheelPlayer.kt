@@ -20,7 +20,7 @@ import com.andrewdebug.astraly.ui.WheelKind.*
 import com.andrewdebug.astraly.ui.WheelPage.*
 import kotlin.math.*
 
-private fun Modifier.grayAlbum() = drawWithCache {
+internal fun Modifier.grayAlbum() = drawWithCache {
     val paint = Paint().apply { colorFilter=ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
     onDrawWithContent {
         drawContext.canvas.saveLayer(Rect(Offset.Zero,size),paint)
@@ -47,160 +47,157 @@ internal fun WheelPlayer(f: Face,state: PlaybackState,song: Track,model: MusicVi
             .clickable(role=Role.Button,onClickLabel="Opções da faixa"){ go(OPTIONS) }
         Cover(song.cover,if(k==LCD) display.grayAlbum() else display,song.id,RoundedCornerShape(radius.dp))
     }
-    @Composable fun details(size: Int,center: Boolean=false,album: Boolean=true) {
-        Column(Modifier.fillMaxWidth(),horizontalAlignment=if(center) Alignment.CenterHorizontally else Alignment.Start,
-            verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            Letter(f,song.title,title,size,strong=true)
-            Letter(f,song.artist,size=14,ink=f.signal,lines=2,center=center)
-            if(album) song.album?.let { Letter(f,it,size=12,ink=f.quiet) }
+    @Composable fun details(size: Int,album: Boolean=true) {
+        Letter(f,song.title,title,size,strong=true)
+        Letter(f,song.artist,title,13,ink=f.signal)
+        if(album) song.album?.let { Letter(f,it,title,11,ink=f.quiet) }
+    }
+    @Composable fun tag(label: String) {
+        Letter(f,label,Modifier.background(f.accent,RoundedCornerShape(if(k==PRISM) 8.dp else 2.dp))
+            .padding(horizontal=5.dp,vertical=2.dp),10,contrast(f.accent),strong=true)
+    }
+    @Composable fun module(label: String,value: String) {
+        Column(Modifier.fillMaxWidth().background(lerp(f.glass,f.text,.08f),RoundedCornerShape(5.dp))
+            .padding(horizontal=6.dp,vertical=3.dp)) {
+            if(style.density!=2) Letter(f,label,size=10,ink=f.signal)
+            Letter(f,value,title,12,strong=true)
         }
     }
-    @Composable fun clock() = WheelClock(f,state,model,scrub)
-    @Composable fun module(label: String, value: String) {
-        Column(Modifier.fillMaxWidth().background(lerp(f.glass,f.text,.075f),RoundedCornerShape(6.dp)).padding(9.dp)) {
-            Letter(f,label,size=10,ink=f.signal,strong=true)
-            Letter(f,value,title,15,strong=true)
-        }
-    }
+    var meter by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = (maxWidth-24.dp).coerceAtLeast(80.dp)
-        val h = maxHeight
-        val large = minOf(w*.85f,(h-184.dp).coerceAtLeast(126.dp))
-        val compact = minOf(w*.36f,h*.42f).coerceAtLeast(62.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=8.dp),
+        val w=(maxWidth-18.dp).coerceAtLeast(55.dp)
+        val h=maxHeight
+        val small=h<157.dp
+        val edge=minOf(w*.398f,(h-78.dp).coerceAtLeast(53.dp))
+        val lead=when(k) {
+            PRISM, MINIMAL -> minOf(w*.47f,(h-41.dp).coerceAtLeast(73.dp))
+            else -> edge
+        }
+        val gap=if(small) 6.dp else 11.dp
+        val integrated=k==PRISM || k==MINIMAL || k==MOD && style.layout==1
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=9.dp,vertical=4.dp),
             horizontalAlignment=Alignment.CenterHorizontally,
-            verticalArrangement=Arrangement.spacedBy(9.dp,Alignment.CenterVertically)) {
+            verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
             when(k) {
-                SILVER -> {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        cover(minOf(w*.44f,h*.5f),6)
-                        Column(Modifier.weight(1f)) {
-                            Letter(f,status,size=11,ink=f.quiet)
-                            details(18)
+                SILVER -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
+                    cover(edge,5,Modifier.border(1.dp,f.edge,RoundedCornerShape(5.dp)))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                        if(!small) Letter(f,status,size=10,ink=f.quiet)
+                        details(if(small) 14 else 16)
+                    }
+                }
+                CARBON -> Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            tag(status.uppercase())
+                            details(14,!small)
                         }
+                        cover(edge,1)
                     }
-                    clock()
                 }
-                CARBON -> {
-                    Row(Modifier.fillMaxWidth().background(f.accent).padding(7.dp)) {
-                        Letter(f,status.uppercase(),size=12,ink=contrast(f.accent),strong=true)
+                LCD -> Row(Modifier.fillMaxWidth().border(1.dp,f.quiet).padding(5.dp),
+                    horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
+                    if(style.lcdCover && w>195.dp) cover(minOf(w*.245f,edge),0)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                        if(style.type==0) DotLabel(song.title,color=f.text,scale=1.85.sp)
+                        else Letter(f,song.title,title,14,strong=true)
+                        Letter(f,song.artist,title,12,strong=true)
+                        song.album?.let { Letter(f,it,title,11) }
                     }
-                    cover(minOf(w*.68f,(h-209.dp).coerceAtLeast(108.dp)),0)
-                    details(17)
-                    clock()
                 }
-                LCD -> {
-                    DotLabel(status.uppercase(),color=f.text,scale=2.5.sp)
-                    Row(Modifier.fillMaxWidth().border(1.dp,f.quiet).padding(9.dp),
-                        horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(style.lcdCover && w>210.dp) cover(w*.28f,0)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                            DotLabel(song.title,color=f.text,scale=2.4.sp)
-                            Letter(f,song.artist,size=14,strong=true,lines=2)
-                            song.album?.let { Letter(f,it,size=12) }
-                        }
+                PRISM -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
+                    cover(lead,14,Modifier.border(1.dp,f.accent.copy(.45f),RoundedCornerShape(14.dp)))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        if(!small) tag(status)
+                        details(16,!small)
+                        WheelClock(f,state,model,scrub,true)
                     }
-                    clock()
                 }
-                PRISM -> {
-                    cover(large,22,Modifier.border(1.dp,f.accent.copy(.5f),RoundedCornerShape(22.dp)))
-                    details(20,true,false)
-                    Letter(f,status+"  ·  "+(song.album ?: "Astraly"),size=11,ink=f.quiet)
-                    clock()
-                }
-                CLEAR -> {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        cover(w*.4f,10)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            module("FONTE",state.remote?.label ?: "Astraly")
-                            module("ESTADO",status)
-                        }
+                CLEAR -> Row(Modifier.fillMaxWidth().border(1.dp,f.edge,RoundedCornerShape(9.dp)).padding(5.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    cover(minOf(w*.29f,edge),6)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Letter(f,song.title,title,14,strong=true)
+                        Letter(f,song.artist,title,12,ink=f.signal)
+                        if(!small) module("ÁLBUM",song.album ?: "—")
                     }
-                    Box(Modifier.border(1.dp,f.edge,RoundedCornerShape(8.dp)).padding(9.dp)) { details(17) }
-                    clock()
                 }
                 HIFI -> {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        cover(minOf(72.dp,w*.25f),1)
+                    if(!state.external && model!=null && meter) RackMeter(model,state) { go(LAB) }
+                    else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Box(Modifier.width(3.dp).height(edge*.85f).background(f.signal))
                         Column(Modifier.weight(1f)) {
                             Letter(f,status.uppercase(),size=10,ink=f.signal)
-                            details(16,album=false)
+                            details(14,false)
+                            technical?.let { Letter(f,it,title,10,ink=f.quiet) }
                         }
+                        cover(minOf(edge,w*.27f),1)
                     }
-                    technical?.let { Letter(f,it,size=11,ink=f.signal,lines=2) }
-                    if(model!=null && !state.external) RackMeter(model,state) { go(LAB) }
-                    clock()
                 }
-                TERMINAL -> {
-                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        Letter(f,"["+status+"]",ink=f.signal,strong=true)
-                        listOf("faixa" to song.title,"artista" to song.artist,"álbum" to song.album,
-                            "fonte" to (state.remote?.label ?: "Astraly")).forEach { (name,value) ->
-                            if(!value.isNullOrBlank()) Row {
-                                Letter(f,name.padEnd(8),size=13,ink=f.quiet)
-                                Letter(f,value,Modifier.weight(1f),13,lines=3)
-                            }
+                TERMINAL -> Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    listOf("faixa" to song.title,"artista" to song.artist,"álbum" to song.album,
+                        "fonte" to (state.remote?.label ?: "Astraly")).forEach { (name,value) ->
+                        if(!value.isNullOrBlank()) Row {
+                            Letter(f,name.padEnd(8),size=12,ink=f.signal)
+                            Box(Modifier.weight(1f)) { Letter(f,value,title,12) }
                         }
                     }
-                    clock()
                 }
-                PIXEL -> {
-                    DotLabel(status,color=f.signal,scale=2.sp)
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        cover(compact,0,Modifier.border(2.dp,f.signal).padding(5.dp))
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            DotLabel(song.title,color=f.text,scale=2.sp)
-                            Letter(f,song.artist,ink=f.signal,lines=2)
-                            song.album?.let { Letter(f,it,size=12) }
-                        }
+                PIXEL -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    cover(minOf(edge,w*.3f),0,Modifier.border(2.dp,f.signal).padding(4.dp))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        if(style.type==0) DotLabel(song.title,color=f.signal,scale=1.85.sp)
+                        else Letter(f,song.title,title,14,ink=f.signal,strong=true)
+                        Letter(f,song.artist,title,13,strong=true)
+                        song.album?.let { Letter(f,it,title,11) }
                     }
-                    clock()
                 }
                 MOD -> {
-                    when(style.layout) {
-                        0 -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                            cover(compact,7)
-                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                module("FAIXA",song.title)
-                                module("ARTISTA",song.artist)
-                            }
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
+                        if(style.layout==0) cover(edge,7)
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            module("FAIXA",song.title)
+                            if(style.layout!=2) module("ARTISTA",song.artist)
+                            if(style.layout==1) WheelClock(f,state,model,scrub,true)
                         }
-                        1 -> { cover(large,12); details(18,true,style.density!=2) }
-                        else -> { module("FAIXA",song.title); module("ARTISTA",song.artist) }
+                        if(style.layout==1) cover(minOf(w*.43f,h*.7f),8)
+                        if(style.layout==2) Box(Modifier.weight(1f)) { module("ARTISTA",song.artist) }
                     }
                     if(style.density==0) song.album?.let { module("ÁLBUM",it) }
-                    if(style.technical && technical!=null) module("ÁUDIO",technical)
-                    clock()
+                    if(style.technical && technical!=null) Letter(f,technical,title,11,ink=f.signal)
                 }
-                MINIMAL -> {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        Letter(f,status,size=12)
-                        Letter(f,"—",size=12)
+                MINIMAL -> Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)) {
+                    Column(Modifier.weight(1f)) {
+                        Letter(f,song.title,size=if(small) 17 else 21,strong=true,lines=2)
+                        Letter(f,song.artist,title,12,ink=f.quiet)
+                        WheelClock(f,state,model,scrub,true)
                     }
-                    cover(minOf(w,large*1.05f),0)
-                    Letter(f,song.title,Modifier.fillMaxWidth(),25,strong=true,lines=2)
-                    Letter(f,song.artist,Modifier.fillMaxWidth(),15,ink=f.quiet)
-                    clock()
+                    cover(lead,0)
                 }
             }
+            if(!integrated) WheelClock(f,state,model,scrub)
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(f.edge))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement=Arrangement.spacedBy(15.dp,Alignment.CenterHorizontally)) {
-                val extra = when(k) { HIFI -> LAB; MOD -> shortcuts[style.shortcut]; else -> QUEUE }
+                horizontalArrangement=Arrangement.spacedBy(10.dp,Alignment.CenterHorizontally)) {
+                val extra=when(k) { HIFI -> LAB; MOD -> shortcuts[style.shortcut]; else -> QUEUE }
                 listOf(OPTIONS,VERSES,extra).forEach { dest ->
-                    val label = when(dest) { OPTIONS -> "Opções"; VERSES -> "Letras"; QUEUE -> "Fila"; else -> dest.title }
-                    Box(Modifier.heightIn(min=48.dp).widthIn(min=48.dp).clickable(role=Role.Button){ go(dest) },Alignment.Center) {
-                        Letter(f,label,size=13,ink=f.signal,strong=true)
+                    val label=when(dest) { OPTIONS -> "Opções"; VERSES -> "Letras"; QUEUE -> "Fila"; else -> dest.title }
+                    Box(Modifier.heightIn(min=30.dp).widthIn(min=48.dp).clickable(role=Role.Button){ go(dest) },Alignment.Center) {
+                        Letter(f,label,size=12,ink=f.signal,strong=true)
                     }
                 }
+                if(k==HIFI && !state.external && model!=null)
+                    Box(Modifier.heightIn(min=30.dp).clickable(role=Role.Button){ meter=!meter },Alignment.Center) {
+                        Letter(f,if(meter) "Faixa" else "Medidor",size=12,ink=f.signal,strong=true)
+                    }
             }
         }
     }
 }
 
 @Composable
-private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub: Scrub) {
+private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub: Scrub,inlineClock: Boolean=false) {
     val player = model?.playback
     val clock = if(player!=null) player.position.collectAsStateWithLifecycle(player.positionMs).value else 0L
     val length = state.duration
@@ -240,8 +237,9 @@ private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub
             } finally { scrub.pending=null }
         }
     }
-    Column(Modifier.fillMaxWidth().then(touch).heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
-        Canvas(Modifier.fillMaxWidth().height(13.dp)) {
+    Column(Modifier.fillMaxWidth().then(touch).heightIn(min=38.dp),verticalArrangement=Arrangement.Center) {
+        if(inlineClock && scrub.adjusting) Letter(f,"Progresso",size=10,ink=f.signal)
+        Canvas(Modifier.fillMaxWidth().height(10.dp)) {
             val blocks = when(k) { LCD -> 28; PIXEL -> 20; TERMINAL -> 34; HIFI -> 48; else -> 1 }
             val step = size.width/blocks
             if(blocks>1) for(i in 0 until blocks) {
@@ -255,7 +253,7 @@ private fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scrub
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Letter(f,if(known || preview!=null) time(ms) else "–:––",size=12,strong=true)
-            if(enabled) Letter(f,if(scrub.adjusting) "◎ Progresso" else "◎ Volume",size=11,ink=f.signal)
+            if(enabled && !inlineClock) Letter(f,if(scrub.adjusting) "◎ Progresso" else "◎ Volume",size=11,ink=f.signal)
             Letter(f,if(length>0) time(length) else "–:––",size=12)
         }
     }

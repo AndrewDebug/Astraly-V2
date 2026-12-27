@@ -38,8 +38,13 @@ internal fun directoryOptions(p: WheelPage, f: Face, state: PlaybackState, go: (
 }
 
 @Composable
-internal fun Directory(p: WheelPage,state: PlaybackState,routes: WheelNav) {
-    WheelList(directoryOptions(p,checkNotNull(LocalDisplay.current).face,state,routes::go),true)
+internal fun Directory(p: WheelPage,state: PlaybackState,routes: WheelNav,model: MusicViewModel) {
+    val library by model.library.collectAsStateWithLifecycle()
+    val context = remember(library) {
+        (library.history.asSequence()+library.favorites.asSequence()+library.downloads.asSequence())
+            .distinctBy { it.albumId ?: it.cover ?: it.id }.take(4).toList()
+    }
+    WheelList(directoryOptions(p,checkNotNull(LocalDisplay.current).face,state,routes::go),true,context=context)
 }
 
 @Composable
@@ -144,9 +149,9 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
             }
             ALBUMS -> {
                 albums.forEach { album -> add(Option(album.title,"Offline · "+trackCount(album.tracks.size),11,
-                    album.tracks.firstOrNull()?.cover){ selectRecord(album.id); routes.go(OFFLINE) }) }
+                    album.tracks.firstOrNull()?.cover,album.tracks.firstOrNull()){ selectRecord(album.id); routes.go(OFFLINE) }) }
                 entries.forEach { song -> song.albumRoute(null)?.let { route ->
-                    add(Option(song.album.orEmpty(),song.artist,11,song.cover){ routes.detail(route) })
+                    add(Option(song.album.orEmpty(),song.artist,11,song.cover,song){ routes.detail(route) })
                 } }
             }
             ARTISTS -> entries.forEach { song -> add(Option(song.artist,symbol=12,art=song.cover){ routes.detail(song.artistRoute()) }) }
@@ -213,14 +218,14 @@ internal fun WheelSearch(model: MusicViewModel) {
                         field()
                     }
                 })
-            Box(Modifier.size(48.dp).clickable(role=Role.Button,onClickLabel="Buscar",onClick=::submit),Alignment.Center) {
+            Box(Modifier.size(width=48.dp,height=36.dp).clickable(role=Role.Button,onClickLabel="Buscar",onClick=::submit),Alignment.Center) {
                 Letter(f,"→",size=21)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             Category.entries.forEach { cat ->
                 val on = state.category==cat
-                Box(Modifier.heightIn(min=48.dp).background(if(on) f.accent else f.glass)
+                Box(Modifier.heightIn(min=33.dp).background(if(on) f.accent else f.glass)
                     .clickable(role=Role.Tab){ focus.clearFocus(); model.submit(category=cat) }.padding(horizontal=10.dp),
                     Alignment.Center) { Letter(f,cat.label,size=12,ink=if(on) contrast(f.accent) else f.text) }
             }
@@ -271,7 +276,7 @@ internal fun WheelCatalog(model: MusicViewModel,route: CatalogRoute,page: Catalo
             val related = section.kind==SectionKind.RELATED
             if(section.cards.isNotEmpty()) add(Option(section.kind.title,enabled=false){})
             section.cards.forEach { card ->
-                add(Option(card.name,card.year,if(related) 12 else 11,card.cover) {
+                add(Option(card.name,if(related) card.year else listOfNotNull(page.name,card.year).joinToString(" · "),if(related) 12 else 11,card.cover) {
                     open(CatalogRoute(card.id,card.name,!related,card.cover,page.name.takeUnless { related },
                         page.artists.firstOrNull()?.id.takeUnless { related }))
                 })
