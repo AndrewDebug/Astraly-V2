@@ -60,7 +60,7 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
     if(action) m=m.heightIn(min=44.dp).clickable(enabled=active,role=Role.Button) { session.dispatch(n) }
     Box(m.padding(n.padding.dp),contentAlignment=anchor) {
         val spacing=Arrangement.spacedBy(n.gap.dp)
-        if(session.preview && n.type in setOf("queue","favorites","visualizer","lyrics","progress")) {
+        if(session.preview && n.type in setOf("queue","favorites","visualizer","lyrics","progress","coverFlow")) {
             Letter(session.face,n.type,ink=ink)
         } else when(n.type) {
             "column" -> Column(verticalArrangement=spacing,horizontalAlignment=when(n.align) {
@@ -127,6 +127,7 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
                 key(song.id) { ClassicClock(room,ink,ink,true,session.state.duration,null) }
             } ?: Letter(session.face,"Sem reprodução")
             "visualizer" -> RackMeter(session.model,session.state) { session.routes.go(WheelPage.LAB) }
+            "coverFlow" -> CoverFlowBrowser(session.model,embedded=true,back=session.back)
             "queue" -> WheelQueue(session.model,session.routes,session.state)
             "favorites" -> WheelLibrary(session.model,session.routes,WheelPage.LIKES,"","",{},{})
         }

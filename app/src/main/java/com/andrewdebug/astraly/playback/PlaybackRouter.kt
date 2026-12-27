@@ -23,7 +23,15 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
             native.state.collect { if (!external) visual.value = it }
         }
         scope.launch {
-            connect.remote.collect { visual.value = it ?: native.state.value }
+            combine(connect.remote,connect.order.view) { original, managed ->
+                val remote=original?.remote
+                val plan=managed.plan
+                if(original==null || remote==null || plan==null || !managed.active || plan.source!=remote.packageName)
+                    original ?: native.state.value
+                else original.copy(hasNext=plan.step(1)!=null,shuffle=plan.shuffle,repeat=plan.repeat,
+                    remote=remote.copy(actions=remote.actions.copy(previous=plan.step(-1)!=null,
+                        next=plan.step(1)!=null,shuffle=true,repeat=true)))
+            }.collect { visual.value=it }
         }
     }
 
@@ -77,8 +85,18 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
         else if (!track.id.startsWith("connect:")) native.playNow(track)
     }
     fun playAll(tracks: List<Track>, start: Int = 0) {
-        if (external) tracks.getOrNull(start)?.let(::playNow)
+        if (external) {
+            if(state.value.remote?.packageName!=connect.status.value.selected) return
+            if(tracks.size>1) connect.playlist(tracks,start)
+            else tracks.getOrNull(start)?.let(::playNow)
+        }
         else if (tracks.none { it.id.startsWith("connect:") }) native.playAll(tracks,start)
+    }
+    internal fun appendAlbum(tracks: List<Track>) {
+        if(external) {
+            val pkg=connect.status.value.selected ?: return
+            if(state.value.remote?.packageName==pkg) connect.order.append(pkg,tracks)
+        } else tracks.forEach { enqueue(it) }
     }
     fun enqueue(track: Track, next: Boolean = false) {
         if (!track.id.startsWith("connect:") && nativeOnly()) native.enqueue(track,next)

@@ -52,6 +52,8 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
 
 @Composable
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
+    var flow by rememberSaveable { mutableStateOf(false) }
+    if(flow) return CoverFlowBrowser(model) { flow=false }
     val active = LocalIdentity.current
     val activeId = model.interfaceId
     val imported = activeId.startsWith("pack:")
@@ -97,6 +99,9 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
                         }
                     }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    OutlinedButton({ flow=true },Modifier.fillMaxWidth()) { Text("Cover Flow · Explorar e personalizar") }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) { UiGallery(model) }
                 WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->

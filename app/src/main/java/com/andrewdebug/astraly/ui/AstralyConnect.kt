@@ -116,6 +116,8 @@ private fun SourceRow(label: String, subtitle: String, selected: Boolean, choose
 @Composable
 private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: PlaybackState) {
     val direct by player.connect.direct.report.collectAsStateWithLifecycle()
+    val managed by player.connect.order.view.collectAsStateWithLifecycle()
+    val actual by player.connect.remote.collectAsStateWithLifecycle()
     val clock by player.connect.clock.collectAsStateWithLifecycle()
     val estimated by produceState(clock.estimate(),clock) {
         value=clock.estimate()
@@ -126,9 +128,13 @@ private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: 
     }
     fun yes(value: Boolean) = if (value) "sim" else "não"
     fun ms(value: Long?) = value?.let { "$it ms" } ?: "—"
-    val session = state.remote
+    val session = actual?.remote
     val track = state.current
     val report = buildList {
+        managed.plan?.let { p ->
+            add("Sequência Astraly · ${managed.phase.label} · ${p.cursor+1}/${p.order.size}")
+            add("Próxima · "+(managed.next?.title ?: "—"))
+        }
         add("Permissão concedida · ${yes(status.granted)}")
         add("Serviço conectado · ${yes(status.listener)}")
         add("Fonte · ${status.label} · ${status.reason}")
@@ -167,6 +173,9 @@ private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: 
     if (session == null) return
     if (direct.requested != null) {
         Text(listOf("Pedido · ${direct.requested}", "Confirmado · ${direct.confirmed ?: "—"}",
+            "Versão · ${direct.version ?: "—"} · Álbum · ${direct.album ?: "—"}",
+            "Candidato · ${direct.candidate ?: "—"}",
+            "Evidência · ${direct.evidence?.label ?: "—"} · ${direct.identifiers.orEmpty()}",
             "Método · ${direct.method ?: "—"}", "Identificação · ${direct.origin ?: "—"}",
             "Resposta · ${ms(direct.elapsed)}", "Alternativa · ${direct.fallback ?: "—"}",
             direct.reason.orEmpty()).joinToString("\n"),style=MaterialTheme.typography.bodySmall)
@@ -204,6 +213,7 @@ internal fun ExternalAudioNotice(state: PlaybackState, close: () -> Unit) {
 
 @Composable
 internal fun ExternalQueue(player: PlaybackRouter, state: PlaybackState, session: RemoteSession) {
+    val managed by player.connect.order.view.collectAsStateWithLifecycle()
     val queue = session.queue.orEmpty()
     val ids = remember(queue) { queue.groupingBy { it.id }.eachCount() }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=18.dp,end=18.dp,bottom=LocalBottomSpace.current+24.dp)) {
@@ -217,6 +227,23 @@ internal fun ExternalQueue(player: PlaybackRouter, state: PlaybackState, session
                 }
             }
             if (queue.isEmpty()) Text("A fila não foi disponibilizada por ${session.label}.",style=MaterialTheme.typography.bodyMedium)
+        }
+        managed.plan?.takeIf { it.source==session.packageName }?.let { p ->
+            item {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Sequência Astraly · "+managed.phase.label,Modifier.weight(1f))
+                    TextButton({ player.connect.order.clear() }) { Text("Encerrar") }
+                }
+            }
+            items(p.order.size) { i ->
+                val track=p.tracks[p.order[i]]
+                Row(Modifier.fillMaxWidth().clickable { player.connect.order.select(i) }.heightIn(min=54.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text(if(i==p.cursor) "●  " else "${i+1}  ",color=MaterialTheme.colorScheme.primary)
+                    SongLabel(track.title,track.artist,Modifier.weight(1f))
+                }
+            }
+            item { Text("Fila de "+session.label,style=MaterialTheme.typography.titleMedium) }
         }
         items(queue) { entry ->
             val current = entry.id == session.activeItem
@@ -255,7 +282,7 @@ internal fun ConnectNotice(player: PlaybackRouter) {
         } else {
             Column(Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Sem confirmação de ${source.label}",Modifier.weight(1f),
+                    Text(if(result.alternative) "Outra versão em "+source.label else "Sem confirmação de ${source.label}",Modifier.weight(1f),
                         style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                     TextButton({ expanded = !expanded }) { Text(if (expanded) "Recolher" else "Opções") }
                     IconButton({ bridge.direct.dismiss(id) }) { Icon(Icons.Rounded.Close,"Dispensar") }
@@ -263,6 +290,17 @@ internal fun ConnectNotice(player: PlaybackRouter) {
                 if (expanded) {
                     Text(result.requested.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis,
                         style=MaterialTheme.typography.labelMedium)
+                    result.album?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
+                    if(result.alternative) {
+                        Text("Em reprodução · "+result.candidate.orEmpty())
+                        fun accept(save: Boolean) {
+                            bridge.direct.accept(id,save)?.let { bridge.order.substitute(it) }
+                        }
+                        TextButton({ accept(false) }) { Text("Aceitar esta versão agora") }
+                        if(bridge.direct.canRemember) TextButton({ accept(true) }) {
+                            Text("Usar esta versão e lembrar a escolha")
+                        }
+                    }
                     val action = result.fallback
                     if (action != null) TextButton({ bridge.openFallback(id) }) { Text(action) }
                     else Text("Escolha a música no aplicativo.",style=MaterialTheme.typography.bodySmall)

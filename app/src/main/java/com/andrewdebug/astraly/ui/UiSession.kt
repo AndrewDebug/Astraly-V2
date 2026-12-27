@@ -186,8 +186,9 @@ internal fun UiHome(doc: UiDocument, model: MusicViewModel, state: PlaybackState
         else routes.go(GALLERY)
     }
     BackHandler(stack.size>1) { back() }
+    val screen=LocalDisplay.current
     val wheel=DialActions(actions.owner to page,actions.enabled,
-        { if(it==DialKey.MENU) back() else actions.click(it) },
+        { if(it==DialKey.MENU) screen?.let { s -> s.selector.backs[s.owner] }?.invoke() ?: back() else actions.click(it) },
         { stack=arrayListOf(start) },actions.rotate,actions.finish,actions.accelerating)
     val session=UiSession(doc,model,state,routes,face,wheel,volume,::back,{ next ->
         val index=stack.indexOf(next)

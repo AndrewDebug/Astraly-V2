@@ -100,14 +100,16 @@ internal object CatalogMetadata {
         if (!MusicCatalog.videoId.matches(id)) return null
         val metadata = cols.drop(1).flatMap { it.runs("text") } + tile?.runs("subtitle").orEmpty()
         val artist = metadata.firstNotNullOfOrNull { it.credit() } ?: defaultArtist
-        val release = metadata.mapNotNull { it.browseId() }.firstOrNull { it.startsWith("MPRE") } ?: albumId
+        val albumCredit = metadata.firstOrNull { it.browseId()?.startsWith("MPRE") == true }
+        val release = albumCredit?.browseId() ?: albumId
         val clock = row?.entries("fixedColumns")?.firstOrNull()
             ?.child("musicResponsiveListItemFixedColumnRenderer")?.label("text")
             ?: metadata.lastOrNull()?.value("text")
         val duration = clock?.takeIf { it.matches(Regex("""\d{1,3}(:\d{2}){1,2}""")) }
             ?.split(':')?.fold(0L) { total, part -> total * 60 + part.toLong() }?.times(1000) ?: 0L
         return Track(id, title.label(if (tile == null) "text" else "title") ?: return null,
-            artist?.name.orEmpty(), row?.image() ?: tile?.image() ?: cover, duration, artist?.id, release)
+            artist?.name.orEmpty(), row?.image() ?: tile?.image() ?: cover, duration, artist?.id, release,
+            albumCredit?.value("text")?.takeIf { it.isNotBlank() })
     }
 
     private fun JSONObject.page(): BrowsePage? = value("browseId")?.let { BrowsePage(it, value("params")) }

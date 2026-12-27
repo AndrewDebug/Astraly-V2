@@ -33,6 +33,7 @@ internal data class Option(
 
 internal class WheelSelection(val turn: (Int) -> Boolean, val confirm: () -> Unit)
 internal class Selector {
+    val backs = mutableMapOf<Any,()->Unit>()
     private val pages = mutableMapOf<Any, WheelSelection>()
     fun attach(owner: Any, item: WheelSelection) { pages[owner] = item }
     fun detach(owner: Any, item: WheelSelection) { pages.remove(owner, item) }

@@ -61,6 +61,8 @@ internal fun CatalogScreen(model: MusicViewModel, route: CatalogRoute, back: () 
 
 @Composable
 private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () -> Unit, requested: String? = null) {
+    var flow by remember(route) { mutableStateOf(false) }
+    if(flow) return CoverFlowBrowser(model,route) { flow=false }
     val repo = model.metadata
     val playback by model.playback.state.collectAsStateWithLifecycle()
     var radio by remember(route.id) { mutableStateOf<RadioSeed?>(null) }
@@ -191,6 +193,7 @@ private fun CatalogContent(model: MusicViewModel, route: CatalogRoute, back: () 
         item("header") {
             if (classic) ClassicRecord(route, page, tracks)
             else CatalogHeader(route, page, tracks, complete, back)
+            if(!route.album && page!=null) TextButton({ flow=true }) { Text("Cover Flow · Discografia") }
             if (requested != null || playback.external) {
                 val variant = if (route.album && requested != null && requested.editionTag() != (page?.name ?: route.name).editionTag())
                     " · edição convencional" else ""

@@ -39,6 +39,8 @@ internal fun List<Track>.sortedByOrder(order: LibraryOrder) = when (order) {
 
 @Composable
 fun LibraryScreen(model: MusicViewModel, favoritesBack: (() -> Unit)? = null) {
+    var flow by rememberSaveable { mutableStateOf(false) }
+    if(flow) return CoverFlowBrowser(model) { flow=false }
     val library by model.library.collectAsStateWithLifecycle()
     val albums by model.albums.collectAsStateWithLifecycle()
     val transfers by model.transfers.collectAsStateWithLifecycle()
@@ -102,7 +104,7 @@ fun LibraryScreen(model: MusicViewModel, favoritesBack: (() -> Unit)? = null) {
             val picture: (@Composable (Modifier) -> Unit)? = if (song != null) ({ mod -> Cover(song, mod) }) else null
             Destination(tabs[i], icons[i], info[i], picture) { tab = i; browsing = true }
         }
-        DestinationIndex("Biblioteca", sections, directory)
+        DestinationIndex("Biblioteca", listOf(Destination("Cover Flow",Icons.Rounded.Album,"Explorar capas") { flow=true })+sections, directory)
         return
     }
     val revision by model.historyRevision.collectAsStateWithLifecycle()
@@ -141,6 +143,7 @@ fun LibraryScreen(model: MusicViewModel, favoritesBack: (() -> Unit)? = null) {
     Column(Modifier.fillMaxSize()) {
         val header: @Composable () -> Unit = {
             val actions: @Composable () -> Unit = {
+                IconButton({ flow=true }) { IdentityIcon(Icons.Rounded.Album,"Cover Flow") }
                 IconButton({ searching = !searching; filter = "" }) {
                     IdentityIcon(if (searching) Icons.Default.Close else Icons.Default.Search, "Busca local")
                 }

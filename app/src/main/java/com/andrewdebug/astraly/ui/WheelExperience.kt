@@ -28,21 +28,27 @@ internal enum class WheelPage(val title: String, val icon: Int = 1) {
     CONNECT("Astraly Connect",7), SETTINGS("Ajustes",8), SONGS("Todas as músicas"), ARTISTS("Artistas",12),
     ALBUMS("Álbuns",11), MIXES("Playlists",4), LIKES("Favoritos",9), HISTORY("Histórico",10),
     MIX("Playlist"), OFFLINE("Álbum"), EDIT("Organizar playlist"), MANAGE("Organizar fila"),
-    OPTIONS("Opções da faixa"), COLLECTION("Click Wheel Collection"), GALLERY("Interfaces"), PREFERENCES("Preferências"),
+    FLOW("Cover Flow",11), OPTIONS("Opções da faixa"), COLLECTION("Click Wheel Collection"), GALLERY("Interfaces"), PREFERENCES("Preferências"),
     STATS("Estatísticas"), ABOUT("Sobre"), LOOK("Aparência"), STUDIO("Click Wheel Studio",8)
 }
 
-internal val mainMenu = listOf(NOW,MUSIC,SEARCH,FILES,QUEUE,VERSES,LAB,CONNECT,SETTINGS)
+internal val mainMenu = listOf(NOW,MUSIC,FLOW,SEARCH,FILES,QUEUE,VERSES,LAB,CONNECT,SETTINGS)
 internal val musicMenu = listOf(SONGS,ARTISTS,ALBUMS,MIXES,LIKES,HISTORY)
 internal val shortcuts = listOf(LIKES,QUEUE,LAB,SEARCH)
 
 internal class WheelNav(val nav: NavHostController, val kind: WheelKind, val clear: () -> Unit) {
+    var artist by mutableStateOf<CatalogRoute?>(null)
     var studio by mutableStateOf<WheelKind?>(null)
     var connect by mutableStateOf(false)
     var audio by mutableStateOf(false)
+    fun explore(value: CatalogRoute?) {
+        artist=value
+        nav.navigate(FLOW.name) { launchSingleTop=true }
+    }
     fun go(page: WheelPage) {
         clear()
         when(page) {
+            FLOW -> explore(null)
             HOME -> nav.popBackStack(HOME.name,false)
             STUDIO -> studio=kind
             CONNECT -> connect=true
@@ -92,7 +98,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: U
         surfaceContainer=lerp(f.glass,f.text,.067f),surfaceContainerHigh=lerp(f.glass,f.text,.11f),
         onSurfaceVariant=f.quiet,outlineVariant=f.edge) }
     ImmersiveSystemBars(false,kind==WheelKind.SILVER && !f.graphite)
-    CompositionLocalProvider(LocalDiscDesk provides desk, LocalCatalog provides routes::detail,
+    CompositionLocalProvider(LocalWheelRoutes provides routes, LocalDiscDesk provides desk, LocalCatalog provides routes::detail,
         LocalVersions provides { query -> model.submit(query,Category.ALL); routes.go(SEARCH) },
         LocalPlayingTrack provides song?.id?.takeIf { state.advancing },
         LocalAppearance provides look,LocalGlass provides look.glass,
@@ -139,9 +145,13 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
         return nav.currentBackStackEntry == entry && live.current?.id == owner.track &&
             live.remote?.packageName == owner.provider && live.remote?.identity == owner.token
     }
+    fun back() {
+        val handler=entry?.let { selector.backs[it.id] }
+        if(handler!=null) handler() else routes.back()
+    }
     val now = page==NOW && song!=null
     var volumeOverride by remember(entry) { mutableStateOf(false) }
-    val volumePage = now || page==VERSES || page==LAB || volumeOverride
+    val volumePage = now || volumeOverride
     val actions = DialActions(owner, { button ->
         when(button) {
             DialKey.CENTER -> true
@@ -152,7 +162,7 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
         }
     }, { button ->
         if(active()) when(button) {
-            DialKey.MENU -> if(scrub.adjusting) scrub.switch() else routes.back()
+            DialKey.MENU -> if(scrub.adjusting) scrub.switch() else back()
             DialKey.PLAY -> player.toggle()
             DialKey.NEXT -> player.next()
             DialKey.PREVIOUS -> player.previous()
@@ -189,10 +199,10 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
             if(document!=null) UiToolbar(document,model,routes,f)
-            if(document==null || page!=HOME) DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,{ routes.back() },
+            if(document==null || page!=HOME) DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,::back,
                 { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) },
                 mode=when { scrub.adjusting -> "SEEK"; volumePage -> "VOL"; else -> "NAV" },
-                toggle=if(now || page==LAB || page==VERSES || volume?.isVolumeFixed!=false) null
+                toggle=if(now || volume?.isVolumeFixed!=false) null
                     else ({ volumeOverride=!volumeOverride }))
             NavHost(nav,HOME.name,Modifier.weight(1f),
                 enterTransition={ when(f.kind) {
@@ -214,13 +224,14 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                                 NOW -> if(song==null) WheelList(listOf(Option("Buscar música",symbol=2){ routes.go(SEARCH) },
                                     Option("Astraly Connect",symbol=7){ routes.go(CONNECT) })) else
                                     WheelPlayer(f,state,song,model,scrub,routes::go)
+                                FLOW -> CoverFlowBrowser(model,routes.artist,back=routes::back)
                                 SEARCH -> WheelSearch(model)
                                 QUEUE -> WheelQueue(model,routes,state)
-                                MANAGE -> QueueScreen(model,state)
+                                MANAGE -> WheelManageQueue(model,state.upcoming)
                                 SETTINGS,OPTIONS -> WheelSettings(model,p,routes,state)
-                                VERSES -> if(song!=null) LyricsScreen(model,state,song,artwork,routes::back)
+                                VERSES -> if(song!=null) key(song.id) { WheelVerses(model,state,song) }
                                     else WheelList(listOf(Option("Escolher música") { routes.go(MUSIC) }))
-                                LAB -> if(song!=null && !state.external) AudioLab(model,state,song,artwork,routes::back)
+                                LAB -> if(song!=null && !state.external) WheelLab(model,state,song,artwork)
                                     else WheelList(listOf(Option("Audio Lab requer reprodução nativa","Selecionar fonte",7){ routes.go(CONNECT) }))
                                 COLLECTION -> WheelList(buildList {
                                     WheelKind.entries.forEach { design ->
@@ -231,12 +242,19 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                                     }
                                     add(Option("Todas as interfaces",symbol=8) { routes.go(GALLERY) })
                                 })
-                                GALLERY -> InterfaceGallery(model,routes::back)
-                                PREFERENCES -> SettingsScreen(model,{ routes.go(GALLERY) },{ routes.go(ABOUT) },
-                                    { routes.go(STATS) },{ routes.go(LOOK) })
-                                STATS -> StatisticsScreen(model,false,routes::back)
-                                ABOUT -> AboutScreen(routes::back)
-                                LOOK -> AppearanceScreen(model,routes::back)
+                                GALLERY,PREFERENCES,STATS,ABOUT,LOOK -> WheelDialog(routes::back) {
+                                    when(p) {
+                                        GALLERY -> InterfaceGallery(model,routes::back)
+                                        PREFERENCES -> Column {
+                                            ReturnStrip(p.title,routes::back)
+                                            SettingsScreen(model,{ routes.go(GALLERY) },{ routes.go(ABOUT) },
+                                                { routes.go(STATS) },{ routes.go(LOOK) })
+                                        }
+                                        STATS -> StatisticsScreen(model,false,routes::back)
+                                        ABOUT -> AboutScreen(routes::back)
+                                        else -> AppearanceScreen(model,routes::back)
+                                    }
+                                }
                                 else -> WheelLibrary(model,routes,p,mix,record,{ mix=it },{ record=it })
                             }
                         }

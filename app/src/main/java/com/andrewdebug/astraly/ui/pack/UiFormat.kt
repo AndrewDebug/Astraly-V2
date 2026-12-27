@@ -51,9 +51,9 @@ internal object UiFormat {
     private val png = Regex("assets/[a-z][a-z0-9_-]{0,47}\\.png")
     private val hex = Regex("#[0-9a-fA-F]{6}")
     private val documents = setOf("manifest.json","layout.json","navigation.json","theme.json","animations.json")
-    private val features = setOf("wheel","lyrics","visualizer","library","connect")
+    private val features = setOf("wheel","lyrics","visualizer","library","connect","coverFlow")
     private val routes = setOf("NOW","MUSIC","SEARCH","FILES","QUEUE","VERSES","LAB","CONNECT","SETTINGS",
-        "SONGS","ARTISTS","ALBUMS","MIXES","LIKES","HISTORY","GALLERY","COLLECTION")
+        "SONGS","ARTISTS","ALBUMS","MIXES","LIKES","HISTORY","GALLERY","COLLECTION","FLOW")
     private val actions = setOf("playPause","nextTrack","previousTrack","seek","setVolume","toggleFavorite",
         "toggleShuffle","toggleRepeat","navigate","goBack","search","openAlbum","openArtist","openQueue",
         "openLyrics","openAudioLab","openConnect")
@@ -61,7 +61,7 @@ internal object UiFormat {
         "favorite","favorites","queue","source","connect","audio","shuffle","repeat")
     private val containers = setOf("column","row","stack","container","list","grid","menu")
     private val leaves = setOf("text","button","image","cover","rectangle","ellipse","path","texture",
-        "wheel","progress","lyrics","visualizer","queue","favorites")
+        "wheel","progress","lyrics","visualizer","queue","favorites","coverFlow")
     private const val MIB = 1048576
     private fun human(value: String, limit: Int) {
         require(value.isNotBlank() && value.length <= limit && value.none {
@@ -100,7 +100,7 @@ internal object UiFormat {
                 require((n.type in containers)==n.children.isNotEmpty())
                 if(n.type in setOf("wheel","visualizer","lyrics","volume") || n.binding=="volume")
                     require(singletons.add(if(n.binding=="volume") "volume" else n.type))
-                if(n.type in setOf("menu","queue","favorites")) require(singletons.add("selection"))
+                if(n.type in setOf("menu","queue","favorites","coverFlow")) require(singletons.add("selection"))
                 if(n.type=="texture") require(singletons.add("texture"))
                 require(n.width==null || n.width in 1..100)
                 require(n.height==null || n.height in 1..100)

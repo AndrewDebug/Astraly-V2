@@ -110,9 +110,7 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
     val albums by model.albums.collectAsStateWithLifecycle()
     val shelf = if(p==MIXES || p==MIX || p==EDIT) rememberShelf(library) else emptyList()
     val row = shelf.find { it.key==mix }
-    if(p==EDIT) return PlaylistPage(model,library,row,selectMix,routes::back)
-    var create by rememberSaveable { mutableStateOf(false) }
-    if(create) PlaylistDialog(model) { create=false }
+    if(p==MIX || p==EDIT) return WheelPlaylist(model,routes,library,row,mix,p==EDIT,selectMix)
     val show = songOptions(model)
     val player = model.playback
     val revision by model.historyRevision.collectAsStateWithLifecycle()
@@ -121,7 +119,6 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
         value = withContext(Dispatchers.Default) {
             when(p) {
                 MIXES -> emptyList()
-                MIX -> row?.mix?.tracks.orEmpty()
                 HISTORY -> try { model.history("",LibraryOrder.ADDED,limit+1).map { it.track } }
                     catch (_: java.io.IOException) { library.history }
                 FILES -> library.downloads
@@ -150,7 +147,7 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
     WheelList(buildList {
         when(p) {
             MIXES -> {
-                add(Option("Criar playlist",symbol=4){ create=true })
+                add(Option("Criar playlist",symbol=4){ selectMix(""); routes.go(EDIT) })
                 shelf.forEach { list -> add(Option(list.mix.name,list.status,4,list.mix.tracks.firstOrNull()?.cover) {
                     selectMix(list.key); routes.go(MIX)
                 }) }
@@ -170,7 +167,6 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
                     val label = if(resume) "Retomar" else "Pausar"
                     add(Option(label+" · "+job.track.title,job.stage,3) { model.controlDownload(job.track.id,action) })
                 }
-                if(p==MIX && row!=null) add(Option(row.mix.name,"Organizar playlist",4){ routes.go(EDIT) })
                 entries.forEachIndexed { index,song -> add(songRow(song,show){ player.playAll(entries,index) }) }
                 if(p==HISTORY && entries.size>limit) add(Option("Ver mais"){ limit+=80 })
             }
@@ -182,6 +178,7 @@ internal fun WheelLibrary(model: MusicViewModel,routes: WheelNav,p: WheelPage,mi
 @Composable
 internal fun WheelQueue(model: MusicViewModel,routes: WheelNav,state: PlaybackState) {
     val remote = state.remote
+    val managed by model.playback.connect.order.view.collectAsStateWithLifecycle()
     val queue = remote?.queue.orEmpty()
     val counts = remember(queue) { queue.groupingBy { it.id }.eachCount() }
     val player = model.playback
@@ -194,6 +191,17 @@ internal fun WheelQueue(model: MusicViewModel,routes: WheelNav,state: PlaybackSt
                 add(songRow(item.track,show){ if(item in player.state.value.upcoming) player.playIndex(item.index) })
             }
         } else {
+            managed.plan?.takeIf { it.source==remote.packageName }?.let { p ->
+                add(Option("Sequência Astraly",managed.phase.label,enabled=false){})
+                p.order.forEachIndexed { i,n ->
+                    val t=p.tracks[n]
+                    add(Option((if(i==p.cursor) "● " else "")+t.title,t.artist,art=t.cover) {
+                        player.connect.order.select(i)
+                    })
+                }
+                add(Option("Encerrar sequência") { player.connect.order.clear() })
+                add(Option("Fila de "+remote.label,enabled=false){})
+            }
             if(queue.isEmpty()) add(Option("Fila não disponibilizada",remote.via,enabled=false){})
             queue.forEach { item ->
                 val current = item.id==remote.activeItem
@@ -263,7 +271,9 @@ internal fun WheelCatalog(model: MusicViewModel,route: CatalogRoute,page: Catalo
     val open = LocalCatalog.current
     val show = songOptions(model)
     val player = model.playback
+    val navigation=LocalWheelRoutes.current
     WheelList(buildList {
+        if(!route.album && navigation!=null) add(Option("Cover Flow",page.name,11) { navigation.explore(route) })
         add(Option(page.name,if(variant) "YouTube Music · edição convencional" else "YouTube Music",
             art=page.cover ?: route.cover,enabled=false){})
         if(tracks.isNotEmpty()) {

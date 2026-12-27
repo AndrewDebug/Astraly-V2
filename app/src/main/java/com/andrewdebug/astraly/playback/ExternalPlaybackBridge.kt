@@ -100,7 +100,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     @Volatile private var art: Pair<String,Any>? = null
     private var metadata = RemoteSession("","")
     private val changed = MediaSessionManager.OnActiveSessionsChangedListener { active ->
-        if (watching && visible) guarded { sessions(active.orEmpty(), refreshCurrent=false) }
+        if (watching && tracking()) guarded { sessions(active.orEmpty(), refreshCurrent=false) }
     }
 
     private val _remote = MutableStateFlow(selected?.let { PlaybackState(remote=RemoteSession(it,label(it))) })
@@ -111,9 +111,33 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     val status = _status.asStateFlow()
     val external get() = selected != null
     val direct = DirectPlayback(app) { pkg, controller ->
-        enabled && visible && bound && pkg == selected && permitted && allowed() &&
+        enabled && tracking() && bound && pkg == selected && permitted && allowed() &&
             current === controller && (controller == null && choices.values.none { it.packageName == pkg } ||
                 controller != null && controller.packageName == pkg && controller.sessionToken == pin)
+    }
+
+    private fun tracking(): Boolean = visible || order.monitoring
+    val order: ConnectQueue = ConnectQueue(app,direct,{ selected },{ target,restart ->
+        val pkg=selected
+        if(pkg!=null && current!=null) direct.start(pkg,current,target,restart=restart)
+    },::checkBoundary)
+
+    private fun checkBoundary() {
+        val c=current ?: return
+        if(!bound || !enabled || c.packageName!=selected || c.sessionToken!=pin || !allowed()) return
+        guarded {
+            readMetadata(c.metadata)
+            readState(c.playbackState,boundary=true)
+        }
+    }
+
+    fun playlist(tracks: List<Track>,index: Int) {
+        val pkg=selected ?: return
+        if(!visible || !bound || !permitted || !allowed() || current==null) {
+            app.messages.tryEmit("Abra uma sessão no Connect para reproduzir a playlist.")
+            return
+        }
+        order.start(pkg,tracks,index)
     }
 
     fun request(target: MediaIdentity, test: DirectMethod? = null, link: String? = null) {
@@ -126,7 +150,9 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             app.messages.tryEmit("Selecione a sessão no Astraly Connect.")
             return
         }
-        direct.start(pkg,current,target,test,link)
+        order.clear()
+        val wanted=if(test==null && link==null) direct.chosen(pkg,target) else target
+        direct.start(pkg,current,wanted,test,link)
     }
     fun tryLink(requestId: Long, link: String) {
         direct.offeredTarget(requestId)?.let { request(it,link=link) }
@@ -159,6 +185,9 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     fun foreground(value: Boolean) {
         visible = value
         if (visible) refresh() else {
+            reconcile?.cancel()
+            reconcile=null
+            if(order.monitoring) return
             // Preserve the screen while stopped. No controller or polling survives.
             val last = _remote.value
             // A single selected app can recreate its session while we are away.
@@ -171,7 +200,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
     fun listener(value: Boolean) {
         bound = value
-        if (visible) refresh()
+        if (tracking()) refresh()
     }
     fun enable(value: Boolean) {
         enabled = value
@@ -185,6 +214,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         if (source?.identity != null && chosen?.packageName != pkg) return
         if (pkg != null && chosen == null && pkg != TIDAL && pkg != selected) return
         if (pkg != null && selected == null && app.playback.state.value.playing) app.playback.toggle()
+        order.clear()
         selected = pkg
         pin = chosen?.sessionToken
         settings.edit().putString("source",pkg).apply()
@@ -201,7 +231,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
     fun refresh() {
         permitted = allowed()
-        if (!enabled || !visible) return stop("Desativado")
+        if (!enabled || !tracking()) return stop("Desativado")
         if (!permitted) return stop("Permissão necessária")
         if (!bound) {
             stop("Serviço desconectado")
@@ -270,6 +300,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         publish(if (_remote.value?.current == null) "Aguardando reprodução" else "Conectado")
     }
     private fun detach() {
+        if(current!=null) order.detached()
         direct.detach(selected,!visible || current == null && bound && permitted)
         reconcile?.cancel()
         afterSeek?.cancel()
@@ -316,7 +347,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
 
     private fun reconcileWhilePlaying(c: MediaController, moving: Boolean) {
-        if (!moving) {
+        if (!moving || !visible) {
             reconcile?.cancel()
             reconcile = null
         } else if (reconcile?.isActive != true) {
@@ -387,7 +418,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         control.registerCallback(cb,handler)
     }
 
-    private fun readState(state: PlatformState?) {
+    private fun readState(state: PlatformState?,boundary: Boolean=false) {
         val c = current ?: return
         val mask = state?.actions ?: 0L
         fun supports(bit: Long) = mask and bit != 0L
@@ -435,6 +466,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         // Position timestamps and metadata often arrive separately. An old
         // position suppresses clock extrapolation, not a real PLAYING state.
         direct.observe(c, mode ?: PlatformState.STATE_NONE)
+        order.observe(mode ?: PlatformState.STATE_NONE,clock.value,boundary)
         reconcileWhilePlaying(c,moving)
     }
 
@@ -444,7 +476,8 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         val c = current ?: return
         if (!visible || !bound || !enabled || c.packageName != selected || c.sessionToken != pin) return
         if (!allowed()) { refresh(); return }
-        direct.interrupt()
+        if(order.command(command)) return
+        if(!order.monitoring) direct.interrupt()
         guarded {
             // Recheck immediately before dispatch. Never fall through to the
             // native engine when an app withdraws a control or ignores a seek.

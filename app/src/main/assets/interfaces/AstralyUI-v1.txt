@@ -146,3 +146,10 @@ Para compartilhar, abra o item instalado e escolha Exportar .astralyui.
 Para atualizar, importe novamente o id e confirme a substituição. Até 32
 pacotes privados. Remover pede confirmação. A faixa superior permite voltar
 à Nebula. Interfaces nativas não são exportáveis pelo formato v1.
+
+Extensão compatível · Build 37
+O recurso coverFlow é opcional. Inclua "coverFlow" em requires ao usá-lo.
+Use {"type":"coverFlow","weight":1} em uma coluna ou uma linha. Reserve
+espaço para capas e legendas. Esse nó assume a seleção da roda em vez de
+menu, queue ou favorites. A rota FLOW também abre a experiência completa.
+Pacotes v1 anteriores continuam válidos.

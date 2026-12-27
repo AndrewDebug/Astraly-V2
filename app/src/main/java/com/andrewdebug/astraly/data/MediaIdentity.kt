@@ -27,16 +27,19 @@ internal fun String.editionTag() = trim().removePrefix(canonicalTitle()).mediaKe
     .replace(Regex("""[^\p{L}\p{N}]+""")," ").trim().replace("remastered","remaster")
     .replace(Regex("""\bofficial (?:audio|(?:music )?video)\b"""),"").trim()
 
-// Playback evidence only. Keep catalogue resolution, physical editions
-// and the lookup of transport IDs on their stricter matching rules.
-private val remasterYear = Regex("""\b(?:19|20)\d{2}\b""")
-private fun String.playbackKey() = mediaKey().replace("…","...").replace(" - ", "-")
-private fun compatibleEdition(left: String, right: String): Boolean {
-    if (left == right || left.isEmpty() || right.isEmpty()) return true
-    if ("remaster" !in left || "remaster" !in right) return false
-    val a = remasterYear.find(left)?.value
-    val b = remasterYear.find(right)?.value
-    return a == null || b == null || a == b
+// Artwork uses canonicalTitle. Transport never discards a musical qualifier.
+// Punctuation and localized presentation wrappers may differ across catalogues.
+private val presentation = Regex("""(?i)\s*(?:[-–—:]\s*)?[\[(]?official (?:audio|(?:music )?video)[\])]?$""")
+private val versionWords = Regex("""(?i)\b(?:alternate (?:lyrics|take)|original (?:lyrics|version)|demo|live|acoustic|instrumental|remix|radio edit|extended version|remaster(?:ed)?|deluxe|anniversary)\b""")
+private fun String.playbackKey() = mediaKey().replace(presentation,"").replace("…","...")
+    .replace(Regex("""\bremastered\b"""),"remaster")
+    .replace(Regex("""[\[\](){}]|\s+-\s+""")," ").replace(space," ").trim()
+private fun String.releaseKey() = canonicalTitle().playbackKey()+"|"+editionTag()
+
+internal enum class Evidence(val label: String) {
+    CONFLICT("Incompatível"), UNKNOWN("Dados insuficientes"), METADATA("Metadados compatíveis"),
+    RELEASE("Faixa e álbum compatíveis"), IDENTIFIED("Identificador e metadados compatíveis");
+    val accepted get() = this!=CONFLICT && this!=UNKNOWN
 }
 
 internal enum class Subject { TRACK, ALBUM, ARTIST }
@@ -48,7 +51,7 @@ internal data class MediaIdentity(
     val albumArtist: String? = null, val duration: Long? = null, val number: Long? = null,
     val year: String? = null, val provider: String? = null, val externalId: String? = null,
     val nativeId: String? = null, val isrc: String? = null, val group: String? = null,
-    val pressing: String? = null
+    val pressing: String? = null, val disc: Long? = null, val nativeAlbum: String? = null
 ) {
     val canonical = if (kind == Subject.ARTIST) title else title.canonicalTitle()
     val variant = if (kind == Subject.ARTIST) "" else title.editionTag()
@@ -56,7 +59,16 @@ internal data class MediaIdentity(
     val primary = credits.first().trim()
     val guests = credits.drop(1)
     val label get() = if (kind == Subject.ARTIST) title else "$title · $artist"
-    val query get() = if (kind == Subject.ARTIST) artist else "$title $artist".trim()
+    val query get() = when(kind) {
+        Subject.ARTIST -> artist
+        Subject.ALBUM -> "$title $artist".trim()
+        Subject.TRACK -> listOfNotNull(title,artist,album?.takeUnless { it.isBlank() || it==title }).joinToString(" ")
+    }
+    val recording get() = title.playbackKey()
+    val composition get() = canonical.substringBefore(" (").substringBefore(" [").substringBefore(" - ").playbackKey()
+    val version get() = title.takeIf { versionWords.containsMatchIn(it) } ?: variant.ifBlank { null }
+    val release get() = album?.releaseKey()
+    val summary get() = listOfNotNull(label,album?.takeIf { kind==Subject.TRACK },year).joinToString(" · ")
     val valid get() = title.isNotBlank() && primary.isNotBlank()
 
     // Missing fields, new artwork and edition suffixes are not track changes.
@@ -70,56 +82,46 @@ internal data class MediaIdentity(
         }
     }
 
-    fun confirmsPlayback(actual: MediaIdentity): Boolean {
-        if (!valid || !actual.valid || actual.kind != Subject.TRACK) return false
-        val credit = primary.creditKey()
-        if (credit.isBlank()) return false
-        if (kind == Subject.ARTIST) return credit == actual.primary.creditKey()
-        if (kind == Subject.ALBUM) {
-            val release = actual.album ?: return false
-            return credit == (actual.albumArtist ?: actual.primary).creditKey() &&
-                canonical.playbackKey() == release.canonicalTitle().playbackKey() &&
-                compatibleEdition(variant,release.editionTag())
+    fun evidence(actual: MediaIdentity): Evidence {
+        if (!valid || !actual.valid || actual.kind!=Subject.TRACK) return Evidence.UNKNOWN
+        val credit=primary.creditKey()
+        if (kind==Subject.ALBUM) {
+            if (credit!=(actual.albumArtist ?: actual.primary).creditKey()) return Evidence.CONFLICT
+            val name=actual.album ?: return Evidence.UNKNOWN
+            return if (title.releaseKey()==name.releaseKey()) Evidence.RELEASE else Evidence.CONFLICT
         }
-
-        // Only compare provider IDs within their own namespace. A strong ID
-        // can explain missing context, never a conflicting title or artist.
-        val sameProvider = provider != null && provider == actual.provider
-        val compareIds = sameProvider && externalId != null && actual.externalId != null
-        val compareIsrc = isrc != null && actual.isrc != null
-        if (compareIsrc && isrc != actual.isrc) return false
-        if (compareIds && externalId != actual.externalId && !compareIsrc) return false
-        if (credit != actual.primary.creditKey() || canonical.playbackKey() != actual.canonical.playbackKey() ||
-            !compatibleEdition(variant,actual.variant)) return false
-        val difference = if (duration != null && actual.duration != null) abs(duration - actual.duration) else null
-        if (difference != null && difference > 4000L) return false
-        val sameId = compareIds || compareIsrc
-        val sameAlbum = album != null && actual.album != null &&
-            album.canonicalTitle().playbackKey() == actual.album.canonicalTitle().playbackKey() &&
-            compatibleEdition(album.editionTag(),actual.album.editionTag())
-        if (!sameId && album != null && actual.album != null && !sameAlbum) return false
+        if (credit!=actual.primary.creditKey()) return Evidence.CONFLICT
+        if (kind==Subject.ARTIST) return Evidence.METADATA
+        val comparable=provider!=null && provider==actual.provider && externalId!=null && actual.externalId!=null
+        val codes=isrc!=null && actual.isrc!=null
+        if (comparable && externalId!=actual.externalId || codes && isrc!=actual.isrc) return Evidence.CONFLICT
+        if (recording!=actual.recording || variant!=actual.variant) return Evidence.CONFLICT
+        if (release!=null && actual.release!=null && release!=actual.release) return Evidence.CONFLICT
+        if (number!=null && actual.number!=null && number!=actual.number ||
+            disc!=null && actual.disc!=null && disc!=actual.disc ||
+            year!=null && actual.year!=null && year!=actual.year) return Evidence.CONFLICT
+        val timed=duration!=null && actual.duration!=null
+        if (duration!=null && actual.duration!=null && abs(duration-actual.duration)>4000) return Evidence.CONFLICT
         if (guests.isNotEmpty() && actual.guests.isNotEmpty() &&
-            guests.map { it.creditKey() }.toSet() != actual.guests.map { it.creditKey() }.toSet()) return false
-        return guests.isEmpty() == actual.guests.isEmpty() || difference != null || sameId || sameAlbum
+            guests.map { it.creditKey() }.toSet()!=actual.guests.map { it.creditKey() }.toSet()) return Evidence.CONFLICT
+        if (album!=null && actual.album==null || albumArtist!=null && actual.albumArtist!=null &&
+            albumArtist.creditKey()!=actual.albumArtist.creditKey()) return Evidence.UNKNOWN
+        if (comparable || codes) return Evidence.IDENTIFIED
+        if (album!=null && actual.album!=null) return Evidence.RELEASE
+        return if (timed) Evidence.METADATA else Evidence.UNKNOWN
     }
 
-    fun matches(actual: MediaIdentity): Boolean {
-        if (!valid || !actual.valid) return false
-        if (kind == Subject.ARTIST) return primary.creditKey() == actual.primary.creditKey()
-        if (kind == Subject.ALBUM) return primary.creditKey() == (actual.albumArtist ?: actual.primary).creditKey() &&
-            actual.album?.canonicalTitle()?.mediaKey() == canonical.mediaKey() && variant == actual.album?.editionTag()
-        if (isrc != null && actual.isrc != null && isrc != actual.isrc) return false
-        if (primary.creditKey() != actual.primary.creditKey() || guests.map { it.creditKey() } != actual.guests.map { it.creditKey() } ||
-            canonical.mediaKey() != actual.canonical.mediaKey() || variant != actual.variant) return false
-        if (duration != null && actual.duration != null && abs(duration - actual.duration) > 4000L) return false
-        if (album != null && (actual.album?.canonicalTitle()?.mediaKey() != album.canonicalTitle().mediaKey() ||
-                album.editionTag() != actual.album?.editionTag())) return false
-        return true
-    }
+    fun confirmsPlayback(actual: MediaIdentity) = evidence(actual).accepted
+
+    // A reusable transport reference requires stronger evidence than a status update.
+    fun matches(actual: MediaIdentity): Boolean = confirmsPlayback(actual) &&
+        (kind!=Subject.TRACK || (album!=null || isrc!=null && actual.isrc==isrc ||
+            provider!=null && provider==actual.provider && externalId!=null && externalId==actual.externalId) &&
+            guests.map { it.creditKey() }==actual.guests.map { it.creditKey() })
 }
 
 internal fun Track.identity() = MediaIdentity(Subject.TRACK,title,artist,album,
-    duration=durationMs.takeIf { it > 0 },nativeId=id.takeUnless { it.startsWith("connect:") })
+    duration=durationMs.takeIf { it > 0 },nativeAlbum=albumId,nativeId=id.takeUnless { it.startsWith("connect:") })
 internal fun DiscRecord.identity(edition: DiscEdition? = null) =
     MediaIdentity(Subject.ALBUM,title,artist,album=title,albumArtist=artist,
         year=year.ifBlank { null },nativeId=route,group=edition?.pressing?.groupId,pressing=edition?.pressing?.id)

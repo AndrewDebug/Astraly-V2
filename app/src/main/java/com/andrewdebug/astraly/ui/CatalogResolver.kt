@@ -42,7 +42,7 @@ internal class CatalogResolver(private val app: Astraly) {
           catch (_: Exception) { return false }
         if (!candidate.album) return page.name.creditKey() == artist.creditKey() && page.sections.isNotEmpty()
         if (page.name.canonicalTitle().mediaKey() != request.name.canonicalTitle().mediaKey()) return false
-        if (page.name.editionTag().let { it.isNotEmpty() && it != request.name.editionTag() }) return false
+        if (page.name.editionTag().let { it != request.name.editionTag() }) return false
         val songs = page.sections.flatMap { it.tracks }
         if (songs.isEmpty()) return false
         return page.artists.any { it.name.creditKey() == artist.creditKey() } ||
@@ -65,36 +65,29 @@ internal class CatalogResolver(private val app: Astraly) {
     private suspend fun album(route: CatalogRoute, name: String): CatalogRoute? {
         val base = route.name.canonicalTitle()
         val variants = route.name.editionTag()
-        var conventional: CatalogRoute? = null
         val verified = mutableMapOf<String,Boolean>()
         for (term in listOf(route.name,base).distinct()) {
             val results = app.catalog.search("$name $term",Category.ALBUMS).collections
                 .filter { it.title.canonicalTitle().mediaKey() == base.mediaKey() &&
-                    (it.title.editionTag().isEmpty() || it.title.editionTag() == variants) }
-                .sortedByDescending { it.title.editionTag() == variants }
+                    it.title.editionTag() == variants }
                 .map { it.route(true) }.distinctBy { it.id }
-            val valid = results.take(4).filter { verified.getOrPut(it.id) { verify(it,route,name) } }
-            val exact = valid.filter { it.name.editionTag() == variants }
-            val preferred = exact.ifEmpty { valid }
+            val preferred = results.take(4).filter { verified.getOrPut(it.id) { verify(it,route,name) } }
             if (preferred.size == 1) {
                 val item = preferred.single().copy(artist=name)
-                if (exact.isNotEmpty()) return item
-                conventional = item
-                continue
+                return item
             }
-            val song = route.evidenceTitle?.canonicalTitle()?.mediaKey() ?: continue
+            val song = route.evidenceTitle?.mediaKey() ?: continue
             val matched = preferred.singleOrNull { item ->
                 app.metadata.cached(item.id)?.sections?.any { section ->
-                    section.tracks.any { track -> track.title.canonicalTitle().mediaKey() == song &&
+                    section.tracks.any { track -> track.title.mediaKey() == song &&
                         (route.evidenceDuration <= 0 || track.durationMs <= 0 ||
                             kotlin.math.abs(track.durationMs-route.evidenceDuration) <= 4000) }
                 } == true
             }
             if (matched != null) {
-                if (exact.isNotEmpty()) return matched.copy(artist=name)
-                conventional = matched.copy(artist=name)
+                return matched.copy(artist=name)
             }
         }
-        return conventional
+        return null
     }
 }
