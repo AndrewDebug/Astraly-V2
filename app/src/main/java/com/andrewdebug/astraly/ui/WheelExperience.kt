@@ -75,9 +75,9 @@ internal class Scrub {
 }
 
 @Composable
-internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: UiDocument?=null) {
-    val style = document?.style ?: LocalShelves.current[kind.id]?.wheel ?: kind.defaults
-    val motion = playerMotionEnabled() && LocalMotion.current == Motion.NORMAL
+internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: UiDocument?=null, retro: RetroKit?=null) {
+    val style = retro?.skin ?: document?.style ?: LocalShelves.current[kind.id]?.wheel ?: kind.defaults
+    val motion = retro?.moving ?: (playerMotionEnabled() && LocalMotion.current == Motion.NORMAL)
     val f = remember(kind,style,motion) { Face(kind,style,motion) }
     val nav = rememberNavController()
     val focus = LocalFocusManager.current
@@ -114,7 +114,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: U
             }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(backdrop))
                 .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures))) {
-                WheelDeck(model,routes,f,state,document)
+                WheelDeck(model,routes,f,state,document,retro)
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     if(state.external) ConnectNotice(player)
                     SnackbarHost(messages)
@@ -130,7 +130,7 @@ internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: U
 }
 
 @Composable
-private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: PlaybackState, document: UiDocument?) {
+private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: PlaybackState, document: UiDocument?, retro: RetroKit?) {
     val nav = routes.nav
     val entry by nav.currentBackStackEntryAsState()
     val page = WheelPage.entries.find { it.name==entry?.destination?.route }
@@ -199,7 +199,7 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
             if(document!=null) UiToolbar(document,model,routes,f)
-            if(document==null || page!=HOME) DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,::back,
+            if(retro==null && (document==null || page!=HOME)) DisplayBar(f,page?.title ?: "Catálogo",page==HOME,state,::back,
                 { if(song!=null && page!=NOW) routes.go(NOW) else routes.go(CONNECT) },
                 mode=when { scrub.adjusting -> "SEEK"; volumePage -> "VOL"; else -> "NAV" },
                 toggle=if(now || volume?.isVolumeFixed!=false) null
@@ -217,7 +217,9 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
                 WheelPage.entries.forEach { p ->
                     composable(p.name) { node ->
                         CompositionLocalProvider(LocalDisplay provides Display(f,selector,node.id,song)) {
-                            when(p) {
+                            if(retro!=null && p in setOf(HOME,NOW,MUSIC,SETTINGS)) {
+                                RetroPage(retro,model,state,routes,p)
+                            } else when(p) {
                                 HOME -> if(document!=null) UiHome(document,model,state,routes,f,actions,volume)
                                     else Directory(p,state,routes,model)
                                 MUSIC -> Directory(p,state,routes,model)
@@ -268,7 +270,8 @@ private fun WheelDeck(model: MusicViewModel, routes: WheelNav, f: Face, state: P
             }
         }
     }
-    if(document==null) WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },
+    if(retro!=null) RetroConsole(retro,model,state,routes,page,::back,content)
+    else if(document==null) WheelFace(f,actions,state.playing,studio={ routes.go(STUDIO) },
         collection={ routes.go(COLLECTION) },screen=content)
     else Box(Modifier.fillMaxSize().background(f.glass)) { content() }
 }

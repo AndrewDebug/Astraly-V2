@@ -153,3 +153,13 @@ Use {"type":"coverFlow","weight":1} em uma coluna ou uma linha. Reserve
 espaço para capas e legendas. Esse nó assume a seleção da roda em vez de
 menu, queue ou favorites. A rota FLOW também abre a experiência completa.
 Pacotes v1 anteriores continuam válidos.
+
+Extensão compatível · Build 38
+Declare "retroDeck" em requires para usar um mecanismo vetorial ilustrativo.
+Exemplo dentro de uma coluna: {"type":"retroDeck","value":2,"weight":1}
+Use no máximo um por página. O inteiro value é obrigatório.
+0 cassete, 1 MiniDisc, 2 vinil, 3 bobinas, 4 boombox, 5 painel de rack,
+6 moldura CRT, 7 arco de jukebox. Os índices são estáveis.
+O nó desenha apenas o mecanismo, sem comandos ou captura de áudio.
+Combina com os nós de texto, capa, progresso, botões e visualizer.
+A movimentação segue a sessão ativa e as preferências do Retro Studio.

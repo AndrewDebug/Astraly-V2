@@ -91,9 +91,10 @@ internal data class StudioShelf(
     val design: StudioDesign = StudioDesign(),
     val presets: List<StudioPreset> = emptyList(),
     val classic: ClassicStyle? = null,
-    val wheel: WheelStyle? = null
+    val wheel: WheelStyle? = null,
+    val retro: RetroStyle? = null
 ) {
-    fun bounded() = copy(wheel = wheel?.bounded(), classic = classic?.bounded(), design = design.bounded(), presets = presets.map {
+    fun bounded() = copy(retro = retro?.bounded(), wheel = wheel?.bounded(), classic = classic?.bounded(), design = design.bounded(), presets = presets.map {
         StudioPreset(it.name.trim().take(48), it.design.bounded())
     }.filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() })
 }
@@ -111,4 +112,16 @@ internal data class WheelStyle(
         pitch = pitch.coerceIn(60, 180), sensitivity = sensitivity.coerceIn(50, 180),
         type = type.coerceIn(0, 3), layout = layout.coerceIn(0, 2), density = density.coerceIn(0, 2),
         shortcut = shortcut.coerceIn(0, 3), menuMode = menuMode.coerceIn(0, 2))
+}
+
+@Serializable
+internal data class RetroStyle(
+    val finish: Int = 0, val color: Int = 0, val screen: Int = 0,
+    val pattern: Int = 0, val keys: Int = 0, val light: Int = 80,
+    val speed: Int = 100, val feedback: Boolean = true,
+    val sides: Boolean = true, val scanlines: Boolean = true, val meters: Boolean = true
+) {
+    fun bounded() = copy(finish=finish.coerceIn(0,3), color=color.coerceIn(0,6),
+        screen=screen.coerceIn(0,3), pattern=pattern.coerceIn(0,5), keys=keys.coerceIn(0,2),
+        light=light.percent(), speed=if(speed==0) 0 else speed.coerceIn(50,150))
 }

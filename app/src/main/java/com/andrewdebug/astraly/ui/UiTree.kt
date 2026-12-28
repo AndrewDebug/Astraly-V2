@@ -127,6 +127,13 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
                 key(song.id) { ClassicClock(room,ink,ink,true,session.state.duration,null) }
             } ?: Letter(session.face,"Sem reprodução")
             "visualizer" -> RackMeter(session.model,session.state) { session.routes.go(WheelPage.LAB) }
+            "retroDeck" -> {
+                val kind=RetroKind.entries[requireNotNull(n.value)]
+                val style=LocalShelves.current[kind.id]?.retro ?: com.andrewdebug.astraly.data.RetroStyle()
+                val moving=!session.preview && session.face.motion && retroMotion()
+                val kit=remember(kind,style,moving) { RetroKit(kind,style,moving) }
+                RetroMechanism(kit,if(session.preview) null else session.model,session.state,Modifier.fillMaxSize())
+            }
             "coverFlow" -> CoverFlowBrowser(session.model,embedded=true,back=session.back)
             "queue" -> WheelQueue(session.model,session.routes,session.state)
             "favorites" -> WheelLibrary(session.model,session.routes,WheelPage.LIKES,"","",{},{})

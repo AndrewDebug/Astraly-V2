@@ -156,7 +156,7 @@ internal class UiSession(
 }
 
 @Composable
-private fun mediaVolume(audio: AudioManager?): String? {
+internal fun mediaVolume(audio: AudioManager?): String? {
     if(audio==null) return null
     val resolver=LocalContext.current.contentResolver
     fun percent(): String {

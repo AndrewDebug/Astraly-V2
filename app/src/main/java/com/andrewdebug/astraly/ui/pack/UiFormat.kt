@@ -51,7 +51,7 @@ internal object UiFormat {
     private val png = Regex("assets/[a-z][a-z0-9_-]{0,47}\\.png")
     private val hex = Regex("#[0-9a-fA-F]{6}")
     private val documents = setOf("manifest.json","layout.json","navigation.json","theme.json","animations.json")
-    private val features = setOf("wheel","lyrics","visualizer","library","connect","coverFlow")
+    private val features = setOf("wheel","lyrics","visualizer","library","connect","coverFlow","retroDeck")
     private val routes = setOf("NOW","MUSIC","SEARCH","FILES","QUEUE","VERSES","LAB","CONNECT","SETTINGS",
         "SONGS","ARTISTS","ALBUMS","MIXES","LIKES","HISTORY","GALLERY","COLLECTION","FLOW")
     private val actions = setOf("playPause","nextTrack","previousTrack","seek","setVolume","toggleFavorite",
@@ -61,7 +61,7 @@ internal object UiFormat {
         "favorite","favorites","queue","source","connect","audio","shuffle","repeat")
     private val containers = setOf("column","row","stack","container","list","grid","menu")
     private val leaves = setOf("text","button","image","cover","rectangle","ellipse","path","texture",
-        "wheel","progress","lyrics","visualizer","queue","favorites","coverFlow")
+        "wheel","progress","lyrics","visualizer","queue","favorites","coverFlow","retroDeck")
     private const val MIB = 1048576
     private fun human(value: String, limit: Int) {
         require(value.isNotBlank() && value.length <= limit && value.none {
@@ -115,7 +115,10 @@ internal object UiFormat {
                 require(n.action==null || n.action in actions && n.type in setOf("button","cover","image","text"))
                 if(n.action=="navigate") require(n.target!=null && (n.target in pages || n.target in routes))
                 else require(n.target==null)
-                if(n.action=="seek" || n.action=="setVolume") require(n.value!=null && n.value in 0..100)
+                if(n.type=="retroDeck") {
+                    require("retroDeck" in manifest.requires && singletons.add("retroDeck"))
+                    require(n.value!=null && n.value in 0..7)
+                } else if(n.action=="seek" || n.action=="setVolume") require(n.value!=null && n.value in 0..100)
                 else require(n.value==null)
                 listOfNotNull(n.color,n.background,n.gradient).forEach { require(it in theme.palette || hex.matches(it)) }
                 require(n.gradient==null || n.background!=null)

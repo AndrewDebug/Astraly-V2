@@ -58,6 +58,8 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val activeId = model.interfaceId
     val imported = activeId.startsWith("pack:")
     val classic = activeId == CLASSIC_ID
+    val retro = RetroKind.entries.find { it.id == activeId }
+    var deck by rememberSaveable { mutableStateOf<RetroKind?>(null) }
     val wheel = WheelKind.entries.find { it.id == activeId }
     var customizing by rememberSaveable { mutableStateOf<WheelKind?>(null) }
     var studio by rememberSaveable { mutableStateOf(false) }
@@ -73,6 +75,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val library by model.library.collectAsStateWithLifecycle()
     val portrait = playing ?: library.history.firstOrNull() ?: library.favorites.firstOrNull()
         ?: library.downloads.firstOrNull()
+    deck?.let { RetroStudio(model,it,portrait) { deck=null } }
     customizing?.let { WheelStudio(model, it, portrait) { customizing = null } }
     if (studio) ClassicStudio(model, portrait) { studio = false }
     val gallery = rememberLazyGridState()
@@ -92,9 +95,9 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
                         Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(if (imported) packId(activeId) else if (classic) "Classic OS" else wheel?.title ?: active.title, style = type.headlineMedium)
-                        Text(if (imported) "Astraly UI Engine" else if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
-                        if (imported || classic || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
+                        Text(if (imported) packId(activeId) else if (classic) "Classic OS" else retro?.title ?: wheel?.title ?: active.title, style = type.headlineMedium)
+                        Text(if (imported) "Astraly UI Engine" else if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (retro != null) "Retro Collection" else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
+                        if (imported || classic || retro != null || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
                             IdentityIcon(Icons.Rounded.Restore, null)
                             Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
                         }
@@ -104,6 +107,12 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                     OutlinedButton({ flow=true },Modifier.fillMaxWidth()) { Text("Cover Flow · Explorar e personalizar") }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) { UiGallery(model) }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Retro Collection · 8", Modifier.semantics { heading() }, style = type.headlineSmall)
+                }
+                items(RetroKind.entries, key = { it.id }) { device ->
+                    RetroTile(device, device == retro) { deck=device }
+                }
                 WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(name + " · " + models.size, Modifier.semantics { heading() }, style = type.headlineSmall)
