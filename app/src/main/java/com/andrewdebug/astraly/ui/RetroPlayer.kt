@@ -20,7 +20,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.*
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.playback.PlaybackState
 import com.andrewdebug.astraly.ui.RetroKind.*
@@ -51,7 +52,7 @@ private fun Modifier.scanLines(k: RetroKit)=if(k.kind!=CRT || !k.style.scanlines
     }
     onDrawWithContent {
         drawContent()
-        drawPath(k.phosphor.copy(.055f),lines,style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx()))
+        drawPath(lines,k.phosphor.copy(.055f),style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx()))
     }
 }
 
