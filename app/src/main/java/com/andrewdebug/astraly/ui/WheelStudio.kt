@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -126,7 +127,9 @@ internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, 
     var player by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val preview: @Composable ()->Unit = {
-        WheelPreview(f,if(state.current==null) PlaybackState(current=song) else state,true,player)
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            WheelPreview(f,if(state.current==null) PlaybackState(current=song) else state,true,player)
+        }
     }
     val controls: @Composable ()->Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

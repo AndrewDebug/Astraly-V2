@@ -7,7 +7,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -23,40 +28,101 @@ import kotlin.math.roundToInt
 
 private val retroSaver=Saver<RetroStyle,String>({ Json.encodeToString(it) },{ Json.decodeFromString<RetroStyle>(it).bounded() })
 
+// The small facsimile uses the entire player at a fixed reference density.
+// Its measured parent owns clipping and touch. Labels outside retain system scale.
 @Composable
-internal fun RetroTile(kind: RetroKind,active: Boolean,open: ()->Unit) {
-    val style=LocalShelves.current[kind.id]?.retro ?: RetroStyle()
-    val k=remember(kind,style) { RetroKit(kind,style,false) }
-    val shape=RoundedCornerShape(15.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).clickable(role=Role.Button,onClick=open)) {
-        Column(Modifier.fillMaxWidth().then(vectorShell(k.body,k.edge,k.ink,style.pattern,34,105,kind.radius))
-            .padding(10.dp).clearAndSetSemantics {}) {
-            Letter(k.face,kind.code,size=11,ink=k.ink,strong=true)
-            RetroMechanism(k,null,PlaybackState(),Modifier.fillMaxWidth().aspectRatio(1.42f))
-            Row(Modifier.fillMaxWidth().height(12.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-                repeat(5) { i -> Spacer(Modifier.weight(if(i==2) 1.42f else 1f).fillMaxHeight()
-                    .background(if(i==2) k.accent else k.glass,RoundedCornerShape(3.dp))) }
+private fun RetroPreview(model: MusicViewModel,kit: RetroKit,state: PlaybackState,modifier: Modifier) {
+    BoxWithConstraints(modifier.clipToBounds().clearAndSetSemantics {},Alignment.Center) {
+        val factor=minOf(maxWidth/360.dp,maxHeight/650.dp)
+        if(factor>0f) {
+            val density=LocalDensity.current.density*factor
+            CompositionLocalProvider(LocalDensity provides Density(density,1f),
+                LocalStudioMotion provides true,LocalDisplay provides null) {
+                Box(Modifier.size(360.dp,650.dp).clipToBounds()) { retroDeck(kit,model,state,null).Surface() }
             }
         }
-        Text((if(active) "✓ " else "")+kind.title,Modifier.heightIn(min=48.dp).padding(7.dp),
-            style=MaterialTheme.typography.titleMedium)
     }
 }
 
 @Composable
-private fun PickRetro(label: String,choices: List<String>,selected: Int,select: (Int)->Unit) {
-    Text(label,style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=10.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        choices.forEachIndexed { i,value -> FilterChip(i==selected,{select(i)},{Text(value)}) }
+internal fun RetroTile(model: MusicViewModel,kind: RetroKind,portrait: Track?,active: Boolean,open: ()->Unit) {
+    val style=LocalShelves.current[kind.id]?.retro ?: RetroStyle()
+    val kit=remember(kind,style) { RetroKit(kind,style,false) }
+    val live by model.playback.state.collectAsStateWithLifecycle()
+    val state=if(live.current!=null) live else PlaybackState(current=portrait,duration=portrait?.durationMs ?: 0)
+    val shape=RoundedCornerShape(16.dp)
+    val c=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer)
+        .border(1.dp,if(active) c.primary else c.outlineVariant,shape)
+        .clickable(role=Role.Button,onClickLabel="Abrir no Retro Studio",onClick=open)) {
+        RetroPreview(model,kit,state,Modifier.fillMaxWidth().aspectRatio(.59f).background(Color(0xff0b0c10)))
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=10.dp,vertical=7.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            Text(kind.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            if(active) Icon(Icons.Rounded.CheckCircle,"Em uso",Modifier.size(18.dp),tint=c.primary)
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun PickRetro(label: String,choices: List<String>,selected: Int,
+                      swatches: List<Color> = emptyList(),select: (Int)->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Text(label,style=MaterialTheme.typography.titleSmall,modifier=Modifier.padding(top=13.dp,bottom=4.dp))
+    // Wrap choices at larger font sizes. All options remain in the same vertical scroll.
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        choices.forEachIndexed { index,value ->
+            val active=index==selected
+            val shape=RoundedCornerShape(11.dp)
+            val ink=if(active) colors.onPrimaryContainer else colors.onSurface
+            Row(Modifier.heightIn(min=48.dp).selectable(active,role=Role.RadioButton) { select(index) }
+                .padding(vertical=4.dp).background(if(active) colors.primaryContainer else colors.surfaceContainer,shape)
+                .border(1.dp,if(active) colors.primary else colors.outlineVariant,shape)
+                .padding(horizontal=11.dp,vertical=8.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                swatches.getOrNull(index)?.let { color ->
+                    Spacer(Modifier.size(16.dp).background(color,CircleShape).border(1.dp,ink.copy(.34f),CircleShape))
+                }
+                Text(value,style=MaterialTheme.typography.labelLarge,color=ink)
+            }
+        }
     }
 }
 
 @Composable
 private fun RetroToggle(label: String,on: Boolean,toggle: (Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f))
-        Switch(on,toggle,Modifier.semantics { contentDescription=label })
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Switch) { toggle(!on) }
+        .semantics(mergeDescendants=true) { stateDescription=if(on) "Ativado" else "Desativado" },
+        verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f).padding(end=8.dp))
+        Switch(on,null)
     }
+}
+
+@Composable
+private fun RetroSettings(kind: RetroKind,draft: RetroStyle,change: (RetroStyle)->Unit) {
+    val colors=remember(kind) { List(4) { RetroKit(kind,RetroStyle(finish=it),false).body } }
+    val displays=remember(kind) { List(4) { RetroKit(kind,RetroStyle(screen=it),false).glass } }
+    val accents=remember(kind) { (listOf(kind.signal)+retroColors).map { Color(it) } }
+    PickRetro("Acabamento",listOf("Original","Grafite","Marfim","Oceano"),draft.finish,colors) { change(draft.copy(finish=it)) }
+    PickRetro("Destaque",listOf("Original","Âmbar","Menta","Coral","Gelo","Lilás","Creme"),draft.color,accents) { change(draft.copy(color=it)) }
+    PickRetro("Display",listOf("Original","Preto","Papel","Petróleo"),draft.screen,displays) { change(draft.copy(screen=it)) }
+    PickRetro("Textura",listOf("Lisa","Carbono","Grade","Diagonal","Pontos","Losangos"),draft.pattern) { change(draft.copy(pattern=it)) }
+    PickRetro("Teclas",listOf("Originais","Retas","Ovais"),draft.keys) { change(draft.copy(keys=it)) }
+    Text("Iluminação · ${draft.light}%",Modifier.padding(top=14.dp),style=MaterialTheme.typography.titleSmall)
+    Slider(draft.light.toFloat(),{ change(draft.copy(light=it.roundToInt())) },
+        Modifier.semantics { contentDescription="Iluminação" },valueRange=0f..100f)
+    HorizontalDivider()
+    val speeds=listOf(0,50,75,100,125,150)
+    PickRetro("Movimento",listOf("Desligado","50%","75%","100%","125%","150%"),speeds.indexOf(draft.speed)) {
+        change(draft.copy(speed=speeds[it]))
+    }
+    RetroToggle("Resposta háptica",draft.feedback) { change(draft.copy(feedback=it)) }
+    if(kind==TAPE) RetroToggle("Lados A e B",draft.sides) { change(draft.copy(sides=it)) }
+    if(kind==CRT) RetroToggle("Linhas de varredura",draft.scanlines) { change(draft.copy(scanlines=it)) }
+    if(kind in setOf(CRT,RACK,REELS)) RetroToggle("Medidor e visualização",draft.meters) { change(draft.copy(meters=it)) }
+    TextButton({ change(RetroStyle()) },Modifier.fillMaxWidth()) { Text("Restaurar este aparelho") }
 }
 
 @Composable
@@ -64,53 +130,61 @@ internal fun RetroStudio(model: MusicViewModel,kind: RetroKind,portrait: Track?,
     val shelf=LocalShelves.current[kind.id] ?: StudioShelf()
     var draft by rememberSaveable(kind,stateSaver=retroSaver) { mutableStateOf(shelf.retro ?: RetroStyle()) }
     val state by model.playback.state.collectAsStateWithLifecycle()
+    val sample=if(state.current==null) PlaybackState(current=portrait,duration=portrait?.durationMs ?: 0) else state
     val active=model.interfaceId==kind.id
     var large by rememberSaveable { mutableStateOf(false) }
+    val scroll=rememberScrollState()
     Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(horizontal=14.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                ReturnStrip("Retro Studio · "+kind.title,close)
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(if(large) 1f else .51f),Alignment.Center) {
-                    val density=LocalDensity.current
-                    val scale=minOf(maxWidth/344.dp,maxHeight/550.dp).coerceIn(.1f,1.35f)
-                    CompositionLocalProvider(LocalDensity provides Density(density.density*scale,1f),
-                        LocalStudioMotion provides true,LocalDisplay provides null) {
-                        val motion=retroMotion()
-                        val kit=remember(kind,draft,motion) { RetroKit(kind,draft,motion) }
-                        val sample=if(state.current==null) PlaybackState(current=portrait,duration=portrait?.durationMs ?: 0) else state
-                        Box(Modifier.size(344.dp,550.dp)) {
-                            RetroConsole(kit,model,sample,null,WheelPage.HOME,{}) { RetroPlayer(kit,model,sample,null) }
+            val motion=retroMotion()
+            val kit=remember(kind,draft,motion) { RetroKit(kind,draft,motion) }
+            Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=14.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
+                    IconButton(close) { Icon(Icons.Rounded.Close,"Fechar Retro Studio") }
+                    Column(Modifier.weight(1f).padding(horizontal=5.dp)) {
+                        Text("Retro Studio",style=MaterialTheme.typography.labelMedium,
+                            color=MaterialTheme.colorScheme.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(kind.title,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    IconButton({ large=!large }) {
+                        Icon(if(large) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                            if(large) "Voltar aos ajustes" else "Ampliar prévia")
+                    }
+                }
+                // Only the middle pane flexes. Neither scaled content nor the scroller
+                // is allowed to draw over the fixed, safe-area action below.
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    val preview: @Composable (Modifier)->Unit = { m ->
+                        RetroPreview(model,kit,sample,m.clip(RoundedCornerShape(16.dp)).background(Color(0xff0b0c10)))
+                    }
+                    val settings: @Composable (Modifier)->Unit = { m ->
+                        Column(m.clipToBounds().verticalScroll(scroll).padding(bottom=14.dp)) {
+                            RetroSettings(kind,draft) { draft=it }
+                        }
+                    }
+                    when {
+                        large -> preview(Modifier.fillMaxSize())
+                        maxWidth>=580.dp || maxWidth>maxHeight -> Row(Modifier.fillMaxSize(),
+                            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            preview(Modifier.weight(.41f).fillMaxHeight())
+                            settings(Modifier.weight(.59f).fillMaxHeight())
+                        }
+                        else -> Column(Modifier.fillMaxSize()) {
+                            preview(Modifier.fillMaxWidth().weight(.46f))
+                            settings(Modifier.fillMaxWidth().weight(.54f))
                         }
                     }
                 }
-                if(!large) Column(Modifier.fillMaxWidth().weight(.49f).verticalScroll(rememberScrollState())) {
-                    PickRetro("Acabamento",listOf("Original","Grafite","Marfim","Oceano"),draft.finish) { draft=draft.copy(finish=it) }
-                    PickRetro("Destaque",listOf("Original","Âmbar","Menta","Coral","Gelo","Lilás","Creme"),draft.color) { draft=draft.copy(color=it) }
-                    PickRetro("Display",listOf("Original","Preto","Papel","Petróleo"),draft.screen) { draft=draft.copy(screen=it) }
-                    PickRetro("Textura",listOf("Lisa","Carbono","Grade","Diagonal","Pontos","Losangos"),draft.pattern) { draft=draft.copy(pattern=it) }
-                    PickRetro("Teclas",listOf("Originais","Retas","Ovais"),draft.keys) { draft=draft.copy(keys=it) }
-                    Text("Iluminação · ${draft.light}%")
-                    Slider(draft.light.toFloat(),{ draft=draft.copy(light=it.roundToInt()) },valueRange=0f..100f)
-                    val speeds=listOf(0,50,75,100,125,150)
-                    PickRetro("Movimento",listOf("Desligado","50%","75%","100%","125%","150%"),speeds.indexOf(draft.speed)) {
-                        draft=draft.copy(speed=speeds[it])
+                Button({
+                    val updated=shelf.copy(retro=draft.bounded())
+                    model.save {
+                        saveStudio(kind.id,updated)
+                        if(!active) model.selectInterface(kind.id)
                     }
-                    RetroToggle("Resposta háptica",draft.feedback) { draft=draft.copy(feedback=it) }
-                    if(kind==TAPE) RetroToggle("Lados A e B",draft.sides) { draft=draft.copy(sides=it) }
-                    if(kind==CRT) RetroToggle("Linhas de varredura",draft.scanlines) { draft=draft.copy(scanlines=it) }
-                    if(kind in setOf(CRT,RACK,REELS)) RetroToggle("Medidor e visualização",draft.meters) { draft=draft.copy(meters=it) }
-                    TextButton({ draft=RetroStyle() }) { Text("Restaurar este aparelho") }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                    TextButton({ large=!large }) { Text(if(large) "Ajustar" else "Ampliar") }
-                    Button({
-                        val updated=shelf.copy(retro=draft.bounded())
-                        model.save {
-                            saveStudio(kind.id,updated)
-                            if(!active) model.selectInterface(kind.id)
-                        }
-                        close()
-                    },Modifier.weight(1f)) { Text(if(active) "Salvar" else "Aplicar interface") }
+                    close()
+                },Modifier.widthIn(max=540.dp).fillMaxWidth().padding(top=8.dp).heightIn(min=52.dp)) {
+                    Text(if(active) "Salvar" else "Aplicar interface")
                 }
             }
         }

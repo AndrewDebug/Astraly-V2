@@ -21,7 +21,7 @@ internal enum class RetroKind(
     REELS("Reel to Reel","RT • 04",0xffc9c7bd,0xff181b1c,0xffffa25b,2,WheelKind.HIFI,.035f,1.88f),
     BOOM("Boombox","BX • 05",0xff353941,0xff101419,0xffff7264,1,WheelKind.PIXEL,.04f,2.03f),
     RACK("Hi-Fi Rack","HF • 06",0xff24292c,0xff090f11,0xff87eabe,2,WheelKind.HIFI,.022f,2.35f),
-    CRT("Retro CRT","VT • 07",0xff545b54,0xff081910,0xff84f5aa,2,WheelKind.TERMINAL,.09f,2.1f),
+    CRT("Retro CRT","VT • 07",0xffc0bba8,0xff081910,0xff84f5aa,2,WheelKind.TERMINAL,.09f,2.1f),
     JUKE("Jukebox","JB • 08",0xff501e32,0xff260f1c,0xffffcb75,3,WheelKind.GOLD,.068f,2.5f);
 
     val id get()="retro-"+name.lowercase()

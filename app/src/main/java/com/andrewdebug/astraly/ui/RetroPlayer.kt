@@ -1,6 +1,8 @@
 package com.andrewdebug.astraly.ui
 
 import android.Manifest
+import android.media.AudioManager
+import android.view.HapticFeedbackConstants
 import android.content.pm.PackageManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -44,7 +46,7 @@ private fun RetroArtwork(model: MusicViewModel,track: Track,modifier: Modifier) 
     }
 }
 
-private fun Modifier.scanLines(k: RetroKit)=if(k.kind!=CRT || !k.style.scanlines) this else drawWithCache {
+internal fun Modifier.scanLines(k: RetroKit)=if(k.kind!=CRT || !k.style.scanlines) this else drawWithCache {
     val lines=Path()
     var y=0f
     while(y<size.height) {
@@ -56,46 +58,9 @@ private fun Modifier.scanLines(k: RetroKit)=if(k.kind!=CRT || !k.style.scanlines
     }
 }
 
-@Composable
-private fun Readout(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?) {
-    val song=state.current
-    val f=k.face
-    val shape=RoundedCornerShape(when(k.kind) { RACK,REELS -> 3.dp; CRT -> 19.dp; MD -> 15.dp; else -> 9.dp })
-    val line=when {
-        state.failed -> "Indisponível"
-        state.buffering -> "Carregando…"
-        song==null -> "Buscar música"
-        state.advancing -> "Reproduzindo"
-        else -> "Em pausa"
-    }
-    val label=state.remote?.via ?: state.audioLabel ?: "Astraly"
-    Column(Modifier.fillMaxWidth().clip(shape).background(k.glass).border(1.dp,f.edge,shape)
-        .scanLines(k).padding(horizontal=11.dp,vertical=7.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=routes!=null,
-            role=Role.Button,onClickLabel=if(song!=null) "Opções da faixa" else "Buscar") {
-                routes?.go(if(song!=null) OPTIONS else SEARCH)
-            },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            if(song!=null && k.kind!=CRT) {
-                val edge=when(k.kind) { VINYL,JUKE -> 76.dp; MD,RACK -> 52.dp; else -> 58.dp }
-                key(song.id) { RetroArtwork(model,song,Modifier.size(edge)) }
-            }
-            Column(Modifier.weight(1f)) {
-                val title=song?.title?.ifBlank { "Título indisponível" } ?: "Escolher música"
-                val slide=if(k.moving && routes!=null) Modifier.basicMarquee(iterations=2,initialDelayMillis=1600) else Modifier
-                Letter(f,if(k.kind==CRT) "> $title" else title,slide,if(k.kind==VINYL || k.kind==JUKE) 19 else 16,
-                    k.phosphor,strong=true)
-                Letter(f,song?.artist?.takeIf { it.isNotBlank() } ?: if(song==null) "Álbuns e playlists" else "—",size=13,ink=f.signal)
-                Letter(f,"$line  ·  $label",size=11,ink=if(k.kind==CRT) k.phosphor.copy(.8f) else f.quiet)
-            }
-        }
-        if(song!=null) {
-            WheelClock(f,state,if(routes==null) null else model,remember(song.id,state.remote?.identity) { Scrub() },inlineClock=true)
-        }
-        if(k.kind==RACK && !state.external) state.audioInfo?.takeIf { it.isNotBlank() }?.let {
-            Letter(f,it,size=11,ink=f.quiet,lines=2)
-        }
-    }
-}
+// Disabled clickable nodes can consume taps on the parent gallery tile.
+private fun Modifier.deviceAction(routes: WheelNav?,label: String,run: (WheelNav)->Unit)=
+    if(routes==null) this else clickable(role=Role.Button,onClickLabel=label) { run(routes) }
 
 @Composable
 private fun Signal(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?,modifier: Modifier) {
@@ -106,15 +71,18 @@ private fun Signal(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes
     val real=visible && routes!=null && !state.external && granted && state.advancing && !state.buffering && session.id>0 &&
         resume==Lifecycle.State.RESUMED && LocalTabVisible.current && LocalWindowInfo.current.isWindowFocused && k.moving
     val analog=k.kind==REELS
-    Box(modifier.onGloballyPositioned { visible=!it.boundsInWindow().isEmpty }.clip(RoundedCornerShape(7.dp)).background(Color(0xff080d0e)).scanLines(k)
-        .clickable(enabled=routes!=null,role=Role.Button,onClickLabel=if(state.external) "Fonte" else "Audio Lab") {
-            routes?.go(if(state.external) CONNECT else LAB)
+    Box(modifier.onGloballyPositioned { visible=!it.boundsInWindow().isEmpty }.clip(RoundedCornerShape(7.dp)).background(if(k.kind==CRT) Color.Transparent else Color(0xff080d0e))
+        .deviceAction(routes,if(state.external) "Fonte" else "Audio Lab") {
+            it.go(if(state.external) CONNECT else LAB)
         },Alignment.Center) {
         if(real) LiveCanvas(session.id,remember(k.kind) {
             AudioLabSettings(style=if(k.kind==CRT) LabStyle.WAVEFORM else LabStyle.BARS,glow=0)
-        },k.accent,if(k.kind==CRT) k.accent else Color(0xfffbc476),analog=analog)
+        },if(k.kind==CRT) k.phosphor else k.accent,if(k.kind==CRT) k.phosphor else Color(0xfffbc476),analog=analog)
         else {
-            if(analog) AnalogMeter { null }
+            if(analog) {
+                AnalogMeter { null }
+                return@Box
+            }
             val status=when {
                 state.external -> state.remote?.via.orEmpty()
                 routes==null -> "Audio Lab"
@@ -136,8 +104,8 @@ private fun EqualizerStrip(k: RetroKit,model: MusicViewModel,state: PlaybackStat
     }
     val settings by model.audio.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().background(Color(0xff101419),RoundedCornerShape(5.dp))
-        .clickable(enabled=routes!=null,role=Role.Button,onClickLabel="Ajustar equalizador") { routes?.audio=true }
-        .heightIn(min=46.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        .deviceAction(routes,"Ajustar equalizador") { it.audio=true }
+        .heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
         Letter(k.face,if(settings.equalizer) "EQ  •  ON" else "EQ  •  OFF",Modifier.padding(end=13.dp),11,k.accent,true)
         Canvas(Modifier.weight(1f).height(32.dp).semantics { contentDescription="Ganhos configurados do equalizador" }) {
             val step=size.width/settings.gains.size.coerceAtLeast(1)
@@ -158,7 +126,7 @@ private fun JukeCatalog(k: RetroKit,model: MusicViewModel,routes: WheelNav?) {
     val records=remember(shelf) { shelf.filter { it.print==null && it.songs.isNotEmpty() }.take(24) }
     var pair by rememberSaveable { mutableIntStateOf(0) }
     val page=pair.coerceIn(0,(records.size-1).coerceAtLeast(0)/2)
-    val open=LocalCatalog.current
+    val open=if(routes!=null) LocalCatalog.current else null
     Crossfade(page,animationSpec=tween(k.duration),label="Cartões") { group ->
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
             repeat(2) { i ->
@@ -166,9 +134,9 @@ private fun JukeCatalog(k: RetroKit,model: MusicViewModel,routes: WheelNav?) {
                 val disc=records.getOrNull(n)
                 val route=disc?.songs?.firstOrNull()?.albumRoute(disc.artist)
                 val label=disc?.title ?: if(i==0) "Descobrir" else "Favoritos"
-                Column(Modifier.weight(1f).background(Color(0xffffeac6),RoundedCornerShape(5.dp))
-                    .clickable(enabled=routes!=null,role=Role.Button) {
-                        if(route!=null) open(route) else routes?.go(if(disc!=null) ALBUMS else if(i==0) SEARCH else LIKES)
+                Column(Modifier.weight(1f).heightIn(min=48.dp).background(Color(0xffffeac6),RoundedCornerShape(5.dp))
+                    .deviceAction(routes,label) {
+                        if(route!=null) open?.invoke(route) else it.go(if(disc!=null) ALBUMS else if(i==0) SEARCH else LIKES)
                     }.padding(7.dp)) {
                     Letter(k.face,"№ "+(n+1).toString().padStart(2,'0')+"   •   "+(disc?.artist ?: "Astraly"),
                         size=11,ink=Color(0xff81233e))
@@ -177,68 +145,92 @@ private fun JukeCatalog(k: RetroKit,model: MusicViewModel,routes: WheelNav?) {
             }
         }
     }
-    if(records.size>2) Letter(k.face,"Outras seleções   ›",Modifier.fillMaxWidth().clickable {
+    if(records.size>2) Letter(k.face,"Outras seleções   ›",Modifier.fillMaxWidth().deviceAction(routes,"Outras seleções") {
         pair=if((page+1)*2<records.size) page+1 else 0
-    }.padding(vertical=7.dp),13,k.ink,true,center=true)
+    }.heightIn(min=48.dp).padding(vertical=12.dp),13,k.ink,true,center=true)
 }
 
 @Composable
-internal fun RetroPlayer(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?) {
+internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?,
+                       studio: ()->Unit={}): RetroDeck {
     val kind=k.kind
     var loaded by rememberSaveable(kind) { mutableStateOf(true) }
     var side by rememberSaveable(kind) { mutableStateOf(false) }
-    val b=k.style.sides && side
-    val analog=kind==REELS && k.style.meters
-    val eq=kind==BOOM || kind==RACK
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val reserve=when {
-            analog -> 292
-            kind==RACK -> 299
-            eq -> 254
-            kind==JUKE -> 304
-            else -> 203
+    val sideB=k.style.sides && side
+    val song=state.current
+    val view=LocalView.current
+    val preview=routes==null
+    val feedback=!preview && k.style.feedback && LocalFoundation.current.haptics
+    val audio=LocalContext.current.getSystemService(AudioManager::class.java)
+    val player=model.playback
+    val focused=LocalWindowInfo.current.isWindowFocused
+    val level=if(!preview && (kind==RACK || kind==BOOM) && focused)
+        mediaVolume(audio) else null
+    val status=when {
+        state.failed -> "Indisponível"
+        state.buffering -> "Carregando…"
+        song==null -> "Buscar"
+        state.advancing -> "Reproduzindo"
+        else -> "Em pausa"
+    }
+    fun press(button: DeckKey) {
+        if(routes==null) return
+        if(button==DeckKey.PLAY || button==DeckKey.NEXT || button==DeckKey.PREV) {
+            val live=player.state.value
+            if(live.current?.id!=song?.id || live.remote?.identity!=state.remote?.identity ||
+                live.remote?.packageName!=state.remote?.packageName) return
         }
-        val height=(maxHeight-reserve.dp).coerceIn(95.dp,maxOf(95.dp,maxWidth/kind.ratio))
-        val stage=Modifier.fillMaxWidth().height(height)
-        val width=minOf(maxWidth,height*kind.ratio)
-        val actual=width/kind.ratio
-        val gap=((maxHeight-height-reserve.dp)/5+7.dp).coerceIn(6.dp,19.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min=maxHeight),
-            verticalArrangement=Arrangement.spacedBy(gap,Alignment.CenterVertically)) {
-            val first=kind==MD || kind==RACK || kind==BOOM
-            if(first) Readout(k,model,state,routes)
-            Box(stage,Alignment.Center) {
-                RetroMechanism(k,if(routes==null) null else model,state,Modifier.fillMaxSize(),loaded,b)
-                if((kind==TAPE || kind==MD) && loaded) {
-                    val md=kind==MD
-                    val fraction=if(md) .835f else .166f
-                    val label=state.current?.album ?: state.current?.title ?: "ASTRALY"
-                    if(actual>=136.dp) Letter(k.face,(if(!md && k.style.sides) (if(b) "B   /   " else "A   /   ") else "")+label,
-                        Modifier.width(width*(if(md) .5f else .68f)).offset(y=actual*fraction-actual/2),
-                        11,if(md) Color.White else Color(0xff152033),true,center=true)
-                }
-                if(kind==CRT || kind==RACK) {
-                    if(k.style.meters) Signal(k,model,state,routes,Modifier.fillMaxWidth(.82f).fillMaxHeight(.66f))
-                    else Letter(k.face,if(kind==CRT) "ASTRALY  /  CRT" else "ASTRALY  •  HI-FI",size=15,ink=k.accent,strong=true)
-                }
-            }
-            if(kind==JUKE) JukeCatalog(k,model,routes)
-            if(analog) Signal(k,model,state,routes,Modifier.fillMaxWidth().height(78.dp))
-            if(eq) EqualizerStrip(k,model,state,routes)
-            if(kind==RACK) {
-                val level=if(routes!=null && LocalWindowInfo.current.isWindowFocused)
-                    mediaVolume(LocalContext.current.getSystemService(android.media.AudioManager::class.java)) else null
-                Row(Modifier.fillMaxWidth().background(k.glass,RoundedCornerShape(4.dp)),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Letter(k.face,"AMP   /   VOL  "+(level ?: "—"),Modifier.weight(1f).padding(start=9.dp),12,k.face.signal,true)
-                    Letter(k.face,"Fila   ›",Modifier.clickable(enabled=routes!=null) { routes?.go(QUEUE) }.padding(10.dp),12,k.face.text)
-                }
-            }
-            if(!first) Readout(k,model,state,routes)
-            DeckActions(k,state,routes,loaded,{ loaded=!loaded },b,{ side=!side })
-            if(kind in setOf(TAPE,MD,REELS,VINYL,BOOM)) Letter(k.face,
-                if(!loaded) "Compartimento aberto · áudio independente" else "Representação ilustrativa",
-                Modifier.fillMaxWidth(),11,k.ink.copy(.8f),center=true,lines=2)
+        if(feedback) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        when(button) {
+            DeckKey.PLAY -> player.toggle()
+            DeckKey.PREV -> player.previous()
+            DeckKey.NEXT -> player.next()
+            DeckKey.EJECT -> loaded=!loaded
+            DeckKey.SIDE -> side=!side
+            DeckKey.STUDIO -> studio()
+            DeckKey.GALLERY -> routes.go(GALLERY)
+            DeckKey.MENU -> routes.go(MUSIC)
+            DeckKey.SONG -> routes.go(if(song==null) SEARCH else OPTIONS)
+            DeckKey.SOURCE -> routes.go(CONNECT)
+            DeckKey.QUEUE -> routes.go(QUEUE)
+            DeckKey.LYRICS -> routes.go(VERSES)
+            DeckKey.ALBUMS -> routes.go(ALBUMS)
+            DeckKey.PLAYLISTS -> routes.go(MIXES)
+            DeckKey.ARTISTS -> routes.go(ARTISTS)
+            DeckKey.FLOW -> routes.go(FLOW)
+            DeckKey.FILES -> routes.go(FILES)
+            DeckKey.LAB -> routes.go(LAB)
+            DeckKey.SEARCH -> routes.go(SEARCH)
+            DeckKey.LESS, DeckKey.MORE -> try {
+                val dir=if(button==DeckKey.MORE) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC,dir,AudioManager.FLAG_SHOW_UI)
+            } catch(_: SecurityException) { model.messages.tryEmit("O Android controla este volume.") }
         }
     }
+    return RetroDeck(k,preview,loaded,sideB,state.playing,song!=null,
+        song?.title?.ifBlank { "Título indisponível" } ?: "Escolher música",
+        song?.artist?.takeIf { it.isNotBlank() } ?: if(song==null) "Álbuns e playlists" else "—",
+        song?.album.orEmpty(),state.remote?.via ?: state.audioLabel ?: "Astraly",status,
+        if(state.external) null else state.audioInfo,level,
+        enabled={ button -> when(button) {
+            DeckKey.PLAY -> song!=null && state.canToggle
+            DeckKey.PREV -> song!=null && state.canPrevious
+            DeckKey.NEXT -> song!=null && state.hasNext
+            DeckKey.LYRICS -> song!=null
+            DeckKey.MORE,DeckKey.LESS -> audio!=null && !audio.isVolumeFixed
+            else -> true
+        } },press=::press,
+        mechanism={ RetroMechanism(k,if(preview) null else model,state,it,loaded,sideB) },
+        art={ mod ->
+            if(song!=null) key(song.id) {
+                if(preview) Cover(song,mod) else RetroArtwork(model,song,mod)
+            }
+        },
+        clock={
+            if(song!=null) WheelClock(k.face,state,if(preview) null else model,
+                remember(song.id,state.remote?.identity) { Scrub() },inlineClock=true)
+        },
+        signal={ Signal(k,model,state,routes,it) },
+        equalizer={ EqualizerStrip(k,model,state,routes) },
+        catalogue={ JukeCatalog(k,model,routes) })
 }

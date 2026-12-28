@@ -205,10 +205,10 @@ internal fun WheelManageQueue(model: MusicViewModel, rows: List<com.andrewdebug.
 
 @Composable
 internal fun WheelDialog(close: ()->Unit,content: @Composable ()->Unit) {
-    androidx.compose.ui.window.Dialog(close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+    androidx.compose.ui.window.Dialog(close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalDisplay provides null,LocalBottomSpace provides 0.dp) {
-                Box(Modifier.safeDrawingPadding()) { content() }
+                Box(Modifier.fillMaxSize().discSafeBounds()) { content() }
             }
         }
     }

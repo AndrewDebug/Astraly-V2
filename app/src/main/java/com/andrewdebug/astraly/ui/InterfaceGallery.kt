@@ -79,13 +79,17 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     customizing?.let { WheelStudio(model, it, portrait) { customizing = null } }
     if (studio) ClassicStudio(model, portrait) { studio = false }
     val gallery = rememberLazyGridState()
-    val bottom = LocalBottomSpace.current + 22.dp
+    // The host's measured lower bar already includes navigation insets.
+    // Limit the viewport, so even a moving tile cannot pass behind the bar.
+    val reserved = PaddingValues(bottom = LocalBottomSpace.current)
+    val bottom = 22.dp
     fun close() { if (detail != null) selected = null else back() }
     BackHandler(detail != null && LocalTabVisible.current) { close() }
     OnReselect { if (detail != null) selected = null else gallery.scrollToItem(0) }
     val type = MaterialTheme.typography
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(reserved).consumeWindowInsets(reserved)
+        .windowInsetsPadding(discInsets()).clipToBounds()) {
         ReturnStrip(detail?.title ?: "Interfaces", ::close)
         if (detail == null) {
             val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.7f)
@@ -111,7 +115,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                     Text("Retro Collection · 8", Modifier.semantics { heading() }, style = type.headlineSmall)
                 }
                 items(RetroKind.entries, key = { it.id }) { device ->
-                    RetroTile(device, device == retro) { deck=device }
+                    RetroTile(model,device,portrait,device == retro) { deck=device }
                 }
                 WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -161,7 +165,7 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
             val position = sequence.indexOf(detail)
             val previous = sequence[(position - 1).mod(sequence.size)]
             val next = sequence[(position + 1).mod(sequence.size)]
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = bottom),
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -177,10 +181,6 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                             IdentityIcon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Comparar com ${next.title}")
                         }
                     }
-                    Button({ changingTo = detail.id; model.selectInterface(detail.id) },
-                        Modifier.fillMaxWidth().padding(top = 13.dp), enabled = activeId != detail.id) {
-                        Text(if (activeId == detail.id) "Interface em uso" else "Aplicar interface")
-                    }
                     Text("A música, a fila e os efeitos continuam como estão.", style = type.bodySmall,
                         color = c.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
@@ -195,6 +195,11 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
                     if (playing == null) Text("Ao tocar uma música, você também pode ver o player com a capa atual.",
                         style = type.bodySmall, modifier = Modifier.padding(top = 7.dp))
                 }
+            }
+            Button({ changingTo = detail.id; model.selectInterface(detail.id) },
+                Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=6.dp).heightIn(min=52.dp),
+                enabled = activeId != detail.id) {
+                Text(if (activeId == detail.id) "Interface em uso" else "Aplicar interface")
             }
         }
     }

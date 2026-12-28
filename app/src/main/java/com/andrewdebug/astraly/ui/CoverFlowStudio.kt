@@ -32,9 +32,9 @@ internal fun CoverFlowStudio(style: FlowStyle,albums: List<DiscRecord>,vault: Di
                              close: ()->Unit, save: (FlowStyle)->Unit) {
     var draft by remember { mutableStateOf(style) }
     var selected by remember { mutableIntStateOf(index) }
-    Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false)) {
+    Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
+            Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=16.dp)) {
                 ReturnStrip("Cover Flow Studio",close)
                 FlowStage(albums,vault,draft,selected,{selected=it},{},Modifier.fillMaxWidth().weight(1f),true)
                 Column(Modifier.fillMaxWidth().weight(1.2f).verticalScroll(rememberScrollState())) {

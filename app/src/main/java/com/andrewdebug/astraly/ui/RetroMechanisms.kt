@@ -149,10 +149,12 @@ private fun DrawScope.reels(tone: Color,t: Float,angle: Float,spoke: Path) {
     plate(152f,161f,56f,10f,2f,rubber)
 }
 
-private fun DrawScope.boxSpeakers(tone: Color,t: Float,angle: Float) {
+private fun DrawScope.boxSpeakers(tone: Color,t: Float,angle: Float,body: Color) {
     plate(73f,4f,214f,39f,10f,graphite,aluminium)
     plate(84f,14f,192f,26f,5f,rubber)
-    plate(2f,31f,356f,143f,10f,Color(0xff24262c),aluminium.copy(.65f))
+    plate(64f,25f,28f,8f,2f,aluminium)
+    plate(268f,25f,28f,8f,2f,aluminium)
+    plate(2f,31f,356f,146f,9f,lerp(body,graphite,.4f),aluminium.copy(.52f))
     for(x in listOf(65f,295f)) {
         val p=Offset(x,110f)
         drawCircle(rubber,55f,p); ring(p,53f,aluminium,2f)
@@ -170,7 +172,7 @@ private fun DrawScope.boxSpeakers(tone: Color,t: Float,angle: Float) {
     plate(134f,119f,92f,7f,0f,tone)
     plate(128f,39f,104f,4f,2f,graphite)
     plate(128f,39f,104f*t,4f,2f,tone)
-    repeat(6) { i -> plate(127f+i*18,151f,15f,11f,1f,if(i==1) tone else aluminium) }
+    plate(132f,152f,96f,6f,2f,rubber,aluminium.copy(.4f))
 }
 
 private fun DrawScope.console(kind: RetroKind,tone: Color,lit: Color) {
@@ -190,8 +192,15 @@ private fun DrawScope.console(kind: RetroKind,tone: Color,lit: Color) {
                 drawArc(aluminium.copy(.4f),180f,180f,false,Offset(102f+i*6,59f+i*6),
                     Size(156f-i*12,156f-i*12),style=Stroke(1f))
             }
-            drawCircle(tone,28f,Offset(180f,137f)); drawCircle(graphite,6f,Offset(180f,137f))
+            drawArc(tone,180f,180f,true,Offset(152f,109f),Size(56f,56f))
+            drawCircle(graphite,6f,Offset(180f,137f))
             plate(21f,135f,318f,6f,3f,lit)
+            for(x in listOf(43f,317f)) {
+                repeat(3) { i ->
+                    val length=27f-i*5f
+                    plate(x-length/2,103f+i*9, length,4f,2f,paper)
+                }
+            }
         }
         CRT -> {
             plate(5f,8f,350f,154f,25f,graphite,aluminium.copy(.6f))
@@ -275,7 +284,7 @@ internal fun RetroMechanism(kit: RetroKit,model: MusicViewModel?,state: Playback
                                 }
                             }
                             REELS -> reels(tone,t,angle.value,spoke)
-                            BOOM -> boxSpeakers(tone,t,angle.value)
+                            BOOM -> boxSpeakers(tone,t,angle.value,kit.body)
                             VINYL -> turntable(tone,t,angle.value,arm.value)
                             else -> console(kind,tone,kit.light)
                         }

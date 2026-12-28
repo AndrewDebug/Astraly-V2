@@ -33,7 +33,7 @@ internal fun UiGallery(model: MusicViewModel) {
         if(active) Text(packId(model.interfaceId),color=MaterialTheme.colorScheme.primary)
         TextButton({ open=true }) { Text("Gerenciar e importar interfaces") }
     }
-    if(open) Dialog({ open=false },properties=DialogProperties(usePlatformDefaultWidth=false)) {
+    if(open) Dialog({ open=false },properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
             UiManager(model) { open=false }
         }
@@ -98,7 +98,7 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
     }
     BackHandler { back() }
     val current=review
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=16.dp)) {
+    Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=16.dp)) {
         ReturnStrip(if(current==null) "Minhas interfaces" else "Prévia",::back)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(status.isNotBlank()) Text(status,Modifier.padding(vertical=8.dp))
