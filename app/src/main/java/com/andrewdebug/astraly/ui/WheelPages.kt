@@ -218,6 +218,7 @@ internal fun WheelQueue(model: MusicViewModel,routes: WheelNav,state: PlaybackSt
 internal fun WheelSearch(model: MusicViewModel) {
     val f = checkNotNull(LocalDisplay.current).face
     val focus = LocalFocusManager.current
+    val retro = LocalRetroDeck.current
     val state = model.search
     val library by model.library.collectAsStateWithLifecycle()
     val show = songOptions(model)
@@ -234,14 +235,17 @@ internal fun WheelSearch(model: MusicViewModel) {
                         field()
                     }
                 })
-            Box(Modifier.size(width=48.dp,height=36.dp).clickable(role=Role.Button,onClickLabel="Buscar",onClick=::submit),Alignment.Center) {
+            if(retro!=null) Box(Modifier.heightIn(min=48.dp).clickable(role=Role.Button,onClick=::submit)
+                .padding(horizontal=10.dp),Alignment.Center) {
+                Stamp("Buscar",retro.readout,14,bold=true)
+            } else Box(Modifier.size(width=48.dp,height=36.dp).clickable(role=Role.Button,onClickLabel="Buscar",onClick=::submit),Alignment.Center) {
                 Letter(f,"→",size=21)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             Category.entries.forEach { cat ->
                 val on = state.category==cat
-                Box(Modifier.heightIn(min=33.dp).background(if(on) f.accent else f.glass)
+                Box(Modifier.heightIn(min=if(retro==null) 33.dp else 48.dp).background(if(on) f.accent else f.glass)
                     .clickable(role=Role.Tab){ focus.clearFocus(); model.submit(category=cat) }.padding(horizontal=10.dp),
                     Alignment.Center) { Letter(f,cat.label,size=12,ink=if(on) contrast(f.accent) else f.text) }
             }

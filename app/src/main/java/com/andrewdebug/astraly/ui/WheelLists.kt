@@ -78,6 +78,7 @@ internal fun Letter(f: Face, value: String, mod: Modifier = Modifier, size: Int 
 
 @Composable
 internal fun WheelList(options: List<Option>, directory: Boolean = false, empty: String = "Nenhum item", context: List<Track> = emptyList()) {
+    LocalRetroDeck.current?.let { return it.Directory(options,empty) }
     val screen = checkNotNull(LocalDisplay.current)
     val f = screen.face
     val k = f.kind

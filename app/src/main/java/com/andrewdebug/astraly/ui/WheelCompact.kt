@@ -47,9 +47,10 @@ internal fun WheelBack(enabled: Boolean, action: ()->Unit) {
 @Composable
 internal fun WheelBar(label: String,action: ()->Unit) {
     val f=checkNotNull(LocalDisplay.current).face
+    val retro=LocalRetroDeck.current!=null
     Box(Modifier.fillMaxWidth().background(f.edge).clickable(role=Role.Button,onClick=action)
-        .heightIn(min=28.dp).padding(horizontal=7.dp),Alignment.Center) {
-        Letter(f,label,size=12,ink=f.signal,strong=true)
+        .heightIn(min=if(retro) 48.dp else 28.dp).padding(horizontal=7.dp),Alignment.Center) {
+        Letter(f,label,size=if(retro) 14 else 12,ink=f.signal,strong=true,lines=if(retro) 2 else 1)
     }
 }
 
@@ -58,6 +59,7 @@ internal fun WheelBar(label: String,action: ()->Unit) {
 @Composable
 private fun WheelMove(tracks: List<Track>,source: Int,cancel: ()->Unit,save: (Int)->Unit) {
     val f=checkNotNull(LocalDisplay.current).face
+    val retro=LocalRetroDeck.current!=null
     var pos by remember(tracks,source) { mutableIntStateOf(source) }
     val list=rememberLazyListState()
     BindWheel({ n ->
@@ -67,7 +69,7 @@ private fun WheelMove(tracks: List<Track>,source: Int,cancel: ()->Unit,save: (In
     },{ save(pos) })
     LaunchedEffect(pos) { list.scrollToItem((pos-1).coerceAtLeast(0)) }
     Column {
-        WheelBar("↕  ${pos+1} / ${tracks.size}   ·   Centro salva   ·   MENU cancela") { save(pos) }
+        WheelBar(if(retro) "Salvar na posição ${pos+1} de ${tracks.size}" else "↕  ${pos+1} / ${tracks.size}   ·   Centro salva   ·   MENU cancela") { save(pos) }
         LazyColumn(Modifier.weight(1f),state=list) {
             items(tracks.size) { i ->
                 val track=tracks[when {
@@ -78,8 +80,8 @@ private fun WheelMove(tracks: List<Track>,source: Int,cancel: ()->Unit,save: (In
                 }]
                 val active=i==pos
                 Letter(f,"${i+1}   "+track.title,Modifier.fillMaxWidth()
-                    .background(if(active) f.accent else f.glass).clickable { if(active) save(pos) else pos=i }
-                    .padding(7.dp),13,if(active) contrast(f.accent) else f.text,strong=active)
+                    .background(if(active) f.accent else f.glass).clickable { if(active && !retro) save(pos) else pos=i }
+                    .heightIn(min=if(retro) 48.dp else 0.dp).padding(7.dp),13,if(active) contrast(f.accent) else f.text,strong=active)
             }
         }
         WheelBar("Cancelar",cancel)
@@ -159,7 +161,7 @@ internal fun WheelPlaylist(model: MusicViewModel,routes: WheelNav,library: Libra
                 } },empty="Nenhuma outra música na biblioteca")
             }
             "choose" -> WheelList(tracks.map { t -> Option(t.title,t.artist,art=t.cover) { chosen=t.id; mode="item" } })
-            "item" -> WheelList(listOf(Option("Mover pela roda",tracks.getOrNull(index)?.title,enabled=index>=0){mode="move"},
+            "item" -> WheelList(listOf(Option(if(LocalRetroDeck.current!=null) "Mudar posição" else "Mover pela roda",tracks.getOrNull(index)?.title,enabled=index>=0){mode="move"},
                 Option("Remover da playlist",enabled=index>=0){mode="remove"}))
             "remove" -> WheelList(listOf(Option("Cancelar",tracks.getOrNull(index)?.title){back()},
                 Option("Confirmar remoção") { model.save { removeFromPlaylist(name,chosen) }; mode="songs" }))
@@ -207,7 +209,7 @@ internal fun WheelManageQueue(model: MusicViewModel, rows: List<com.andrewdebug.
 internal fun WheelDialog(close: ()->Unit,content: @Composable ()->Unit) {
     androidx.compose.ui.window.Dialog(close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalDisplay provides null,LocalBottomSpace provides 0.dp) {
+            CompositionLocalProvider(LocalDisplay provides null,LocalRetroDeck provides null,LocalBottomSpace provides 0.dp) {
                 Box(Modifier.fillMaxSize().discSafeBounds()) { content() }
             }
         }
@@ -236,6 +238,8 @@ internal fun WheelLab(model: MusicViewModel,state: com.andrewdebug.astraly.playb
             if(!controls && allowed && session.id>0 && state.advancing && LocalTabVisible.current &&
                 lifecycle==androidx.lifecycle.Lifecycle.State.RESUMED)
                 LiveCanvas(session.id,options,f.signal,f.text)
+            else if(!allowed && LocalRetroDeck.current!=null)
+                WheelBar("Configurar visualizador") { controls=true }
             else Letter(f,if(!allowed) "Centro · permitir visualizador" else "Aguardando áudio",size=13)
         }
         WheelBar(options.style.label+" · Ajustar") { controls=true }

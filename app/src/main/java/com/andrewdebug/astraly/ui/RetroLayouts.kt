@@ -27,673 +27,359 @@ import androidx.compose.ui.unit.*
 import com.andrewdebug.astraly.ui.DeckKey.*
 import com.andrewdebug.astraly.ui.RetroKind.*
 
-// Mechanical controls are shared primitives. Each deck owns its chassis,
-// instrument layout and transport. Slots keep the clock and meters independent.
-internal enum class DeckKey(val label: String,val icon: ImageVector?=null) {
+import androidx.compose.runtime.saveable.rememberSaveable
+
+// ThemedDock and UtilitySheet, adapted to the existing Astraly navigation stack.
+// The five destinations never depend on which instrument happens to be open.
+internal enum class DeckKey(val label:String,val icon:ImageVector) {
+    HOME("Início",Icons.Rounded.Home), SEARCH("Buscar",Icons.Rounded.Search),
+    MENU("Biblioteca",Icons.Rounded.LibraryMusic), SETTINGS("Ajustes",Icons.Rounded.Settings),
+    GALLERY("Interfaces",Icons.Rounded.Layers), STUDIO("Studio",Icons.Rounded.Tune),
     PLAY("Tocar",Icons.Rounded.PlayArrow), PREV("Anterior",Icons.Rounded.SkipPrevious),
-    NEXT("Próxima",Icons.Rounded.SkipNext), EJECT("Ejetar",Icons.Rounded.Eject), SIDE("Lado"),
-    LESS("Diminuir volume",Icons.Rounded.Remove), MORE("Aumentar volume",Icons.Rounded.Add),
-    STUDIO("Retro Studio",Icons.Rounded.Tune), GALLERY("Interfaces",Icons.Rounded.Layers),
-    MENU("Menu",Icons.Rounded.Menu), SONG("Opções da faixa"), SOURCE("Astraly Connect"),
+    NEXT("Próxima",Icons.Rounded.SkipNext), EJECT("Ejetar",Icons.Rounded.Eject),
+    SIDE("Lado A",Icons.Rounded.SwapHoriz), LESS("Diminuir volume",Icons.Rounded.Remove),
+    MORE("Aumentar volume",Icons.Rounded.Add), SOURCE("Astraly Connect",Icons.Rounded.Cast),
     QUEUE("Fila",Icons.AutoMirrored.Rounded.QueueMusic), LYRICS("Letras",Icons.Rounded.Lyrics),
-    ALBUMS("Álbuns"), ARTISTS("Artistas"), PLAYLISTS("Playlists"), FLOW("Cover Flow"),
-    FILES("Downloads",Icons.Rounded.Download), LAB("Audio Lab"), SEARCH("Buscar")
+    SONG("Opções da faixa",Icons.Rounded.MoreHoriz), LAB("Audio Lab",Icons.Rounded.Equalizer),
+    SHUFFLE("Aleatório",Icons.Rounded.Shuffle), REPEAT("Repetir",Icons.Rounded.Repeat),
+    DOWNLOAD("Baixar",Icons.Rounded.Download), ALBUMS("Álbuns",Icons.Rounded.Album),
+    PLAYLISTS("Playlists",Icons.AutoMirrored.Rounded.PlaylistPlay), ARTISTS("Artistas",Icons.Rounded.Person),
+    FLOW("Cover Flow",Icons.Rounded.Collections), FILES("Downloads",Icons.Rounded.Folder)
 }
 
+internal class DeckTrack(val title:String,val artist:String,val active:Boolean,val play:(()->Unit)?,
+    val cover:@Composable (Modifier)->Unit)
+
 internal class RetroDeck(
-    val k: RetroKit,val preview: Boolean,val loaded: Boolean,val sideB: Boolean,
-    val playing: Boolean,val hasTrack: Boolean,val title: String,val artist: String,
-    val album: String,val source: String,val status: String,val info: String?,val level: String?,
-    val enabled: (DeckKey)->Boolean,val press: (DeckKey)->Unit,
-    val mechanism: @Composable (Modifier)->Unit,val art: @Composable (Modifier)->Unit,
-    val clock: @Composable ()->Unit,val signal: @Composable (Modifier)->Unit,
-    val equalizer: @Composable ()->Unit,val catalogue: @Composable ()->Unit
+    val k:RetroKit,val preview:Boolean,val loaded:Boolean,val sideB:Boolean,
+    val playing:Boolean,val hasTrack:Boolean,val running:Boolean,val title:String,val artist:String,
+    val album:String,val source:String,val status:String,val info:String?,val level:String?,
+    val shuffle:Boolean,val repeatMode:Int,val external:Boolean,val downloaded:Boolean,
+    val enabled:(DeckKey)->Boolean,val press:(DeckKey)->Unit,val setLevel:(Float)->Unit,
+    val art:@Composable (Modifier)->Unit,val clock:@Composable ()->Unit,
+    val signal:@Composable (Modifier)->Unit,val equalizer:@Composable ()->Unit,
+    val catalogue:@Composable ()->Unit,val queue:@Composable ()->List<DeckTrack>,
+    val verses:@Composable ()->Unit,val position:@Composable ()->State<Float>,
+    val playbackRate:Float=1f
 ) {
-    val font=when(k.kind) {
+    val kind=k.kind
+    val font=when(kind) {
         VINYL,JUKE -> FontFamily.Serif
-        CRT,RACK,REELS -> FontFamily.Monospace
+        CRT,RACK,REELS,MD -> FontFamily.Monospace
         else -> FontFamily.SansSerif
     }
-    fun description(key: DeckKey)=when {
+    val ground=Color(k.palette.ground)
+    val dock=Color(k.palette.dock)
+    val accent=k.accent
+    val screen=k.glass
+    val ink=k.face.text
+    val readout=if(kind==MD && k.style.screen==0) Color(0xff6ee7b7) else k.face.signal
+    val square=kind==RACK || kind==CRT
+    val capsule=kind==MD || kind==JUKE
+    val radius=if(square) 0.dp else if(capsule) 30.dp else 9.dp
+    fun label(key:DeckKey)=when {
         key==PLAY && playing -> "Pausar"
         key==EJECT && !loaded -> "Inserir"
-        key==SIDE -> if(sideB) "Lado B" else "Lado A"
+        key==SIDE && sideB -> "Lado B"
         key==SONG && !hasTrack -> "Buscar música"
+        key==DOWNLOAD && downloaded -> "Downloads"
+        key==REPEAT && repeatMode==1 -> "Repetir faixa"
         else -> key.label
     }
 }
 
-private val ivory=Color(0xffffefd2)
-private val coal=Color(0xff14171c)
-private val silver=Color(0xffd5d9da)
-private val LocalCompactKeys=staticCompositionLocalOf { false }
-private val mono=FontFamily.Monospace
-private val sans=FontFamily.SansSerif
+private val destinations=listOf(HOME,SEARCH,MENU,SETTINGS,GALLERY)
+internal val deckMono=FontFamily.Monospace
+internal val deckSilver=Color(0xffe4e4e7)
+internal val deckBlack=Color(0xff09090b)
 
 @Composable
-private fun Type(text: String,c: Color,pt: Int,m: Modifier=Modifier,font: FontFamily=sans,
-                 bold: Boolean=false,tracking: Float=0f,lines: Int=1,center: Boolean=false) {
-    BasicText(text,m,style=TextStyle(color=c,fontFamily=font,fontSize=pt.sp,
-        lineHeight=(pt*1.24f).sp,fontWeight=if(bold) FontWeight.Bold else FontWeight.Normal,
-        letterSpacing=tracking.sp,textAlign=if(center) TextAlign.Center else TextAlign.Start),
-        maxLines=lines,overflow=TextOverflow.Ellipsis)
+internal fun Stamp(text:String,c:Color,pt:Int,m:Modifier=Modifier,font:FontFamily=FontFamily.SansSerif,
+                   bold:Boolean=false,tracking:Float=0f,lines:Int=1,center:Boolean=false) {
+    BasicText(text,m,style=TextStyle(color=c,fontFamily=font,fontSize=pt.sp,lineHeight=(pt*1.28f).sp,
+        fontWeight=if(bold) FontWeight.Bold else FontWeight.Normal,letterSpacing=tracking.sp,
+        textAlign=if(center) TextAlign.Center else TextAlign.Start),maxLines=lines,overflow=TextOverflow.Ellipsis)
 }
 
-@Composable
-internal fun RetroDeck.Surface() {
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(),Alignment.Center) {
-        val wide=k.kind==BOOM || k.kind==RACK || k.kind==REELS
-        val width=minOf(maxWidth*(if(wide) .95f else .92f),if(wide) 480.dp else 414.dp)
-        Column(Modifier.width(width).fillMaxHeight().verticalScroll(rememberScrollState(),enabled=!preview)
-            .heightIn(min=maxHeight).padding(vertical=8.dp),
-            verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
-            CompositionLocalProvider(LocalCompactKeys provides (width/LocalDensity.current.fontScale<286.dp)) {
-                when(k.kind) {
-                    TAPE -> Portable()
-                    MD -> MiniDisc()
-                    VINYL -> Vinyl()
-                    REELS -> Recorder()
-                    BOOM -> Boombox()
-                    RACK -> Tower()
-                    CRT -> Monitor()
-                    JUKE -> Jukebox()
-                }
-            }
-        }
-    }
-}
+internal fun RetroDeck.tap(key:DeckKey)=if(preview) Modifier else Modifier.clickable(
+    enabled=enabled(key),role=Role.Button,onClickLabel=label(key)) { press(key) }
 
 @Composable
-private fun RetroDeck.case(shape: Shape,color: Color=k.body): Modifier =
-    Modifier.fillMaxWidth().clip(shape)
-        .then(vectorShell(color,Color.Transparent,contrast(color),k.style.pattern,32,105,0f))
-        .border(1.dp,lerp(color,contrast(color),.32f),shape)
-
-private fun RetroDeck.tap(key: DeckKey): Modifier = if(preview) Modifier else
-    Modifier.clickable(enabled=enabled(key),role=Role.Button,onClickLabel=description(key)) { press(key) }
-
-@Composable
-private fun RetroDeck.Key(key: DeckKey,m: Modifier,fill: Color=Color.Transparent,
-                          label: String?=null,shape: Shape=RoundedCornerShape(4.dp),
-                          ink: Color=if(fill.alpha==0f) k.ink else contrast(fill),
-                          mechanical: Boolean=false,pt: Int=12) {
-    val target=remember { MutableInteractionSource() }
-    val down by target.collectIsPressedAsState()
-    val travel by animateFloatAsState(if(down) 1f else 0f,tween(if(k.moving) 78 else 0),label="Curso")
-    val cut=if(fill.alpha==0f) shape else when(k.style.keys) {
+internal fun RetroDeck.Key(key:DeckKey,m:Modifier,fill:Color=Color.Transparent,
+                           text:String?=null,shape:Shape=RoundedCornerShape(5.dp),
+                           tint:Color=if(fill.alpha==0f) accent else contrast(fill),
+                           rim:Color=tint.copy(.19f),stack:Boolean=false,mechanical:Boolean=false,
+                           tab:Boolean=false,selectedTab:Boolean=false) {
+    val source=remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val depth by animateFloatAsState(if(down) 1f else 0f,tween(if(k.moving) 85 else 0),label="Tecla")
+    val active=enabled(key)
+    val fg=if(active || preview) tint else tint.copy(.45f)
+    val actual=if(tab || fill.alpha==0f) shape else when(k.style.keys) {
         1 -> RoundedCornerShape(2.dp)
         2 -> CircleShape
         else -> shape
     }
-    val compact=LocalCompactKeys.current
-    val ok=enabled(key)
-    val fg=ink.copy(alpha=if(ok || preview) .96f else .43f)
-    val action=if(preview) Modifier else Modifier.clickable(target,null,ok,role=Role.Button) { press(key) }
-    Box(m.heightIn(min=48.dp).then(action)
-        .clip(cut).drawWithCache {
-            val stroke=1.dp.toPx()
-            onDrawBehind {
-                drawRect(fill)
-                if(mechanical) {
-                    val lip=(5f-3f*travel).dp.toPx()
-                    drawRect(Color.Black.copy(.25f),Offset(0f,size.height-lip),Size(size.width,lip))
-                    drawLine(Color.White.copy(.34f),Offset.Zero,Offset(size.width,0f),2*stroke)
+    val icon=when {
+        key==PLAY && playing -> Icons.Rounded.Pause
+        key==REPEAT && repeatMode==1 -> Icons.Rounded.RepeatOne
+        key==EJECT && !loaded -> Icons.Rounded.Add
+        key==DOWNLOAD && downloaded -> Icons.Rounded.DownloadDone
+        key==SONG && !hasTrack -> SEARCH.icon
+        else -> key.icon
+    }
+    val input=if(preview) Modifier else Modifier.semantics {
+        if(tab) selected=selectedTab
+        if(key==SHUFFLE || key==REPEAT) stateDescription=if(if(key==SHUFFLE) shuffle else repeatMode!=0) "Ativo" else "Desativado"
+    }.clickable(source,null,active,role=if(tab) Role.Tab else Role.Button) { press(key) }
+    Box(m.heightIn(min=48.dp).then(input).clip(actual).background(fill).border(1.dp,rim,actual)
+        .drawWithContent {
+            if(mechanical) {
+                val lip=(3f-2f*depth).dp.toPx()
+                drawRect(Color.Black.copy(.21f),Offset(0f,size.height-lip),Size(size.width,lip))
+            }
+            drawRect(tint.copy(.14f*depth))
+            translate(0f,depth*1.5.dp.toPx()) { this@drawWithContent.drawContent() }
+        }.padding(horizontal=2.dp,vertical=4.dp),Alignment.Center) {
+        val symbol:@Composable ()->Unit={
+            Icon(icon,if(text==null) label(key) else null,Modifier.size(
+                if(tab || stack) 18.dp else if(key==PLAY) 26.dp else 21.dp),tint=fg)
+        }
+        if(text==null) symbol()
+        else if(stack) Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            symbol()
+            Stamp(text,fg,if(tab) 11 else 10,font=if(square) deckMono else FontFamily.SansSerif,bold=true,center=true,lines=2)
+        } else Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            symbol()
+            Stamp(text,fg,12,Modifier.weight(1f,false),if(square) deckMono else FontFamily.SansSerif,true,lines=2)
+        }
+    }
+}
+
+@Composable
+private fun RetroDeck.Dock(active:DeckKey?) {
+    val shape=RoundedCornerShape(radius)
+    BoxWithConstraints(Modifier.widthIn(max=680.dp).fillMaxWidth().padding(horizontal=6.dp,vertical=5.dp)
+        .background(dock,shape).border(1.dp,accent.copy(.47f),shape).padding(5.dp)) {
+        // Use measured text widths, including non-linear accessibility scaling.
+        val ruler=androidx.compose.ui.text.rememberTextMeasurer()
+        val style=TextStyle(fontSize=11.sp,fontWeight=FontWeight.Bold,fontFamily=if(square) deckMono else FontFamily.SansSerif)
+        val widths=destinations.map { key ->
+            maxOf(48f,ruler.measure(key.label,style).size.width/LocalDensity.current.density+10f)
+        }
+        val rows=when {
+            widths.sum()+16<=maxWidth.value -> listOf(destinations)
+            widths.take(3).sum()+8<=maxWidth.value -> listOf(destinations.take(3),destinations.drop(3))
+            else -> listOf(destinations.take(2),destinations.slice(2..3),destinations.takeLast(1))
+        }
+        Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            for(row in rows) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                for(key in row) {
+                    val on=key==active
+                    val fill=if(on) accent else lerp(dock,Color.White,.055f)
+                    Key(key,Modifier.weight(widths[destinations.indexOf(key)]),fill,key.label,
+                        RoundedCornerShape(radius),if(on) contrast(fill) else if(square) accent else Color(0xffe6eaf1),
+                        if(on) Color.White.copy(.36f) else accent.copy(.25f),
+                        stack=true,mechanical=!square && !capsule,tab=true,selectedTab=on)
                 }
-                drawRect(ink.copy(.15f*travel))
-            }
-        }.padding(horizontal=2.dp,vertical=3.dp),Alignment.Center) {
-        val face=Modifier.graphicsLayer { translationY=(travel*2f-(if(mechanical) 2f else 0f)).dp.toPx() }
-        val symbol=when {
-            key==PLAY && playing -> Icons.Rounded.Pause
-            key==EJECT && !loaded -> Icons.Rounded.Add
-            compact -> when(key) {
-                ALBUMS -> Icons.Rounded.Album
-                PLAYLISTS -> Icons.AutoMirrored.Rounded.PlaylistPlay
-                ARTISTS -> Icons.Rounded.Person
-                FLOW -> Icons.Rounded.Collections
-                FILES -> Icons.Rounded.Download
-                LAB -> Icons.Rounded.Equalizer
-                else -> key.icon
-            }
-            else -> key.icon
-        }
-        if((label==null || compact) && symbol!=null) Icon(symbol,description(key),face.size(if(key==PLAY) 28.dp else 21.dp),tint=fg)
-        else Type(if(key==SIDE && compact) (if(sideB) "B" else "A") else label ?: description(key),fg,pt,face.semantics { contentDescription=description(key) },
-            if(k.kind==CRT || k.kind==RACK) mono else sans,true,lines=2,center=true)
-    }
-}
-
-@Composable
-private fun RetroDeck.Metadata(m: Modifier,pt: Int=17,cover: Dp=0.dp,center: Boolean=false,
-                               primary: Color=k.phosphor,secondary: Color=k.face.signal,
-                               prefix: String="",showAlbum: Boolean=false) {
-    val moving=if(!preview && k.moving) Modifier.basicMarquee(iterations=2,initialDelayMillis=1700) else Modifier
-    Row(m.heightIn(min=48.dp).then(tap(SONG)),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(cover>0.dp && hasTrack) art(Modifier.size(cover).clip(RoundedCornerShape(3.dp)))
-        Column(Modifier.weight(1f),horizontalAlignment=if(center) Alignment.CenterHorizontally else Alignment.Start) {
-            Type(prefix+title,primary,pt,moving,font,true)
-            Type(artist,secondary,14,moving,font)
-            if(showAlbum && album.isNotBlank()) Type(album,primary.copy(.76f),12,moving,font)
-        }
-    }
-}
-
-@Composable
-private fun RetroDeck.Source(m: Modifier,ink: Color=k.phosphor) {
-    Row(m.heightIn(min=48.dp).then(tap(SOURCE)),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-        Spacer(Modifier.size(7.dp).background(if(playing) k.light else ink.copy(.5f),CircleShape))
-        if(LocalCompactKeys.current || k.kind==REELS) {
-            Column(Modifier.weight(1f).padding(vertical=4.dp)) {
-                Type(source,ink,12,font=mono,bold=true)
-                Type(status,ink.copy(.83f),11,font=mono,lines=2)
-            }
-        } else {
-            Type(source,ink,12,Modifier.weight(1f),mono,true)
-            Type(status,ink.copy(.83f),11,Modifier.weight(1f,false),mono)
-        }
-    }
-}
-
-@Composable
-private fun RetroDeck.Legend() {
-    Type(if(loaded) "Representação ilustrativa" else "Compartimento aberto · áudio independente",
-        k.ink.copy(.82f),11,Modifier.fillMaxWidth().padding(vertical=6.dp),sans,lines=2,center=true)
-}
-
-@Composable
-private fun RetroDeck.Cartridge(m: Modifier) {
-    BoxWithConstraints(m.aspectRatio(k.kind.ratio),Alignment.Center) {
-        mechanism(Modifier.fillMaxSize())
-        val md=k.kind==MD
-        // The printed strip belongs to the cassette, never to a surrounding display.
-        if(loaded && maxHeight>=120.dp) {
-            val side=if(md || !k.style.sides) "" else if(sideB) "B   /   " else "A   /   "
-            // Keep the decorative printed copy inside the label. The accessible title in
-            // the readout uses the user's full font scale.
-            val imprint=album.ifBlank { if(hasTrack) title else "ASTRALY" }
-            val density=LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density,1f)) {
-                Type(side+imprint,
-                    if(md) Color.White else Color(0xff152033),11,Modifier.clearAndSetSemantics {}
-                        .width(maxWidth*(if(md) .49f else .66f)).offset(y=maxHeight*(if(md) .335f else -.334f)),
-                    mono,true,center=true)
             }
         }
     }
 }
 
 @Composable
-private fun RetroDeck.Portable() {
-    val orange=k.accent
-    val enamel=Color(0xffe4e3d9)
-    Row(Modifier.fillMaxWidth(.95f).background(coal,RoundedCornerShape(6.dp,6.dp,0.dp,0.dp))
-        .padding(4.dp,3.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-        Key(EJECT,Modifier.weight(1f),silver,mechanical=true)
-        Key(PREV,Modifier.weight(1f),enamel,mechanical=true)
-        Key(PLAY,Modifier.weight(1.44f),orange,mechanical=true)
-        Key(NEXT,Modifier.weight(1f),enamel,mechanical=true)
-        if(k.style.sides) Key(SIDE,Modifier.weight(1f),if(sideB) orange else silver,mechanical=true)
-    }
-    Column(case(RoundedCornerShape(9.dp,9.dp,26.dp,10.dp)).padding(horizontal=12.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Key(MENU,Modifier.width(48.dp))
-            Type(if(LocalCompactKeys.current) "K7" else "CASSETTE",k.ink,16,Modifier.weight(1f),sans,true,1.8f)
-            Key(STUDIO,Modifier.width(48.dp))
-            Key(GALLERY,Modifier.width(48.dp))
+internal fun RetroDeck.Navigation(active:DeckKey?,caption:String,back:()->Unit,screenContent:@Composable ()->Unit) {
+    val ime=!preview && WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val home=active==HOME
+    BoxWithConstraints(Modifier.fillMaxSize().background(ground),Alignment.Center) {
+        val tight=maxHeight<420.dp || maxHeight<550.dp && LocalDensity.current.fontScale>1.4f
+        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
+            if(!home && !ime) Row(Modifier.widthIn(max=780.dp).fillMaxWidth().padding(horizontal=6.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.heightIn(min=48.dp).clickable(role=Role.Button,onClick=back).padding(end=7.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.ChevronLeft,null,tint=accent)
+                    Stamp("Voltar",accent,13,bold=true)
+                }
+                Stamp(caption,Color.White,16,Modifier.weight(1f).padding(horizontal=4.dp),font,true,lines=2,center=true)
+                Key(HOME,Modifier.widthIn(min=68.dp),dock,"Player",tint=Color.White)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(),Alignment.Center) {
+                Box(if(home) Modifier.fillMaxSize() else Modifier.widthIn(max=780.dp).fillMaxSize()
+                    .padding(horizontal=8.dp).background(screen,RoundedCornerShape(if(square) 0.dp else 10.dp))
+                    .clipToBounds().padding(horizontal=5.dp)) { screenContent() }
+            }
+            if(!home && !ime && !tight && hasTrack) {
+                Row(Modifier.widthIn(max=740.dp).fillMaxWidth().padding(horizontal=10.dp,vertical=3.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).then(tap(HOME)).heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
+                        Stamp(title,Color.White,14,bold=true)
+                        Stamp(artist,Color.LightGray,12)
+                    }
+                    Key(PREV,Modifier.width(48.dp))
+                    Key(PLAY,Modifier.width(52.dp),accent,shape=RoundedCornerShape(radius))
+                    Key(NEXT,Modifier.width(48.dp))
+                }
+            }
+            if(!ime) Dock(active)
         }
-        Box(Modifier.fillMaxWidth().background(coal,RoundedCornerShape(9.dp)).padding(vertical=4.dp)) {
-            Cartridge(Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.fillMaxWidth().padding(top=9.dp).height(3.dp).background(orange))
-        Column(Modifier.fillMaxWidth().background(k.glass).padding(horizontal=12.dp)) {
-            Source(Modifier.fillMaxWidth(),k.face.signal)
-            Metadata(Modifier.fillMaxWidth(),17,48.dp)
-            clock()
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-            Key(ALBUMS,Modifier.weight(1.6f))
-            Key(PLAYLISTS,Modifier.weight(1.6f))
-            Key(QUEUE,Modifier.weight(1f))
-            Key(LYRICS,Modifier.weight(1f))
-        }
-        Legend()
     }
 }
 
 @Composable
-private fun RetroDeck.MiniDisc() {
-    val bay=Color(0xff173854)
-    val blue=Color(0xff366d91)
-    val ring=RoundedCornerShape(38.dp,12.dp,38.dp,12.dp)
-    Column(case(ring).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(29.dp,6.dp,29.dp,8.dp))
-            .background(Brush.linearGradient(listOf(lerp(k.body,blue,.63f),bay))).padding(6.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.width(48.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Canvas(Modifier.size(24.dp,14.dp)) {
-                    repeat(3) { i ->
-                        val x=i*size.width*.30f
-                        drawLine(k.accent,Offset(x,size.height),Offset(x+size.width*.27f,0f),3.dp.toPx())
+internal fun RetroDeck.Surface() {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(),Alignment.TopCenter) {
+        val dual=maxWidth>=730.dp && LocalDensity.current.fontScale<1.6f
+        val width=minOf(maxWidth,if(dual) 1056.dp else 522.dp)
+        val scroll=rememberScrollState()
+        val unit:@Composable ()->Unit={
+            when(kind) {
+                TAPE -> Portable()
+                MD -> MiniDisc()
+                VINYL -> Plinth()
+                REELS -> Recorder()
+                BOOM -> Boombox()
+                RACK -> Amplifier()
+                CRT -> Terminal()
+                JUKE -> Jukebox()
+            }
+        }
+        Column(Modifier.width(width).fillMaxHeight().verticalScroll(scroll,enabled=!preview)
+            .heightIn(min=maxHeight).padding(horizontal=12.dp,vertical=6.dp),
+            verticalArrangement=Arrangement.spacedBy(9.dp,Alignment.CenterVertically)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).then(tap(SOURCE)).heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
+                    val name=when(kind) {
+                        TAPE -> "CASSETTE  •  M90"
+                        MD -> "NET MD  //  Y2K"
+                        VINYL -> "Walnut Turntable"
+                        REELS -> "MASTER TAPE  //  RT"
+                        BOOM -> "BLASTER 84"
+                        RACK -> "ASTRALY  //  HI-FI RACK"
+                        CRT -> ">_ VFD AUDIO TERMINAL"
+                        JUKE -> "Jukebox Diner ’58"
+                    }
+                    Stamp(name,accent,if(kind==VINYL || kind==JUKE || kind==BOOM) 20 else 15,
+                        Modifier.padding(end=6.dp),font,bold=true,tracking=.6f,lines=2)
+                    Stamp("Fonte · "+source+"   ›",Color(0xffc7ccd4),12,lines=2)
+                }
+                Key(STUDIO,Modifier.widthIn(min=80.dp),dock,"Studio",RoundedCornerShape(radius),Color.White)
+            }
+            if(dual) Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                val fraction=when(kind) { MD -> .5f; JUKE -> .43f; else -> .58f }
+                Column(Modifier.weight(fraction)) { unit() }
+                Box(Modifier.weight(1-fraction)) { Index(large=true) }
+            } else {
+                unit()
+                Index(large=false)
+            }
+            if(kind==JUKE && !preview) catalogue()
+            if(kind in listOf(TAPE,MD,VINYL,REELS,JUKE) && !preview)
+                Stamp("Mídia ilustrativa",Color(0xffabb4c2),11,Modifier.fillMaxWidth(),font,center=true)
+        }
+    }
+}
+
+@Composable
+private fun RetroDeck.Index(large:Boolean) {
+    val items=queue()
+    var lyric by rememberSaveable(kind) { mutableStateOf(false) }
+    val shape=RoundedCornerShape(when { square -> 0.dp; kind==TAPE -> 20.dp; else -> 12.dp })
+    val name=when(kind) {
+        TAPE -> "Fitas na fila"
+        MD -> "Fila do MD"
+        VINYL -> "Fila de faixas"
+        REELS -> "Fila da sessão"
+        JUKE -> "Fila da Jukebox"
+        BOOM -> "Fila de reprodução"
+        RACK -> "02  //  FILA"
+        CRT -> "ÍNDICE DA FILA"
+    }
+    val module=kind==RACK || kind==CRT
+    val columns=if(kind==JUKE && LocalDensity.current.fontScale<1.3f) 2 else 1
+    val pane=if(kind==MD && k.style.screen==0) Color(0xff020617) else screen
+    val edge=if(kind==JUKE) Color(0xffb74266) else lerp(pane,accent,.36f)
+    Column(Modifier.fillMaxWidth().background(pane,shape).border(if(kind==JUKE) 2.dp else 1.dp,edge,shape)
+        .padding(horizontal=10.dp,vertical=5.dp)) {
+        if(module) {
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).then(tap(QUEUE)),verticalAlignment=Alignment.CenterVertically) {
+                Stamp(name,readout,13,Modifier.weight(1f).padding(end=6.dp),deckMono,true,lines=2)
+                Stamp("Abrir fila  ›",ink,12,font=deckMono)
+            }
+        } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            for(tab in listOf(false,true)) {
+                val on=tab==lyric
+                val tabShape=RoundedCornerShape(if(kind==REELS) 3.dp else 8.dp)
+                val bg=if(!on) Color.Transparent else if(kind==JUKE) Color(0xffbe123c) else accent
+                val input=if(preview) Modifier else Modifier.clickable(role=Role.Tab) { lyric=tab }
+                Box(Modifier.weight(if(tab) 1f else 1.6f).heightIn(min=48.dp).semantics { selected=on }
+                    .then(input).padding(vertical=5.dp).background(bg,tabShape).padding(6.dp),Alignment.Center) {
+                    Stamp(if(tab) "Letras" else name,if(on) contrast(bg) else ink,13,font=font,bold=true,lines=2,center=true)
+                }
+            }
+        }
+        DeckDivider(edge)
+        if(!lyric || module) {
+            if(items.isEmpty()) Key(SEARCH,Modifier.fillMaxWidth(),text="Buscar música",tint=ink)
+            // One vertical gesture scrolls the whole player. Leave the full
+            // queue to its dedicated page and never crop a half-visible row.
+            else Column(Modifier.fillMaxWidth().padding(vertical=4.dp),
+                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                val count=when { kind==JUKE -> 12; large -> 6; else -> 2 }
+                for(start in 0 until minOf(items.size,count) step columns) {
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        repeat(columns) { i ->
+                            val n=start+i
+                            val track=items.getOrNull(n)
+                            if(track==null) Spacer(Modifier.weight(1f))
+                            else QueueRow(track,n,Modifier.weight(1f))
+                        }
                     }
                 }
-                Key(MENU,Modifier.width(48.dp),ink=Color.White)
-                Key(STUDIO,Modifier.width(48.dp),ink=Color.White)
-                Key(GALLERY,Modifier.width(48.dp),ink=Color.White)
             }
-            // The clear shell extends into the empty margins of the cartridge drawing.
-            BoxWithConstraints(Modifier.weight(1f).clipToBounds(),Alignment.Center) {
-                Cartridge(Modifier.requiredWidth(maxWidth*1.42f))
-            }
-            Column(Modifier.width(48.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Key(PREV,Modifier.size(48.dp),blue,shape=CircleShape)
-                Key(PLAY,Modifier.size(48.dp),k.accent,shape=CircleShape)
-                Key(NEXT,Modifier.size(48.dp),blue,shape=CircleShape)
-            }
+            if(!module) Key(QUEUE,Modifier.fillMaxWidth(),text="Abrir fila",tint=ink,rim=Color.Transparent)
         }
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Key(EJECT,Modifier.width(48.dp),bay,shape=CircleShape)
-            Type(if(LocalCompactKeys.current) "MD" else "MiniDisc",k.ink,19,Modifier.weight(1f),sans,true,-.6f)
-            Key(QUEUE,Modifier.width(48.dp))
-            Key(LYRICS,Modifier.width(48.dp))
-        }
-        Column(Modifier.fillMaxWidth().background(k.glass,RoundedCornerShape(10.dp,24.dp,10.dp,24.dp))
-            .padding(horizontal=14.dp,vertical=5.dp)) {
-            Source(Modifier.fillMaxWidth(),k.face.signal)
-            Metadata(Modifier.fillMaxWidth(),16,55.dp,showAlbum=true)
-            clock()
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Key(ALBUMS,Modifier.weight(1f),bay,shape=CircleShape)
-            Key(PLAYLISTS,Modifier.weight(1f),bay,shape=CircleShape)
-        }
-        Legend()
-    }
-}
-
-@Composable
-private fun RetroDeck.Vinyl() {
-    // Separate record sleeve and plinth. Brass toggle follows the session, not the tap.
-    val brass=k.accent
-    val timber=lerp(k.body,Color.Black,.28f)
-    Column(Modifier.fillMaxWidth(.95f).background(k.glass,RoundedCornerShape(8.dp,8.dp,0.dp,0.dp))
-        .padding(horizontal=13.dp,vertical=6.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Metadata(Modifier.weight(1f),20,if(LocalCompactKeys.current) 48.dp else 76.dp,showAlbum=true)
-            Column {
-                Key(STUDIO,Modifier.width(48.dp),ink=k.face.text)
-                Key(GALLERY,Modifier.width(48.dp),ink=k.face.text)
-            }
-        }
-        clock()
-        Source(Modifier.fillMaxWidth(),k.face.signal)
-    }
-    Column(case(RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=5.dp)) {
-        mechanism(Modifier.fillMaxWidth().aspectRatio(k.kind.ratio))
-        Row(Modifier.fillMaxWidth().background(timber,RoundedCornerShape(5.dp)).padding(5.dp),
-            horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
-            Key(MENU,Modifier.width(48.dp),ink=contrast(timber))
-            Key(PREV,Modifier.size(48.dp),coal,shape=CircleShape,ink=brass)
-            Key(NEXT,Modifier.size(48.dp),coal,shape=CircleShape,ink=brass)
-            val throwRatio by animateFloatAsState(if(playing) 1f else 0f,tween(k.duration/2),label="Chave")
-            Row(Modifier.weight(1f).heightIn(min=48.dp).then(tap(PLAY))
-                .semantics { contentDescription=description(PLAY) },
-                horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                Canvas(Modifier.weight(1f,false).widthIn(max=62.dp).fillMaxWidth().height(30.dp)) {
-                    val d=minOf(size.height,size.width)
-                    drawRoundRect(coal,Offset(0f,center.y-d/2),Size(size.width,d),CornerRadius(d/2))
-                    val p=Offset(d/2+(size.width-d)*throwRatio,center.y)
-                    drawCircle(if(hasTrack) brass else silver,d*.39f,p)
-                    drawLine(coal,p-Offset(0f,d*.19f),p+Offset(0f,d*.19f),1.6.dp.toPx())
-                }
-                Icon(if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,null,
-                    Modifier.padding(start=4.dp).size(21.dp),tint=contrast(timber))
-            }
-        }
-        Legend()
-    }
-    Row(Modifier.fillMaxWidth(.92f).background(coal,RoundedCornerShape(0.dp,0.dp,10.dp,10.dp)),
-        verticalAlignment=Alignment.CenterVertically) {
-        Key(QUEUE,Modifier.width(48.dp),ink=ivory)
-        Key(ALBUMS,Modifier.weight(1f),ink=ivory)
-        Key(FLOW,Modifier.weight(1.1f),label="Flow",ink=brass)
-        Key(ARTISTS,Modifier.weight(1f),ink=ivory)
-        Key(LYRICS,Modifier.width(48.dp),ink=ivory)
-    }
-}
-
-@Composable
-private fun RetroDeck.Recorder() {
-    val walnut=Color(0xff653932)
-    // The cheeks take the actual measured height, including scaled text.
-    Column(Modifier.fillMaxWidth().background(walnut,RoundedCornerShape(6.dp))
-        .padding(horizontal=10.dp).then(case(RoundedCornerShape(2.dp))).padding(8.dp)) {
-        mechanism(Modifier.fillMaxWidth().aspectRatio(k.kind.ratio))
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Key(MENU,Modifier.width(48.dp))
-            Type(if(LocalCompactKeys.current) "RT" else "OPEN REEL",k.ink,14,Modifier.weight(1f),mono,true,1.4f)
-            Key(GALLERY,Modifier.width(48.dp))
-            Key(STUDIO,Modifier.width(48.dp))
-        }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            if(k.style.meters) signal(Modifier.weight(1f).height(82.dp))
-            Column(Modifier.weight(if(k.style.meters) 1.15f else 1f).background(k.glass)
-                .heightIn(min=82.dp).padding(horizontal=9.dp),verticalArrangement=Arrangement.Center) {
-                Source(Modifier.fillMaxWidth(),k.face.signal)
-                clock()
-            }
-        }
-        Row(Modifier.padding(vertical=7.dp).background(coal,RoundedCornerShape(3.dp)).padding(4.dp),
-            horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-            Key(FILES,Modifier.weight(1f),silver,mechanical=true)
-            Key(PREV,Modifier.weight(1f),silver,mechanical=true)
-            Key(PLAY,Modifier.weight(1.28f),k.accent,mechanical=true)
-            Key(NEXT,Modifier.weight(1f),silver,mechanical=true)
-            Key(LAB,Modifier.weight(1f),silver,"LAB",mechanical=true)
-        }
-        Metadata(Modifier.fillMaxWidth().padding(horizontal=4.dp),16,48.dp,
-            primary=k.ink,secondary=k.ink.copy(.78f))
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Key(PLAYLISTS,Modifier.weight(1f))
-            Key(QUEUE,Modifier.weight(1f))
-            Key(LYRICS,Modifier.weight(1f))
-        }
-        Legend()
-    }
-}
-
-@Composable
-private fun RetroDeck.VolumeStrip(m: Modifier,base: Color,industrial: Boolean) {
-    Row(m.background(base,RoundedCornerShape(if(industrial) 2.dp else 25.dp)),
-        verticalAlignment=Alignment.CenterVertically) {
-        Key(LESS,Modifier.width(48.dp),ink=contrast(base))
-        Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
-            Type((if(LocalCompactKeys.current) "" else if(industrial) "AMP   /   VOL   " else "VOL   ")+(level ?: "—"),contrast(base),12,font=mono,bold=true)
-            val lit=level?.removeSuffix("%")?.toIntOrNull()
-            Canvas(Modifier.fillMaxWidth(.9f).height(9.dp).padding(top=3.dp)) {
-                val step=size.width/20
-                repeat(20) { i ->
-                    drawRect(if(lit!=null && i*5<lit) k.light else contrast(base).copy(.26f),
-                        Offset(step*i,0f),Size(step*.68f,size.height))
-                }
-            }
-        }
-        Key(MORE,Modifier.width(48.dp),ink=contrast(base))
-    }
-}
-
-@Composable
-private fun RetroDeck.Boombox() {
-    mechanism(Modifier.fillMaxWidth().aspectRatio(k.kind.ratio))
-    Column(case(CutCornerShape(8.dp)).padding(horizontal=10.dp,vertical=8.dp),
-        verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            Key(MENU,Modifier.width(48.dp),coal,shape=CutCornerShape(7.dp))
-            VolumeStrip(Modifier.weight(1f),coal,false)
-            Key(STUDIO,Modifier.width(48.dp),coal,shape=CutCornerShape(7.dp))
-        }
-        equalizer()
-        Row(Modifier.fillMaxWidth().background(k.glass).padding(start=11.dp,end=6.dp,top=7.dp,bottom=3.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Metadata(Modifier.fillMaxWidth(),17,50.dp)
-                clock()
-            }
-            Column {
-                Key(QUEUE,Modifier.width(48.dp),ink=k.face.signal)
-                Key(LYRICS,Modifier.width(48.dp),ink=k.face.signal)
-            }
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            Key(GALLERY,Modifier.weight(1f),coal)
-            Key(PREV,Modifier.weight(1f),silver,mechanical=true)
-            Key(PLAY,Modifier.weight(1.48f),k.accent,mechanical=true)
-            Key(NEXT,Modifier.weight(1f),silver,mechanical=true)
-            Key(LAB,Modifier.weight(1f),coal,"LAB")
-        }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Type(if(LocalCompactKeys.current) "BX" else "BOOMBOX",k.ink,13,Modifier.padding(end=10.dp),sans,true,1.3f)
-            Source(Modifier.weight(1f),k.ink)
-        }
-    }
-    Type("Representação ilustrativa",silver,11,Modifier.padding(top=6.dp))
-}
-
-@Composable
-private fun RetroDeck.Module(content: @Composable ColumnScope.()->Unit) {
-    Column(case(RoundedCornerShape(4.dp)).drawWithCache {
-        val gap=7.dp.toPx()
-        onDrawBehind {
-            for(x in listOf(gap,size.width-gap)) for(y in listOf(gap,size.height-gap)) {
-                drawCircle(k.edge,2.1.dp.toPx(),Offset(x,y))
-                drawLine(k.body,Offset(x-2f,y),Offset(x+2f,y))
-            }
-        }
-    }.padding(horizontal=14.dp,vertical=8.dp),content=content)
-}
-
-@Composable
-private fun RetroDeck.Tower() {
-    val button=lerp(k.body,k.ink,.13f)
-    val bezel=RoundedCornerShape(2.dp)
-    Module {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Key(MENU,Modifier.width(48.dp))
-            Type(if(LocalCompactKeys.current) "HI-FI" else "ASTRALY   /   HI-FI",k.ink,13,Modifier.weight(1f),mono,true,1f)
-            Key(STUDIO,Modifier.width(48.dp))
-            Key(GALLERY,Modifier.width(48.dp))
-        }
-        Column(Modifier.fillMaxWidth().background(k.glass,bezel).padding(horizontal=10.dp,vertical=6.dp)) {
-            Metadata(Modifier.fillMaxWidth(),16,56.dp)
-            info?.takeIf { it.isNotBlank() }?.let { Type(it,k.face.signal,11,font=mono,lines=2) }
-            clock()
-        }
-        Row(Modifier.padding(top=7.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-            Key(PREV,Modifier.weight(1f),button,shape=bezel)
-            Key(PLAY,Modifier.weight(1.35f),k.accent,shape=bezel)
-            Key(NEXT,Modifier.weight(1f),button,shape=bezel)
-            Key(QUEUE,Modifier.weight(1f),button,shape=bezel)
-            Key(LYRICS,Modifier.weight(1f),button,shape=bezel)
-        }
-    }
-    Spacer(Modifier.height(5.dp))
-    Module {
-        if(k.style.meters) {
-            Box(Modifier.fillMaxWidth().aspectRatio(k.kind.ratio),Alignment.Center) {
-                mechanism(Modifier.fillMaxSize())
-                signal(Modifier.fillMaxWidth(.82f).fillMaxHeight(.66f))
-            }
-        }
-        equalizer()
-    }
-    Spacer(Modifier.height(5.dp))
-    Module {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Source(Modifier.weight(1f),k.ink)
-            Key(LAB,Modifier.width(88.dp))
-        }
-        VolumeStrip(Modifier.fillMaxWidth(),coal,true)
-    }
-}
-
-@Composable
-private fun RetroDeck.Monitor() {
-    val cabinet=RoundedCornerShape(24.dp,24.dp,11.dp,11.dp)
-    val rim=RoundedCornerShape(21.dp)
-    val green=k.phosphor
-    Column(case(cabinet).padding(start=13.dp,end=13.dp,top=13.dp)) {
-        Column(Modifier.fillMaxWidth().clip(rim).background(k.glass)
-            .border(4.dp,coal,rim).scanLines(k).padding(14.dp)) {
-            Type(if(LocalCompactKeys.current) "ASTRALY  /  VFD" else "ASTRALY  /  VFD SYSTEM",green,12,font=mono,bold=true,tracking=1.4f)
-            Source(Modifier.fillMaxWidth())
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(green.copy(.35f)))
-            Metadata(Modifier.fillMaxWidth().padding(vertical=8.dp),17,prefix="> ",showAlbum=true)
-            if(k.style.meters) Box(Modifier.fillMaxWidth().heightIn(min=100.dp).aspectRatio(2.35f).clipToBounds(),Alignment.Center) {
-                signal(Modifier.fillMaxSize().drawWithCache {
-                    val grid=Path()
-                    for(i in 0..16) {
-                        val x=size.width*i/16
-                        grid.moveTo(x,0f); grid.lineTo(x,size.height)
-                    }
-                    for(i in 0..6) {
-                        val y=size.height*i/6
-                        grid.moveTo(0f,y); grid.lineTo(size.width,y)
-                    }
-                    onDrawBehind { drawPath(grid,green.copy(.14f),style=Stroke(.8.dp.toPx())) }
-                })
-            }
-            clock()
-        }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Key(GALLERY,Modifier.width(48.dp))
-            Canvas(Modifier.weight(1f).height(14.dp)) {
-                val n=(size.width/6.dp.toPx()).toInt().coerceAtLeast(1)
-                repeat(n) { i ->
-                    val x=(i+.5f)*size.width/n
-                    drawLine(coal.copy(.65f),Offset(x,0f),Offset(x,size.height),2.dp.toPx(),StrokeCap.Round)
-                }
-            }
-            Key(STUDIO,Modifier.width(48.dp))
-        }
-    }
-    Spacer(Modifier.fillMaxWidth(.52f).height(14.dp).background(lerp(k.body,Color.Black,.42f)))
-    Column(case(CutCornerShape(7.dp)).padding(7.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            Key(MENU,Modifier.weight(1f),coal,"ÍNDICE",mechanical=true)
-            Key(SEARCH,Modifier.weight(1f),coal,"BUSCAR",mechanical=true)
-            Key(LAB,Modifier.weight(1f),coal,"SINAL",mechanical=true)
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            Key(QUEUE,Modifier.weight(1f),coal)
-            Key(PREV,Modifier.weight(1f),coal,mechanical=true)
-            Key(PLAY,Modifier.weight(1.55f),k.accent,mechanical=true)
-            Key(NEXT,Modifier.weight(1f),coal,mechanical=true)
-            Key(LYRICS,Modifier.weight(1f),coal)
+        if(module || lyric) {
+            if(module) DeckDivider(edge)
+            if(!hasTrack) Stamp("Escolha uma música para ver a letra",ink,14,Modifier.fillMaxWidth().padding(8.dp),lines=3,center=true)
+            else Key(LYRICS,Modifier.fillMaxWidth(),text=if(kind==RACK) "03  //  Letras sincronizadas" else "Abrir letras",
+                tint=readout,rim=Color.Transparent)
+            if(hasTrack && !preview) verses()
         }
     }
 }
 
 @Composable
-private fun RetroDeck.Jukebox() {
-    val gold=Color(0xffedb965)
-    val enamel=Color(0xff401524)
-    val arch=remember {
-        GenericShape { s,_ ->
-            val rise=s.width/2.5f
-            moveTo(0f,rise)
-            cubicTo(0f,-rise*.33f,s.width,-rise*.33f,s.width,rise)
-            lineTo(s.width,s.height-s.width*.04f)
-            quadraticTo(s.width,s.height,s.width-s.width*.04f,s.height)
-            lineTo(s.width*.04f,s.height)
-            quadraticTo(0f,s.height,0f,s.height-s.width*.04f)
-            close()
-        }
-    }
-    Column(case(arch).border(1.dp,gold,arch).drawWithCache {
-        val rail=size.width/32
-        onDrawBehind {
-            for(x in listOf(rail,size.width-rail)) {
-                drawLine(k.light,Offset(x,size.width*.38f),Offset(x,size.height-rail*2),rail,StrokeCap.Round)
-                drawLine(ivory,Offset(x,size.width*.38f),Offset(x,size.height-rail*2),1.dp.toPx())
-                drawCircle(gold,rail*.58f,Offset(x,size.height-rail*2))
-                drawCircle(enamel,rail*.25f,Offset(x,size.height-rail*2))
-            }
-        }
-    },horizontalAlignment=Alignment.CenterHorizontally) {
-        mechanism(Modifier.fillMaxWidth().aspectRatio(k.kind.ratio))
-        Column(Modifier.fillMaxWidth(.875f)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Key(MENU,Modifier.width(48.dp))
-                Type("Jukebox",k.ink,if(LocalCompactKeys.current) 16 else 23,Modifier.weight(1f),FontFamily.Serif,true,1.2f,center=true)
-                Key(STUDIO,Modifier.width(48.dp))
-            }
-            catalogue()
-            Row(Modifier.padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                Key(ARTISTS,Modifier.weight(1f),ivory,"A · Artistas",mechanical=true)
-                Key(ALBUMS,Modifier.weight(1f),ivory,"B · Álbuns",mechanical=true)
-                Key(QUEUE,Modifier.weight(1f),ivory,"C · Fila",mechanical=true)
-            }
-            Column(Modifier.fillMaxWidth().background(k.glass,RoundedCornerShape(10.dp))
-                .border(1.dp,gold,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp)) {
-                Metadata(Modifier.fillMaxWidth(),18,52.dp)
-                clock()
-            }
-            Row(Modifier.padding(vertical=8.dp).background(enamel,CircleShape).padding(vertical=4.dp),
-                horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                Key(LYRICS,Modifier.weight(1f),ink=ivory)
-                Key(PREV,Modifier.weight(1f),ink=gold)
-                Box(Modifier.border(1.dp,gold,CircleShape).padding(4.dp)) {
-                    Key(PLAY,Modifier.size(48.dp),k.accent,shape=CircleShape)
-                }
-                Key(NEXT,Modifier.weight(1f),ink=gold)
-                Key(GALLERY,Modifier.weight(1f),ink=ivory)
-            }
-            Source(Modifier.fillMaxWidth().padding(horizontal=4.dp),k.ink)
-        }
-    }
-}
-
-// The same NavHost stays mounted as the home deck opens a full-height directory.
-@Composable
-internal fun RetroDeck.Navigation(home: Boolean,title: String,back: ()->Unit,player: ()->Unit,
-                                  screen: @Composable ()->Unit) {
-    val typing=WindowInsets.ime.getBottom(LocalDensity.current)>0
-    BoxWithConstraints(Modifier.fillMaxSize(),Alignment.Center) {
-        val shape=when(k.kind) {
-            TAPE -> RoundedCornerShape(8.dp,8.dp,24.dp,8.dp)
-            MD -> RoundedCornerShape(30.dp,10.dp,30.dp,10.dp)
-            VINYL -> RoundedCornerShape(8.dp)
-            REELS,RACK -> RoundedCornerShape(4.dp)
-            BOOM -> CutCornerShape(10.dp)
-            CRT -> RoundedCornerShape(22.dp,22.dp,8.dp,8.dp)
-            JUKE -> RoundedCornerShape(38.dp,38.dp,12.dp,12.dp)
-        }
-        val showControls=!home && !typing && maxHeight>=390.dp
-        val frame=if(home) Modifier.fillMaxSize() else Modifier
-            .widthIn(max=540.dp).fillMaxWidth(.95f).fillMaxHeight(if(maxHeight<560.dp) 1f else .94f)
-            .then(case(shape)).padding(if(typing) 6.dp else 11.dp)
-        Column(frame,verticalArrangement=Arrangement.spacedBy(if(home || typing) 0.dp else 7.dp)) {
-            if(!home && !typing) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clickable(role=Role.Button,onClick=back),Alignment.Center) {
-                    Icon(Icons.Rounded.ChevronLeft,"Voltar",tint=k.ink)
-                }
-                Type(if(k.kind==CRT) "> "+title.uppercase() else title,k.ink,16,Modifier.weight(1f),font,true,center=true)
-                Box(Modifier.size(48.dp).clickable(role=Role.Button,onClick=player),Alignment.Center) {
-                    Icon(Icons.Rounded.Home,"Player",tint=k.ink)
-                }
-            }
-            val rim=RoundedCornerShape(when(k.kind) { CRT -> 18.dp; RACK,REELS -> 3.dp; else -> 10.dp })
-            val display=if(home) Modifier else Modifier.clip(rim).background(k.glass).border(1.dp,k.edge,rim)
-                .scanLines(k).padding(6.dp)
-            Box(Modifier.weight(1f).fillMaxWidth().then(display)) { screen() }
-            if(showControls) DirectoryKeys()
-        }
-    }
+private fun DeckDivider(color:Color) {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(color))
 }
 
 @Composable
-private fun RetroDeck.DirectoryKeys() {
-    val key=when(k.kind) {
-        TAPE,REELS -> silver
-        JUKE -> ivory
-        MD -> Color(0xff173854)
-        VINYL,CRT,BOOM -> coal
-        RACK -> lerp(k.body,k.ink,.15f)
+private fun RetroDeck.QueueRow(row:DeckTrack,index:Int,m:Modifier) {
+    val juke=kind==JUKE
+    val number=if(juke) (if(index<6) "A" else "B")+(index%6+1) else (index+1).toString().padStart(2,'0')
+    val bright=kind==MD || square
+    val fill=when {
+        bright && row.active -> accent
+        juke -> if(row.active) Color(0xff831034) else Color(0xff460e21)
+        row.active -> lerp(screen,accent,.19f)
+        else -> Color.Transparent
     }
-    val spring=k.kind==TAPE || k.kind==REELS || k.kind==CRT || k.kind==JUKE
-    val profile=when(k.kind) {
-        VINYL,MD -> CircleShape
-        BOOM -> CutCornerShape(6.dp)
-        else -> RoundedCornerShape(3.dp)
-    }
-    val amp=k.kind==RACK || k.kind==BOOM
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(spring) 3.dp else 6.dp)) {
-        Key(if(amp) LESS else QUEUE,Modifier.weight(1f))
-        Key(PREV,Modifier.weight(1f),key,shape=profile,mechanical=spring)
-        Key(PLAY,Modifier.weight(if(k.kind==MD) 1f else 1.35f),k.accent,shape=profile,mechanical=spring)
-        Key(NEXT,Modifier.weight(1f),key,shape=profile,mechanical=spring)
-        Key(if(amp) MORE else LYRICS,Modifier.weight(1f))
+    val fg=if(juke) Color.White else if(row.active && bright) contrast(accent) else ink
+    val shape=RoundedCornerShape(if(square) 0.dp else 7.dp)
+    val input=if(preview || row.play==null) Modifier else Modifier.clickable(role=Role.Button,
+        onClickLabel=if(row.active) "Opções da faixa" else "Tocar",onClick=row.play)
+    Row(m.clip(shape).background(fill).border(1.dp,if(row.active) accent else if(juke) Color(0xff9f1239) else Color.Transparent,shape)
+        .then(input).heightIn(min=50.dp).padding(6.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        if(kind==VINYL) row.cover(Modifier.size(38.dp).clip(RoundedCornerShape(4.dp)))
+        else Stamp(if(kind==CRT) "[$number]" else number,if(juke) Color.White else fg,
+            11,if(juke) Modifier.background(Color(0xffbe123c),RoundedCornerShape(3.dp)).padding(4.dp) else Modifier,deckMono,true)
+        Column(Modifier.weight(1f)) {
+            Stamp(row.title,fg,13,font=font,bold=true)
+            if(row.artist.isNotBlank()) Stamp(row.artist,fg.copy(.78f),11,font=font)
+        }
+        if(!juke && row.active) Icon(Icons.Rounded.MoreHoriz,"Opções da faixa",Modifier.size(20.dp),tint=fg)
+        else if(!juke && row.play!=null) Icon(Icons.Rounded.PlayArrow,"Tocar",Modifier.size(18.dp),tint=fg)
     }
 }

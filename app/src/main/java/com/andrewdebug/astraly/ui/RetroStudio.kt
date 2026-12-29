@@ -33,12 +33,15 @@ private val retroSaver=Saver<RetroStyle,String>({ Json.encodeToString(it) },{ Js
 @Composable
 private fun RetroPreview(model: MusicViewModel,kit: RetroKit,state: PlaybackState,modifier: Modifier) {
     BoxWithConstraints(modifier.clipToBounds().clearAndSetSemantics {},Alignment.Center) {
-        val factor=minOf(maxWidth/360.dp,maxHeight/650.dp)
+        val factor=minOf(maxWidth/384.dp,maxHeight/856.dp)
         if(factor>0f) {
             val density=LocalDensity.current.density*factor
             CompositionLocalProvider(LocalDensity provides Density(density,1f),
                 LocalStudioMotion provides true,LocalDisplay provides null) {
-                Box(Modifier.size(360.dp,650.dp).clipToBounds()) { retroDeck(kit,model,state,null).Surface() }
+                Box(Modifier.size(384.dp,856.dp).clipToBounds()) {
+                    val deck=retroDeck(kit,model,state,null)
+                    deck.Navigation(DeckKey.HOME,"",{}) { deck.Surface() }
+                }
             }
         }
     }
@@ -47,7 +50,7 @@ private fun RetroPreview(model: MusicViewModel,kit: RetroKit,state: PlaybackStat
 @Composable
 internal fun RetroTile(model: MusicViewModel,kind: RetroKind,portrait: Track?,active: Boolean,open: ()->Unit) {
     val style=LocalShelves.current[kind.id]?.retro ?: RetroStyle()
-    val kit=remember(kind,style) { RetroKit(kind,style,false) }
+    val kit=remember(kind,style) { RetroKit(kind,style,false,true) }
     val live by model.playback.state.collectAsStateWithLifecycle()
     val state=if(live.current!=null) live else PlaybackState(current=portrait,duration=portrait?.durationMs ?: 0)
     val shape=RoundedCornerShape(16.dp)
@@ -55,7 +58,7 @@ internal fun RetroTile(model: MusicViewModel,kind: RetroKind,portrait: Track?,ac
     Column(Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer)
         .border(1.dp,if(active) c.primary else c.outlineVariant,shape)
         .clickable(role=Role.Button,onClickLabel="Abrir no Retro Studio",onClick=open)) {
-        RetroPreview(model,kit,state,Modifier.fillMaxWidth().aspectRatio(.59f).background(Color(0xff0b0c10)))
+        RetroPreview(model,kit,state,Modifier.fillMaxWidth().aspectRatio(.51f).background(Color(0xff0b0c10)))
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=10.dp,vertical=7.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
             Text(kind.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
@@ -102,9 +105,9 @@ private fun RetroToggle(label: String,on: Boolean,toggle: (Boolean)->Unit) {
 
 @Composable
 private fun RetroSettings(kind: RetroKind,draft: RetroStyle,change: (RetroStyle)->Unit) {
-    val colors=remember(kind) { List(4) { RetroKit(kind,RetroStyle(finish=it),false).body } }
-    val displays=remember(kind) { List(4) { RetroKit(kind,RetroStyle(screen=it),false).glass } }
-    val accents=remember(kind) { (listOf(kind.signal)+retroColors).map { Color(it) } }
+    val colors=remember(kind) { List(4) { RetroKit(kind,RetroStyle(finish=it),false,true).body } }
+    val displays=remember(kind) { List(4) { RetroKit(kind,RetroStyle(screen=it),false,true).glass } }
+    val accents=remember(kind) { (listOf(RetroKit(kind,RetroStyle(),false,true).palette.accent)+retroColors).map { Color(it) } }
     PickRetro("Acabamento",listOf("Original","Grafite","Marfim","Oceano"),draft.finish,colors) { change(draft.copy(finish=it)) }
     PickRetro("Destaque",listOf("Original","Âmbar","Menta","Coral","Gelo","Lilás","Creme"),draft.color,accents) { change(draft.copy(color=it)) }
     PickRetro("Display",listOf("Original","Preto","Papel","Petróleo"),draft.screen,displays) { change(draft.copy(screen=it)) }
@@ -121,7 +124,7 @@ private fun RetroSettings(kind: RetroKind,draft: RetroStyle,change: (RetroStyle)
     RetroToggle("Resposta háptica",draft.feedback) { change(draft.copy(feedback=it)) }
     if(kind==TAPE) RetroToggle("Lados A e B",draft.sides) { change(draft.copy(sides=it)) }
     if(kind==CRT) RetroToggle("Linhas de varredura",draft.scanlines) { change(draft.copy(scanlines=it)) }
-    if(kind in setOf(CRT,RACK,REELS)) RetroToggle("Medidor e visualização",draft.meters) { change(draft.copy(meters=it)) }
+    RetroToggle("Medidor e visualização",draft.meters) { change(draft.copy(meters=it)) }
     TextButton({ change(RetroStyle()) },Modifier.fillMaxWidth()) { Text("Restaurar este aparelho") }
 }
 
@@ -137,7 +140,7 @@ internal fun RetroStudio(model: MusicViewModel,kind: RetroKind,portrait: Track?,
     Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
             val motion=retroMotion()
-            val kit=remember(kind,draft,motion) { RetroKit(kind,draft,motion) }
+            val kit=remember(kind,draft,motion) { RetroKit(kind,draft,motion,true) }
             Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=14.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
