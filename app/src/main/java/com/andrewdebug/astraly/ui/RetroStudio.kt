@@ -139,7 +139,7 @@ internal fun RetroStudio(model: MusicViewModel,kind: RetroKind,portrait: Track?,
     val scroll=rememberScrollState()
     Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
-            val motion=retroMotion()
+            val motion=nostalgiaMotion()
             val kit=remember(kind,draft,motion) { RetroKit(kind,draft,motion,true) }
             Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=14.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {

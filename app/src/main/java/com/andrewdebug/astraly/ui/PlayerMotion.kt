@@ -1,5 +1,10 @@
 package com.andrewdebug.astraly.ui
 
+import android.content.*
+import android.os.PowerManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.andrewdebug.astraly.data.Motion
 import android.animation.ValueAnimator
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.andrewdebug.astraly.data.Motion
 import kotlin.math.abs
 
 // The Studio may animate the visible player preview while keeping the tab
@@ -103,3 +107,28 @@ internal fun Modifier.artworkGestures(
         translationY = (y.value * .17f).coerceAtMost(limit)
     }
 }
+
+
+// Supply the system setting once. Window focus and lifecycle are read at
+// the point of use, including inside the separate Studio and Room windows.
+internal val LocalPowerSaving = compositionLocalOf { false }
+
+@Composable
+internal fun rememberPowerSaving(): Boolean {
+    val context=LocalContext.current
+    val power=remember(context) { context.getSystemService(PowerManager::class.java) }
+    var saving by remember(power) { mutableStateOf(power?.isPowerSaveMode==true) }
+    DisposableEffect(context) {
+        val watch=object : BroadcastReceiver() {
+            override fun onReceive(context: Context,intent: Intent) { saving=power?.isPowerSaveMode==true }
+        }
+        ContextCompat.registerReceiver(context,watch,IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        saving=power?.isPowerSaveMode==true
+        onDispose { context.unregisterReceiver(watch) }
+    }
+    return saving
+}
+
+@Composable
+internal fun nostalgiaMotion() = !LocalPowerSaving.current && LocalMotion.current==Motion.NORMAL && playerMotionEnabled()

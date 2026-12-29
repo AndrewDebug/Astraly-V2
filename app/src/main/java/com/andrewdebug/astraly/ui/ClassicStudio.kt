@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.ClassicStyle
@@ -137,7 +138,7 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
             // Use the existing maximum of the activity and dialog bounds, once.
             Column(Modifier.fillMaxSize().discSafeBounds()) {
                 ReturnStrip("Classic Studio", close)
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     if (maxWidth >= 540.dp && maxWidth > maxHeight) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(.8f), Alignment.Center) {

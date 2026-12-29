@@ -60,10 +60,11 @@ internal fun StoreCounter(desk: DiscoveryDesk, gutter: Dp) {
     }
 }
 
-internal val shelfGroups = listOf("Recentes", "Artista", "Gênero", "Década", "Ano", "Formato")
+internal val shelfViews = listOf("Estante", "Lombadas", "Miniaturas", "Capas", "Cover Flow", "Lista compacta")
+internal val shelfGroups = listOf("Data de adição", "Artista", "Gênero", "Década", "Ano", "Formato", "Favoritos", "Edição física")
 
 private fun DiscRecord.section(vault: DiscVault, group: Int): String {
-    val edition = vault.selections[key]
+    val edition = vault.edition(key)
     val date = edition?.pressing?.year?.takeIf { it.isNotBlank() } ?: year
     return when (group) {
         1 -> artist
@@ -71,6 +72,12 @@ private fun DiscRecord.section(vault: DiscVault, group: Int): String {
         3 -> date.take(4).toIntOrNull()?.let { "Anos ${it / 10 * 10}" }.orEmpty()
         4 -> date
         5 -> if (print != null) "CD virtual" else edition?.pressing?.format.orEmpty()
+        7 -> when {
+            key in vault.personal -> "Personalizada"
+            print != null -> "CD virtual"
+            edition == null -> "Sem edição identificada"
+            else -> edition.pressing.description.ifBlank { edition.pressing.name }
+        }
         else -> if (added == 0L) "Da biblioteca" else "Adicionados à estante"
     }.ifBlank { "Sem informação" }
 }
@@ -99,15 +106,27 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                 vault.edition(item.key)?.pressing?.description?.contains(query, true) == true ||
                 item.songs.any { it.title.contains(query, true) })
         }
-        available.groupBy { it.section(vault, group) }.let { if (group == 0) it else it.toSortedMap() }
+        when(group) {
+            0 -> available.sortedByDescending { it.added }.groupBy { it.section(vault,group) }
+            6 -> available.groupBy {
+                if(it.key in vault.stars || it.songs.any { song -> song.id in likes }) "Favoritos" else "Outros discos"
+            }.toSortedMap()
+            else -> available.groupBy { it.section(vault, group) }.toSortedMap()
+        }
     }
     val n = (LocalConfiguration.current.screenWidthDp / if (rack == 2) 110 else 160).coerceIn(2, 6)
+    val flow by rememberFlowStyle()
     val list = rememberLazyListState()
     LaunchedEffect(filter, custom, rack, group, query) { list.scrollToItem(0) }
     LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 AlbumLine("${shelf.size} discos   ·   ${custom ?: shelfGroups[group]}",tools) { tools = !tools }
+                Strip {
+                    shelfViews.forEachIndexed { i,label ->
+                        FilterChip(rack==i,{ rack=i },{ Text(label) })
+                    }
+                }
                 if (tools) {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Artista, disco, edição ou faixa") })
@@ -125,7 +144,6 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                     }
                 }
                 Strip {
-                    TextButton({ rack = (rack + 1) % 3 }) { Text(listOf("Capas", "Lombadas", "Miniaturas")[rack] + "  ⇄") }
                     if (rows.isNotEmpty()) FilledTonalButton({
                         desk.go(DiscPage.BOX, rows.values.flatten().random())
                     }) { Text("Mystery Disc") }
@@ -145,15 +163,36 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
         }
         rows.forEach { (section, entries) ->
             item { Text(section, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
-            if (rack == 1) items(entries, key = { it.key }) { record ->
-                PrintedSpine(record) { desk.go(DiscPage.BOX, record) }
+            if (rack == 4) item(key="flow:"+section) {
+                var selected by rememberSaveable(section) { mutableStateOf("") }
+                val index=remember(selected,entries) { entries.indexOfFirst { it.key==selected }.coerceAtLeast(0) }
+                val current=entries[index]
+                FlowStage(entries,vault,flow,index,{ selected=entries[it].key },{ desk.go(DiscPage.BOX,it) },
+                    Modifier.fillMaxWidth().heightIn(max=360.dp).aspectRatio(1.42f))
+                TextButton({ desk.go(DiscPage.BOX,current) },Modifier.fillMaxWidth()) {
+                    Text(current.title+" · "+current.artist+"   ›",maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+            } else if (rack == 5) items(entries, key = { it.key }) { record ->
+                Row(Modifier.fillMaxWidth().clickable { desk.go(DiscPage.BOX,record) }.heightIn(min=56.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(46.dp)) { FlowSleeve(record,vault,false) }
+                    Column(Modifier.weight(1f)) {
+                        Text(record.title,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        val press=vault.edition(record.key)?.pressing
+                        Text(listOf(record.artist,press?.year ?: record.year,press?.format.orEmpty()).filter(String::isNotBlank).joinToString(" · "),
+                            color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Rounded.ChevronRight,"Abrir estojo")
+                }
+            } else if (rack == 1) items(entries, key = { it.key }) { record ->
+                PrintedSpine(record,vault) { desk.go(DiscPage.BOX, record) }
             } else items(entries.chunked(n), key = { it.first().key }) { groupRow ->
                 Column {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (record in groupRow) Column(Modifier.weight(1f).clickable { desk.go(DiscPage.BOX, record) }) {
                             val chosen = vault.edition(record.key)
                             Box(Modifier.fillMaxWidth().aspectRatio(.97f), Alignment.BottomCenter) {
-                                Sleeve(record, chosen, Modifier.fillMaxWidth()
+                                if(rack==3) FlowSleeve(record,vault,false) else Sleeve(record, chosen, Modifier.fillMaxWidth()
                                     .graphicsLayer { rotationY = -6f; cameraDistance = 15f * density })
                             }
                             Text(record.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall,
@@ -164,7 +203,7 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
                         }
                         repeat(n - groupRow.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    Spacer(Modifier.padding(top = 7.dp).fillMaxWidth().height(7.dp).background(Brush.verticalGradient(
+                    if(rack!=3) Spacer(Modifier.padding(top = 7.dp).fillMaxWidth().height(7.dp).background(Brush.verticalGradient(
                         listOf(Color(0xff514F4C), Color(0xff212120), Color.Black))))
                 }
             }
@@ -173,11 +212,12 @@ internal fun DiscShelves(desk: DiscDesk, shelf: List<DiscRecord>, vault: DiscVau
 }
 
 @Composable
-internal fun PrintedSpine(record: DiscRecord, click: () -> Unit) {
+internal fun PrintedSpine(record: DiscRecord, vault:DiscVault?=null, click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(
         Brush.verticalGradient(listOf(Color(0xff959590), Color(0xff363633), Color(0xff171716), Color.Black)))
         .clickable(onClick = click).padding(5.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Cover(record.cover, Modifier.size(42.dp), record.coverTrack, RectangleShape)
+        if(vault!=null) Box(Modifier.size(42.dp)) { FlowSleeve(record,vault,false) }
+        else Cover(record.cover, Modifier.size(42.dp), record.coverTrack, RectangleShape)
         Text(record.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White)
         Text(record.artist, Modifier.weight(.62f), maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = Color(0xffD6D4CF), style = MaterialTheme.typography.labelMedium)

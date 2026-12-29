@@ -1,11 +1,7 @@
 package com.andrewdebug.astraly.ui
 
-import android.content.*
-import android.os.PowerManager
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import com.andrewdebug.astraly.data.*
 import com.andrewdebug.astraly.ui.RetroKind.*
 
@@ -69,26 +65,9 @@ internal class RetroKit(val kind: RetroKind,val style: RetroStyle,val motion: Bo
 }
 
 @Composable
-internal fun retroMotion(): Boolean {
-    val context=LocalContext.current
-    val power=remember(context) { context.getSystemService(PowerManager::class.java) }
-    var saving by remember(power) { mutableStateOf(power?.isPowerSaveMode==true) }
-    DisposableEffect(context) {
-        val watch=object : BroadcastReceiver() {
-            override fun onReceive(context: Context,intent: Intent) { saving=power?.isPowerSaveMode==true }
-        }
-        ContextCompat.registerReceiver(context,watch,IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED)
-        saving=power?.isPowerSaveMode==true
-        onDispose { context.unregisterReceiver(watch) }
-    }
-    return playerMotionEnabled() && LocalMotion.current==Motion.NORMAL && !saving
-}
-
-@Composable
 internal fun RetroExperience(model: MusicViewModel,kind: RetroKind) {
     val style=LocalShelves.current[kind.id]?.retro ?: RetroStyle()
-    val motion=retroMotion() && style.speed>0
+    val motion=nostalgiaMotion() && style.speed>0
     val kit=remember(kind,style,motion) { RetroKit(kind,style,motion,true) }
     WheelExperience(model,kind.navigation,retro=kit)
 }

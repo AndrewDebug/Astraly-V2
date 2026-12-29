@@ -23,6 +23,15 @@ import kotlinx.serialization.json.Json
 
 private val Context.store by preferencesDataStore("astraly")
 
+@kotlinx.serialization.Serializable
+internal data class NostalgiaSettings(
+    val favorites: Set<String> = emptySet(), val recent: List<String> = emptyList(),
+    val device: String = "sleeve", val scene: Int = -1, val tint: Int = 0, val light: Int = -1
+) {
+    fun visit(id:String) = copy(recent=(listOf(id)+recent.filterNot { it==id }).take(12))
+    fun forget(id:String) = copy(recent=recent-id, favorites=favorites-id)
+}
+
 class LibraryStore(context: Context) {
     private val store = context.store
     private val libraryKey = stringPreferencesKey("library")
@@ -34,6 +43,16 @@ class LibraryStore(context: Context) {
         if (it is IOException) emit(emptyPreferences()) else throw it
     }
 
+    private val nostalgiaKey = stringPreferencesKey("nostalgia_room_devices_v1")
+    private fun nostalgiaSettings(value:String?) = try {
+        if(value==null) NostalgiaSettings() else json.decodeFromString<NostalgiaSettings>(value)
+    } catch(_: IllegalArgumentException) { NostalgiaSettings() }
+
+    internal val nostalgia = data.map { it[nostalgiaKey] }.distinctUntilChanged().map(::nostalgiaSettings)
+    internal suspend fun editNostalgia(change: NostalgiaSettings.()->NostalgiaSettings) {
+        store.edit { it[nostalgiaKey]=json.encodeToString(nostalgiaSettings(it[nostalgiaKey]).change()) }
+    }
+
     private val interfaceKey = stringPreferencesKey("eclipse_interface")
     private val startingKey = booleanPreferencesKey("eclipse_starting")
 
@@ -41,6 +60,7 @@ class LibraryStore(context: Context) {
     internal suspend fun beginInterface(selection: String? = null): String {
         val prefs = store.edit {
             val id = selection ?: if (it[startingKey] == true) "nebula" else it[interfaceKey] ?: "nebula"
+            if(selection=="nebula") it[nostalgiaKey]=json.encodeToString(nostalgiaSettings(it[nostalgiaKey]).visit(id))
             if (id == "nebula") {
                 it.remove(interfaceKey)
                 it.remove(startingKey)
@@ -53,7 +73,14 @@ class LibraryStore(context: Context) {
     }
 
     internal suspend fun confirmInterface(id: String) {
-        store.edit { if (it[interfaceKey] == id) it.remove(startingKey) }
+        store.edit {
+            if(it[interfaceKey] == id && it[startingKey] == true) {
+                it.remove(startingKey)
+                // Installed interfaces have a fresh activation suffix on each update.
+                val stable=if(id.startsWith("pack:")) "pack:"+id.substringAfter(':').substringBefore(':') else id
+                it[nostalgiaKey]=json.encodeToString(nostalgiaSettings(it[nostalgiaKey]).visit(stable))
+            }
+        }
     }
 
     private val studioKey = stringPreferencesKey("eclipse_studio_v1")

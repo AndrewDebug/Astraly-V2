@@ -139,6 +139,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         save { completeWelcome() }
     }
 
+    internal val nostalgia = app.store.nostalgia.stateIn(viewModelScope, SharingStarted.Eagerly, com.andrewdebug.astraly.data.NostalgiaSettings())
     internal val studio = app.store.studio.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     internal suspend fun applyStudio(id: String, shelf: com.andrewdebug.astraly.data.StudioShelf) =
         app.store.saveStudio(id, shelf)

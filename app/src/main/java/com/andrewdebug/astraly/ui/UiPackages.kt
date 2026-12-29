@@ -69,6 +69,7 @@ internal class UiPackages(private val context: Context) {
     }
 
     fun load(id: String)=decode(library.load(id))
+    fun previous(id:String)=decode(library.previous(id))
     fun demo(name: String)=context.assets.open("interfaces/$name.astralyui").use { decode(UiFormat.read(it)) }
     fun readUri(uri: Uri): UiDocument {
         require(uri.scheme=="content")
@@ -92,7 +93,10 @@ internal fun ImportedInterface(model: MusicViewModel,selection: String) {
         try {
             doc=withContext(Dispatchers.IO) { UiPackages(context).load(packId(selection)) }
         } catch(e: CancellationException) { throw e }
-        catch(_: Exception) { model.selectInterface(Identity.NEBULA.id) }
+        catch(_: Exception) {
+            model.selectInterface(Identity.NEBULA.id)
+            android.widget.Toast.makeText(context,"Interface indisponível. Restaure a versão anterior em Interfaces.",android.widget.Toast.LENGTH_LONG).show()
+        }
     }
     val ready=doc
     if(ready!=null) {

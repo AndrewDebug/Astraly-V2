@@ -60,7 +60,7 @@ internal class RetroDeck(
     val signal:@Composable (Modifier)->Unit,val equalizer:@Composable ()->Unit,
     val catalogue:@Composable ()->Unit,val queue:@Composable ()->List<DeckTrack>,
     val verses:@Composable ()->Unit,val position:@Composable ()->State<Float>,
-    val playbackRate:Float=1f
+    val playbackRate:Float=1f,val inRoom:Boolean=false
 ) {
     val kind=k.kind
     val font=when(kind) {
@@ -81,6 +81,7 @@ internal class RetroDeck(
         key==PLAY && playing -> "Pausar"
         key==EJECT && !loaded -> "Inserir"
         key==SIDE && sideB -> "Lado B"
+        key==SONG && inRoom -> "Abrir estojo"
         key==SONG && !hasTrack -> "Buscar música"
         key==DOWNLOAD && downloaded -> "Downloads"
         key==REPEAT && repeatMode==1 -> "Repetir faixa"
@@ -125,6 +126,7 @@ internal fun RetroDeck.Key(key:DeckKey,m:Modifier,fill:Color=Color.Transparent,
         key==REPEAT && repeatMode==1 -> Icons.Rounded.RepeatOne
         key==EJECT && !loaded -> Icons.Rounded.Add
         key==DOWNLOAD && downloaded -> Icons.Rounded.DownloadDone
+        key==SONG && inRoom -> ALBUMS.icon
         key==SONG && !hasTrack -> SEARCH.icon
         else -> key.icon
     }
@@ -227,23 +229,25 @@ internal fun RetroDeck.Navigation(active:DeckKey?,caption:String,back:()->Unit,s
 }
 
 @Composable
+internal fun RetroDeck.Instrument() {
+    when(kind) {
+        TAPE -> Portable()
+        MD -> MiniDisc()
+        VINYL -> Plinth()
+        REELS -> Recorder()
+        BOOM -> Boombox()
+        RACK -> Amplifier()
+        CRT -> Terminal()
+        JUKE -> Jukebox()
+    }
+}
+
+@Composable
 internal fun RetroDeck.Surface() {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(),Alignment.TopCenter) {
         val dual=maxWidth>=730.dp && LocalDensity.current.fontScale<1.6f
         val width=minOf(maxWidth,if(dual) 1056.dp else 522.dp)
         val scroll=rememberScrollState()
-        val unit:@Composable ()->Unit={
-            when(kind) {
-                TAPE -> Portable()
-                MD -> MiniDisc()
-                VINYL -> Plinth()
-                REELS -> Recorder()
-                BOOM -> Boombox()
-                RACK -> Amplifier()
-                CRT -> Terminal()
-                JUKE -> Jukebox()
-            }
-        }
         Column(Modifier.width(width).fillMaxHeight().verticalScroll(scroll,enabled=!preview)
             .heightIn(min=maxHeight).padding(horizontal=12.dp,vertical=6.dp),
             verticalArrangement=Arrangement.spacedBy(9.dp,Alignment.CenterVertically)) {
@@ -267,10 +271,10 @@ internal fun RetroDeck.Surface() {
             }
             if(dual) Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                 val fraction=when(kind) { MD -> .5f; JUKE -> .43f; else -> .58f }
-                Column(Modifier.weight(fraction)) { unit() }
+                Column(Modifier.weight(fraction)) { Instrument() }
                 Box(Modifier.weight(1-fraction)) { Index(large=true) }
             } else {
-                unit()
+                Instrument()
                 Index(large=false)
             }
             if(kind==JUKE && !preview) catalogue()

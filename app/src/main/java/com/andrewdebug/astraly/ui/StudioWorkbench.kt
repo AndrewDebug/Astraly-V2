@@ -333,7 +333,7 @@ private fun DiscArtDesk(design: StudioDesign, change: (StudioDesign) -> Unit) {
         tray = false; proof = false; transport = true; set(d.copy(rotation=it))
     }
     Note("A velocidade do disco é apenas visual. A economia reduz a frequência dos quadros. Movimento reduzido pausa o giro.")
-    ScalePicker("Estante", listOf("Capas", "Lombadas", "Miniaturas"), d.rack) { set(d.copy(rack = it)) }
+    ScalePicker("Estante", shelfViews, d.rack) { set(d.copy(rack = it)) }
     ScalePicker("Organização", shelfGroups, d.group) { set(d.copy(group = it)) }
     ScalePicker("Mecanismos", listOf("Natural", "Rápido", "Cerimonial"), d.tempo) { set(d.copy(tempo = it)) }
     ScalePicker("Resposta tátil", listOf("Do player", "Desligada"), if (design.silentTouch) 1 else 0) {

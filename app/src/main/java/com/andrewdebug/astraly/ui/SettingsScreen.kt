@@ -41,7 +41,7 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
     if (classicStudio) ClassicStudio(model, model.playback.state.value.current) { classicStudio = false }
     val classic = model.interfaceId == CLASSIC_ID
     var studio by rememberSaveable { mutableStateOf(false) }
-    if (studio) CustomStudio(model) { studio = false }
+    if (studio) DeviceStudio(model,model.interfaceId,model.playback.state.value.current) { studio = false }
     var effects by remember { mutableStateOf(false) }
     if (!external && effects) AudioCenter(model) { effects = false }
     var providers by remember { mutableStateOf(false) }

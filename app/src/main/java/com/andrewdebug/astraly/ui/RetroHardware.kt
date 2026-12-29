@@ -118,7 +118,7 @@ private fun RetroDeck.Counter() {
         Box(Modifier.weight(1f)) {
             if(hasTrack) clock() else Key(SEARCH,Modifier.fillMaxWidth(),text="Buscar música",tint=ink)
         }
-        if(hasTrack && !external) Key(DOWNLOAD,Modifier.width(48.dp),tint=readout,rim=Color.Transparent)
+        if(hasTrack && !external && !inRoom) Key(DOWNLOAD,Modifier.width(48.dp),tint=readout,rim=Color.Transparent)
         if(hasTrack) Key(SONG,Modifier.width(48.dp),tint=ink,rim=Color.Transparent)
     }
 }

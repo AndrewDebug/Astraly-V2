@@ -198,8 +198,8 @@ internal fun DvdExtras(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?
 // Stage coordinates use fractions of the viewport. Foreground, back wall and light
 // are separate layers, shared by the room, display and Studio preview.
 @Composable
-internal fun ListeningSet(room: Int, lighting: Int, modifier: Modifier) {
-    val tint = listOf(0xffDB9556, 0xff9896DB, 0xff6E9EA3, 0xffDCDAD2, 0xffC64A49,
+internal fun ListeningSet(room: Int, lighting: Int, modifier: Modifier, palette:Color?=null) {
+    val tint = palette ?: listOf(0xffDB9556, 0xff9896DB, 0xff6E9EA3, 0xffDCDAD2, 0xffC64A49,
         0xffB08CFA, 0xffA97147)[room].let { Color(it) }
     Canvas(modifier) {
         val w = size.width
@@ -247,7 +247,13 @@ internal fun ListeningSet(room: Int, lighting: Int, modifier: Modifier) {
 @Composable
 internal fun ListeningSpace(desk: DiscDesk, record: DiscRecord, edition: DiscEdition?, state: PlaybackState, full: Boolean) {
     val style = LocalDesign.current.disc
-    var room by rememberSaveable(style.room) { mutableIntStateOf(style.room) }
+    val preferences by desk.model.nostalgia.collectAsStateWithLifecycle()
+    val room=preferences.scene.takeIf { it in roomTitles.indices } ?: style.room
+    val lighting=preferences.light.takeIf { it in 0..2 } ?: style.light
+    val device=preferences.device
+    val exhibit=device=="sleeve"
+    val builtInMeter=RetroKind.entries.any { it.id==device } && LocalShelves.current[device]?.retro?.meters!=false
+    var queue by rememberSaveable { mutableStateOf(false) }
     var view by rememberSaveable(style.exhibit) { mutableIntStateOf(style.exhibit) }
     var words by rememberSaveable { mutableStateOf(false) }
     var spectrum by rememberSaveable { mutableStateOf(false) }
@@ -261,46 +267,69 @@ internal fun ListeningSpace(desk: DiscDesk, record: DiscRecord, edition: DiscEdi
     val active = LocalWindowInfo.current.isWindowFocused && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val enabled = androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val duration = discTime(620)
+    val fallback=MaterialTheme.colorScheme.primary
+    var tone by remember(song.id,song.cover) { mutableStateOf(fallback) }
+    val tint=if(preferences.tint==5) tone else roomColors.getOrNull(preferences.tint)
+    if(queue) WheelDialog({ queue=false }) {
+        Column {
+            ReturnStrip("Fila de reprodução",{ queue=false })
+            Box(Modifier.weight(1f)) { QueueScreen(model,state) }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height((height * if (full && !controls) .68f else .48f).coerceIn(200.dp, 520.dp))
-                .clickable { if (full) controls = !controls else view = (view + 1) % 3 }, Alignment.Center) {
-                Crossfade(room, Modifier.fillMaxSize(), animationSpec = tween(duration), label = "Luz") {
-                    ListeningSet(it, style.light, Modifier.fillMaxSize())
+            if(controls) RoomTools(desk,preferences,room,lighting) { queue=true }
+            val surface=if(exhibit) Modifier.height((height * if(full && !controls) .68f else .48f).coerceIn(200.dp,520.dp))
+                .clickable { if(full) controls=!controls else view=(view+1)%3 }
+                else Modifier.heightIn(min=240.dp)
+            Box(Modifier.fillMaxWidth().then(surface).clipToBounds(),Alignment.Center) {
+                Crossfade(room,Modifier.matchParentSize(),animationSpec=tween(duration),label="Ambiente") {
+                    ListeningSet(it,lighting,Modifier.fillMaxSize(),tint)
                 }
-                if (view != 1) Sleeve(record, edition, Modifier.fillMaxWidth(if (view == 0) .48f else .58f)
-                    .graphicsLayer { translationX = if (view == 0) -size.width * .15f else 0f; rotationY = -9f; cameraDistance = 15f * density })
-                if (view != 2) Optical(record, edition, Modifier.fillMaxWidth(if (view == 0) .36f else .56f)
-                    .graphicsLayer {
-                        translationX = if (view == 0) size.width * .39f else 0f
-                        translationY = if (view == 0) size.height * .12f else 0f
-                    }, state.advancing && active)
+                if(!exhibit) key(device) {
+                    RoomDevice(device,desk,state,record,edition) { queue=true }
+                    if(full && !controls) IconButton({ controls=true },Modifier.align(Alignment.TopEnd)
+                        .background(Color.Black.copy(.72f),CircleShape)) {
+                        Icon(Icons.Rounded.Tune,"Mostrar controles",tint=Color.White)
+                    }
+                } else {
+                    if (view != 1) Sleeve(record, edition, Modifier.fillMaxWidth(if (view == 0) .48f else .58f)
+                        .graphicsLayer { translationX = if (view == 0) -size.width * .15f else 0f; rotationY = -9f; cameraDistance = 15f * density })
+                    if (view != 2) Optical(record, edition, Modifier.fillMaxWidth(if (view == 0) .36f else .56f)
+                        .graphicsLayer {
+                            translationX = if (view == 0) size.width * .39f else 0f
+                            translationY = if (view == 0) size.height * .12f else 0f
+                        }, state.advancing && active)
+                }
+            }
+            if(preferences.tint==5) key(song.id,song.cover) {
+                Cover(song.cover,Modifier.size(48.dp).padding(3.dp),song.id,
+                    onBitmap={ bitmap,_ -> tone=cachedArtworkTint(song.cover ?: song.id,bitmap,fallback) })
             }
             Text(song.title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
                 maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
             Text(song.artist, color = MaterialTheme.colorScheme.primary)
             if (words && active) RoomLines(model, state, song)
-            if (!state.external && spectrum && enabled && active && session.id > 0 && state.advancing)
+            if (!builtInMeter && !state.external && spectrum && enabled && active && session.id > 0 && state.advancing && !state.buffering && nostalgiaMotion())
                 Box(Modifier.fillMaxWidth().height(130.dp)) {
                     LiveCanvas(session.id, options, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 }
             if (controls) {
-                Strip {
-                    roomTitles.forEachIndexed { i, label -> FilterChip(i == room, { room = i }, { Text(label) }) }
-                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if(exhibit || device==Identity.DISC.id) {
                     IconButton({ model.playback.previous() }, enabled = state.canPrevious) { Icon(Icons.Rounded.SkipPrevious, "Anterior") }
                     PlayButton(model.playback, state)
                     IconButton({ model.playback.next() }, enabled = state.hasNext) { Icon(Icons.Rounded.SkipNext, "Próxima") }
+                    }
                     IconButton({ if (full) controls = false else desk.go(DiscPage.DISPLAY) }) { Icon(Icons.Rounded.Fullscreen, "Exposição") }
                     if (full) IconButton(desk::back) { Icon(Icons.Rounded.Close, "Voltar") }
                 }
                 Strip {
-                    TextButton({ view = (view + 1) % 3 }) { Text("Enquadramento") }
+                    if(exhibit) TextButton({ view = (view + 1) % 3 }) { Text("Enquadramento") }
                     FilterChip(words, { words = !words }, { Text("Letras") })
-                    if (!state.external) FilterChip(spectrum, { if (enabled) spectrum = !spectrum else desk.go(DiscPage.LAB) }, { Text("Visualizador") })
+                    if (!state.external && !builtInMeter) FilterChip(spectrum, { if (enabled) spectrum = !spectrum else desk.go(DiscPage.LAB) }, { Text("Visualizador") })
                     if (!state.external) TextButton({ desk.go(DiscPage.LAB) }) { Text("Audio Lab") }
                 }
             }

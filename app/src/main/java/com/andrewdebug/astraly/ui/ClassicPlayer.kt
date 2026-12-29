@@ -132,14 +132,12 @@ internal class Finish(style: ClassicStyle) {
 internal fun ClassicFace(
     style: ClassicStyle, track: Track?, room: ListeningRoom? = null,
     snapshot: PlaybackState? = null, samplePosition: Long? = null, sampleFavorite: Boolean = false,
-    home: () -> Unit = {}, studio: () -> Unit = {}, display: (@Composable (Finish) -> Unit)? = null
+    home: () -> Unit = {}, studio: () -> Unit = {}, ambient:Boolean=false, display: (@Composable (Finish) -> Unit)? = null
 ) {
     val f = remember(style) { Finish(style) }
     val state = room?.state ?: snapshot
     val preview = display == null
-    val context = LocalContext.current
-    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
-    val animate = room?.motion == true && LocalMotion.current == Motion.NORMAL && power?.isPowerSaveMode != true
+    val animate = room?.motion == true && nostalgiaMotion()
     val view = LocalView.current
     val vibrate = style.haptics && LocalFoundation.current.haptics
     val tick: () -> Unit = {
@@ -147,7 +145,7 @@ internal fun ClassicFace(
     }
     val family = if (f.monoType) FontFamily.Monospace else FontFamily.SansSerif
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = family)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF09090C)), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(if(ambient) Color.Transparent else Color(0xFF09090C)), contentAlignment = Alignment.Center) {
             val split = maxWidth >= 580.dp && maxWidth > maxHeight
             val tight = maxHeight < 430.dp
             val width = maxWidth * (if (tight) .92f else .90f)

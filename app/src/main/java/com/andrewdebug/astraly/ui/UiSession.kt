@@ -7,7 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -36,7 +36,22 @@ internal fun UiToolbar(document: UiDocument, model: MusicViewModel, routes: Whee
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
         Letter(face,document.pack.manifest.name,Modifier.weight(1f).padding(start=10.dp),14,strong=true)
         TextButton({ routes.go(GALLERY) }) { Letter(face,"Interfaces",size=13) }
-        TextButton({ model.selectInterface(Identity.NEBULA.id) }) { Letter(face,"Nebula",size=13) }
+        Box {
+            var open by remember { mutableStateOf(false) }
+            TextButton({ open=true }) { Letter(face,"Menu",size=13) }
+            DropdownMenu(expanded=open,onDismissRequest={ open=false }) {
+                for(page in listOf(HOME,SEARCH,MUSIC,ALBUMS,ARTISTS,MIXES,LIKES,FILES,QUEUE,VERSES,CONNECT,SETTINGS)) {
+                    DropdownMenuItem(text={ Text(page.title) },onClick={
+                        open=false
+                        routes.go(page)
+                    })
+                }
+                DropdownMenuItem(text={ Text("Voltar à Nebula") },onClick={
+                    open=false
+                    model.selectInterface(Identity.NEBULA.id)
+                })
+            }
+        }
     }
 }
 

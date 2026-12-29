@@ -20,28 +20,18 @@ import com.andrewdebug.astraly.playback.PlaybackState
 import kotlinx.coroutines.*
 import java.util.UUID
 
-private data class InstalledUi(val id: String,val name: String,val version: String?)
-private data class UiReview(val doc: UiDocument,val installed: Boolean)
+private data class InstalledUi(val id: String,val name: String,val version: String?,val backup:Boolean)
+private data class UiReview(val doc: UiDocument,val installed: Boolean,val restoring:Boolean=false)
 
 @Composable
-internal fun UiGallery(model: MusicViewModel) {
-    var open by remember { mutableStateOf(false) }
-    val active=model.interfaceId.startsWith("pack:")
-    Column(Modifier.fillMaxWidth().housing().padding(12.dp)) {
-        Text("Astraly UI Engine",style=MaterialTheme.typography.titleLarge)
-        Text("Pacotes .astralyui e exemplos exportáveis",style=MaterialTheme.typography.bodyMedium)
-        if(active) Text(packId(model.interfaceId),color=MaterialTheme.colorScheme.primary)
-        TextButton({ open=true }) { Text("Gerenciar e importar interfaces") }
-    }
-    if(open) Dialog({ open=false },properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
-        Surface(Modifier.fillMaxSize()) {
-            UiManager(model) { open=false }
-        }
+internal fun UiGallery(model:MusicViewModel,initial:String,close:()->Unit) {
+    Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        Surface(Modifier.fillMaxSize()) { UiManager(model,initial,close) }
     }
 }
 
 @Composable
-private fun UiManager(model: MusicViewModel, close: ()->Unit) {
+private fun UiManager(model: MusicViewModel,initial:String,close: ()->Unit) {
     val context=LocalContext.current.applicationContext
     val files=remember(context) { UiPackages(context) }
     val scope=rememberCoroutineScope()
@@ -61,9 +51,9 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
             files.library.ids().map { id ->
                 try {
                     val meta=files.library.load(id).manifest
-                    InstalledUi(id,meta.name,meta.version)
+                    InstalledUi(id,meta.name,meta.version,files.library.hasPrevious(id))
                 } catch(e: CancellationException) { throw e }
-                catch(_: Exception) { InstalledUi(id,id,null) }
+                catch(_: Exception) { InstalledUi(id,id,null,files.library.hasPrevious(id)) }
             }
         }
         loaded=true
@@ -79,7 +69,12 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
             finally { busy=false }
         }
     }
-    LaunchedEffect(files) { runJob { refresh() } }
+    LaunchedEffect(files,initial) {
+        runJob {
+            refresh()
+            if(initial.isNotEmpty()) review=UiReview(withContext(Dispatchers.IO) { files.load(initial) },true)
+        }
+    }
     fun inspect(existing: Boolean=false,load: ()->UiDocument) {
         runJob { review=UiReview(withContext(Dispatchers.IO) { load() },existing) }
     }
@@ -94,15 +89,17 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
         }
     }
     fun back() {
+        if(busy) return
         if(review!=null) { review=null; status="" } else close()
     }
     BackHandler { back() }
     val current=review
+    val scroll=key(current?.doc?.pack?.key,current?.restoring) { rememberScrollState() }
     Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=16.dp)) {
         ReturnStrip(if(current==null) "Minhas interfaces" else "Prévia",::back)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(status.isNotBlank()) Text(status,Modifier.padding(vertical=8.dp))
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if(current==null) {
                 Button({ picker.launch(arrayOf("*/*")) },enabled=loaded && !busy) { Text("Importar .astralyui") }
@@ -115,6 +112,11 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
                         }
                         TextButton({ remove=item.id },enabled=!busy) { Text("Remover") }
                     }
+                    if(item.backup) TextButton({
+                        runJob {
+                            review=UiReview(withContext(Dispatchers.IO) { files.previous(item.id) },false,true)
+                        }
+                    },enabled=!busy) { Text("Ver versão anterior de "+item.name) }
                 }
                 Text("Exemplos",style=MaterialTheme.typography.titleLarge)
                 listOf("aurora" to "Aurora · painéis","orbita" to "Órbita · roda e menus").forEach { (id,name) ->
@@ -137,7 +139,7 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
                     Button({ apply(doc) },enabled=!busy) { Text("Aplicar interface") }
                 } else {
                     val update=old!=null
-                    val label=if(update) "Atualizar" else "Instalar"
+                    val label=if(current.restoring) "Restaurar" else if(update) "Atualizar" else "Instalar"
                     fun install(activate: Boolean) {
                         runJob {
                             withContext(Dispatchers.IO) { files.library.install(doc.pack,update) }
@@ -161,7 +163,8 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
                 remove=null
                 runJob {
                     withContext(Dispatchers.IO) { files.library.remove(id) }
-                    if(packId(active)==id) model.selectInterface(Identity.NEBULA.id)
+                    model.save { editNostalgia { forget("pack:"+id) } }
+                    if(packId(model.interfaceId)==id) model.selectInterface(Identity.NEBULA.id)
                     refresh()
                 }
             }) { Text("Remover") } },
@@ -173,9 +176,13 @@ private fun UiManager(model: MusicViewModel, close: ()->Unit) {
 private fun PackagePreview(model: MusicViewModel,doc: UiDocument) {
     val face=remember(doc) { Face(doc.kind,doc.style,false) }
     val preview=doc.pack.manifest.preview?.let { doc.images[it] }
+    var poster by remember(doc) { mutableStateOf(false) }
+    if(preview!=null) TextButton({ poster=!poster }) {
+        Text(if(poster) "Ver layout real" else "Ver imagem do autor")
+    }
     Box(Modifier.fillMaxWidth().height(356.dp).clip(RoundedCornerShape(16.dp)).background(face.glass)
         .clearAndSetSemantics { },Alignment.Center) {
-        if(preview!=null) Image(preview,null,Modifier.fillMaxSize())
+        if(preview!=null && poster) Image(preview,null,Modifier.fillMaxSize())
         else {
             val dial=DialActions(Unit,{ false },{},{},{ false })
             val routes=WheelNav(rememberNavController(),doc.kind) {}

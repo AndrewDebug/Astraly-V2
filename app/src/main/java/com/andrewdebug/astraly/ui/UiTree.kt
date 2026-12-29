@@ -130,7 +130,7 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
             "retroDeck" -> {
                 val kind=RetroKind.entries[requireNotNull(n.value)]
                 val style=LocalShelves.current[kind.id]?.retro ?: com.andrewdebug.astraly.data.RetroStyle()
-                val moving=!session.preview && session.face.motion && retroMotion()
+                val moving=!session.preview && session.face.motion && nostalgiaMotion()
                 val kit=remember(kind,style,moving) { RetroKit(kind,style,moving) }
                 RetroMechanism(kit,if(session.preview) null else session.model,session.state,Modifier.fillMaxSize())
             }

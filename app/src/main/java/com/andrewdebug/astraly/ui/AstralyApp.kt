@@ -134,7 +134,7 @@ fun AstralyApp(model: MusicViewModel) {
     val shelves by model.studio.collectAsStateWithLifecycle()
     val appearance by model.appearance.collectAsStateWithLifecycle()
     NebulaTheme(appearance) {
-        CompositionLocalProvider(LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
+        CompositionLocalProvider(LocalPowerSaving provides rememberPowerSaving(), LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
             Box(Modifier.fillMaxSize()) {
                 val welcome = model.welcome
                 if (welcome == null) {

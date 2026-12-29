@@ -65,12 +65,12 @@ private fun Modifier.deviceAction(routes: WheelNav?,label: String,run: (WheelNav
     if(routes==null) this else clickable(role=Role.Button,onClickLabel=label) { run(routes) }
 
 @Composable
-private fun Signal(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?,modifier: Modifier) {
+private fun Signal(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?,modifier: Modifier,inRoom:Boolean=false) {
     val session by model.playback.telemetry.session.collectAsStateWithLifecycle()
     val granted=ContextCompat.checkSelfPermission(LocalContext.current,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
     val resume by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var visible by remember { mutableStateOf(false) }
-    val real=visible && routes!=null && !state.external && granted && state.advancing && !state.buffering && session.id>0 &&
+    val real=visible && (routes!=null || inRoom) && !state.external && granted && state.advancing && !state.buffering && session.id>0 &&
         resume==Lifecycle.State.RESUMED && LocalTabVisible.current && LocalWindowInfo.current.isWindowFocused && k.moving
     val analog=k.kind in setOf(TAPE,REELS,VINYL,JUKE)
     Box(modifier.onGloballyPositioned { visible=!it.boundsInWindow().isEmpty }.clip(RoundedCornerShape(7.dp)).background(if(k.kind==CRT) Color.Transparent else Color(0xff080d0e))
@@ -88,7 +88,7 @@ private fun Signal(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes
             RestingDisplay(k)
             val status=when {
                 state.external -> state.remote?.via.orEmpty()
-                routes==null -> "Audio Lab"
+                routes==null && !inRoom -> "Audio Lab"
                 !granted -> "Ativar no Audio Lab"
                 !k.moving -> "Movimento reduzido"
                 else -> "Sem sinal"
@@ -155,14 +155,17 @@ private fun JukeCatalog(k: RetroKit,model: MusicViewModel,routes: WheelNav?) {
 
 @Composable
 internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,routes: WheelNav?,
-                       studio: ()->Unit={}): RetroDeck {
+                       room:DiscDesk?=null,studio: ()->Unit={}): RetroDeck {
     val kind=k.kind
     var loaded by rememberSaveable(kind) { mutableStateOf(true) }
     var side by rememberSaveable(kind) { mutableStateOf(false) }
     val sideB=k.style.sides && side
     val song=state.current
     val view=LocalView.current
-    val preview=routes==null
+    val preview=routes==null && room==null
+    var effects by remember { mutableStateOf(false) }
+    if(effects && !state.external) AudioCenter(model) { effects=false }
+    LaunchedEffect(state.external) { effects=false }
     val feedback=!preview && k.style.feedback && LocalFoundation.current.haptics
     val audio=LocalContext.current.getSystemService(AudioManager::class.java)
     val player=model.playback
@@ -189,19 +192,26 @@ internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,ro
         }
     }
     fun press(button: DeckKey) {
-        if(routes==null) return
+        if(preview) return
         if(button in setOf(DeckKey.PLAY,DeckKey.NEXT,DeckKey.PREV,DeckKey.DOWNLOAD,DeckKey.SHUFFLE,DeckKey.REPEAT)) {
             val live=player.state.value
             if(live.current?.id!=song?.id || live.remote?.identity!=state.remote?.identity ||
                 live.remote?.packageName!=state.remote?.packageName) return
         }
         if(feedback) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        if(room!=null && song!=null) {
+            when(button) {
+                DeckKey.LYRICS -> room.go(DiscPage.LYRICS)
+                DeckKey.SONG -> room.go(DiscPage.BOX,room.playing(song,model.discShelf.value))
+                else -> Unit
+            }
+        }
         when(button) {
-            DeckKey.HOME -> routes.go(HOME)
+            DeckKey.HOME -> routes?.go(HOME)
             DeckKey.SETTINGS -> tab(SETTINGS)
             DeckKey.SHUFFLE -> player.shuffle()
             DeckKey.REPEAT -> player.repeat()
-            DeckKey.DOWNLOAD -> if(saved || pending) routes.go(FILES)
+            DeckKey.DOWNLOAD -> if(saved || pending) routes?.go(FILES)
                 else if(song!=null && !state.external) model.download(listOf(song))
             DeckKey.PLAY -> player.toggle()
             DeckKey.PREV -> player.previous()
@@ -209,18 +219,18 @@ internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,ro
             DeckKey.EJECT -> loaded=!loaded
             DeckKey.SIDE -> side=!side
             DeckKey.STUDIO -> studio()
-            DeckKey.GALLERY -> routes.go(GALLERY)
+            DeckKey.GALLERY -> routes?.go(GALLERY)
             DeckKey.MENU -> tab(MUSIC)
-            DeckKey.SONG -> routes.go(if(song==null) SEARCH else OPTIONS)
-            DeckKey.SOURCE -> routes.go(CONNECT)
-            DeckKey.QUEUE -> routes.go(QUEUE)
-            DeckKey.LYRICS -> routes.go(VERSES)
-            DeckKey.ALBUMS -> routes.go(ALBUMS)
-            DeckKey.PLAYLISTS -> routes.go(MIXES)
-            DeckKey.ARTISTS -> routes.go(ARTISTS)
-            DeckKey.FLOW -> routes.go(FLOW)
-            DeckKey.FILES -> routes.go(FILES)
-            DeckKey.LAB -> routes.go(LAB)
+            DeckKey.SONG -> routes?.go(if(song==null) SEARCH else OPTIONS)
+            DeckKey.SOURCE -> routes?.go(CONNECT)
+            DeckKey.QUEUE -> routes?.go(QUEUE)
+            DeckKey.LYRICS -> routes?.go(VERSES)
+            DeckKey.ALBUMS -> routes?.go(ALBUMS)
+            DeckKey.PLAYLISTS -> routes?.go(MIXES)
+            DeckKey.ARTISTS -> routes?.go(ARTISTS)
+            DeckKey.FLOW -> routes?.go(FLOW)
+            DeckKey.FILES -> routes?.go(FILES)
+            DeckKey.LAB -> routes?.go(LAB)
             DeckKey.SEARCH -> tab(SEARCH)
             DeckKey.LESS, DeckKey.MORE -> try {
                 val dir=if(button==DeckKey.MORE) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
@@ -234,6 +244,7 @@ internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,ro
         song?.artist?.takeIf { it.isNotBlank() } ?: if(song==null) "Álbuns e playlists" else "—",
         song?.album.orEmpty(),state.remote?.via ?: "Astraly",status,
         if(state.external) null else state.audioInfo,level,state.shuffle,state.repeat,state.external,saved || pending,
+        inRoom=room!=null,
         enabled={ button -> when(button) {
             DeckKey.SHUFFLE -> song!=null && state.canShuffle
             DeckKey.REPEAT -> song!=null && state.canRepeat
@@ -261,8 +272,15 @@ internal fun retroDeck(k: RetroKit,model: MusicViewModel,state: PlaybackState,ro
             if(song!=null) WheelClock(k.face,state,if(preview) null else model,
                 remember(song.id,state.remote?.identity) { Scrub() },inlineClock=true)
         },
-        signal={ Signal(k,model,state,routes,it) },
-        equalizer={ EqualizerStrip(k,model,state,routes) },
+        signal={ mod ->
+            val touch=if(room==null) mod else mod.clickable(role=Role.Button,onClickLabel="Audio Lab") { room.go(DiscPage.LAB) }
+            Signal(k,model,state,routes,touch,room!=null)
+        },
+        equalizer={
+            if(room!=null && !state.external) Box(Modifier.clickable(role=Role.Button,onClickLabel="Equalizador") { effects=true }) {
+                EqualizerStrip(k,model,state,null)
+            } else EqualizerStrip(k,model,state,routes)
+        },
         catalogue={ JukeCatalog(k,model,routes) },
         queue={ retroIndex(model,state,routes) },
         verses={ if(song!=null) key(song.id) { RetroLine(k,model,state,song) } },

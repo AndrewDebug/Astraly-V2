@@ -30,7 +30,7 @@ internal data class DiscArt(
     fun safe() = copy(rotation = rotation.coerceIn(0,2), box = box.coerceIn(0, 4), rendering = rendering.coerceIn(0, 1),
         stage = stage.coerceIn(0, 2), framing = framing.coerceIn(0, 2), wear = wear.coerceIn(0, 2), glare = glare.coerceIn(0, 2),
         light = light.coerceIn(0, 2), room = room.coerceIn(0, 6), director = director.coerceIn(0, 3),
-        rack = rack.coerceIn(0, 2), group = group.coerceIn(0, 5), transport = transport.coerceIn(0, 2),
+        rack = rack.coerceIn(0, 5), group = group.coerceIn(0, 7), transport = transport.coerceIn(0, 2),
         exhibit = exhibit.coerceIn(0, 2), tempo = tempo.coerceIn(0, 2))
 }
 

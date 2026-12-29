@@ -52,7 +52,7 @@ private fun Modifier.echo(amount: Int,ground: Color)=if(amount==0) this else dra
 }
 
 @Composable
-private fun FlowSleeve(record: DiscRecord,vault: DiscVault,mono: Boolean) {
+internal fun FlowSleeve(record: DiscRecord,vault: DiscVault,mono: Boolean) {
     val edition=vault.edition(record.key)
     val scan=(localPrints(record,edition)+edition?.archive?.scans.orEmpty()).firstOrNull { "Front" in it.faces }
     val mod=Modifier.fillMaxSize().then(if(mono) Modifier.grayAlbum() else Modifier)
@@ -72,7 +72,7 @@ internal fun FlowStage(
     val face=display?.face
     val colors=MaterialTheme.colorScheme
     val ground=style.surface(face)
-    val motion=playerMotionEnabled() && LocalMotion.current==Motion.NORMAL && face?.style?.animate!=false
+    val motion=nostalgiaMotion() && face?.style?.animate!=false
     val feedback=style.feedback && LocalFoundation.current.haptics && face?.style?.feedback!=false
     val view=LocalView.current
     val scope=rememberCoroutineScope()
@@ -97,6 +97,12 @@ internal fun FlowStage(
         return moved && feedback
     }
     if(!preview) BindWheel({ n -> snap(target+n,false) },{ open(albums[target.coerceIn(0,limit)]) })
+    LaunchedEffect(motion) {
+        if(!motion) {
+            job?.cancel()
+            offset=target.toFloat()
+        }
+    }
     DisposableEffect(albums) { onDispose { job?.cancel() } }
     val nearest by remember(albums) { derivedStateOf { offset.roundToInt().coerceIn(0,limit) } }
     BoxWithConstraints(modifier.clipToBounds().background(ground),Alignment.Center) {

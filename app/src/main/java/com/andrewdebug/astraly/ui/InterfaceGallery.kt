@@ -42,6 +42,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.Track
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -50,19 +57,87 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
     SLEEVE("Coleção"), PLAYER("Player")
 }
 
+private data class Device(val id:String,val title:String,val family:String,
+    val identity:Identity?=null,val wheel:WheelKind?=null,val retro:RetroKind?=null)
+
+private val officialDevices = buildList {
+    Identity.entries.forEach { ui ->
+        val family=when {
+            ui==DISC -> "Disc"
+            ui.group==InterfaceGroup.MODERN -> "Modern"
+            else -> "Retrô · originais"
+        }
+        add(Device(ui.id,ui.title,family,identity=ui))
+    }
+    add(Device(CLASSIC_ID,"Classic Player","Classic"))
+    WheelKind.entries.forEach { k ->
+        val family=when {
+            k.heritage -> "SonicPod Heritage"
+            k.ordinal<WheelKind.TERMINAL.ordinal -> "Click Wheel"
+            else -> "Custom Firmware"
+        }
+        add(Device(k.id,k.title,family,wheel=k))
+    }
+    RetroKind.entries.forEach { add(Device(it.id,it.title,"Retro Collection",retro=it)) }
+}
+
+@Composable
+internal fun DeviceStudio(model: MusicViewModel, id: String, track: Track?, close: () -> Unit) {
+    val device=officialDevices.find { it.id==id }
+    when {
+        id.startsWith("pack:") -> UiGallery(model,packId(id),close)
+        id==CLASSIC_ID -> ClassicStudio(model,track,close)
+        device?.retro!=null -> RetroStudio(model,device.retro,track,close)
+        device?.wheel!=null -> WheelStudio(model,device.wheel,track,close)
+        else -> CustomStudio(model,initial=id,close=close)
+    }
+}
+
 @Composable
 internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     var flow by rememberSaveable { mutableStateOf(false) }
-    if(flow) return CoverFlowBrowser(model) { flow=false }
-    val active = LocalIdentity.current
+    val bench=remember(model) { DiscDesk(model) }
+    CompositionLocalProvider(LocalDiscDesk provides bench) {
+        if(bench.current!=null) InterfaceTheme(DISC) { DiscHost(bench) }
+    }
+    if(flow) {
+        CompositionLocalProvider(LocalDiscDesk provides (LocalDiscDesk.current ?: bench)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(discInsets())) { CoverFlowBrowser(model) { flow=false } }
+        }
+        return
+    }
     val activeId = model.interfaceId
-    val imported = activeId.startsWith("pack:")
-    val classic = activeId == CLASSIC_ID
-    val retro = RetroKind.entries.find { it.id == activeId }
-    var deck by rememberSaveable { mutableStateOf<RetroKind?>(null) }
-    val wheel = WheelKind.entries.find { it.id == activeId }
-    var customizing by rememberSaveable { mutableStateOf<WheelKind?>(null) }
-    var studio by rememberSaveable { mutableStateOf(false) }
+    val currentId=if(activeId.startsWith("pack:")) "pack:"+packId(activeId) else activeId
+    val saved by model.nostalgia.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("Todas") }
+    var studioId by rememberSaveable { mutableStateOf<String?>(null) }
+    var manager by rememberSaveable { mutableStateOf<String?>(null) }
+    val context=LocalContext.current.applicationContext
+    var imported by remember { mutableStateOf(emptyList<Device>()) }
+    LaunchedEffect(context,manager) {
+        if(manager==null) imported=withContext(Dispatchers.IO) {
+            val files=UiPackages(context).library
+            files.ids().map { id ->
+                val name=try { files.load(id).manifest.name }
+                catch(e:kotlinx.coroutines.CancellationException) { throw e }
+                catch(_:Exception) { "$id · indisponível" }
+                Device("pack:"+id,name,"Importadas")
+            }
+        }
+    }
+    manager?.let { id -> UiGallery(model,id) { manager=null } }
+    val options=remember(imported) { officialDevices+imported }
+    val currentDevice=options.find { it.id==currentId }
+    val sections=remember(query,category,options,saved) {
+        val available=options.filter { it.title.contains(query.trim(),true) || it.family.contains(query.trim(),true) }
+        when(category) {
+            "Recentes" -> mapOf(category to saved.recent.mapNotNull { id -> available.find { it.id==id } })
+            "Favoritas" -> mapOf(category to available.filter { it.id in saved.favorites })
+            else -> available.filter { category=="Todas" || category==it.family }.groupBy { it.family }
+        }.filterValues { it.isNotEmpty() }
+    }
+    val focus=LocalFocusManager.current
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var changingTo by remember { mutableStateOf<String?>(null) }
     // Keep the current preview until the persisted choice reaches the host.
@@ -75,10 +150,13 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
     val library by model.library.collectAsStateWithLifecycle()
     val portrait = playing ?: library.history.firstOrNull() ?: library.favorites.firstOrNull()
         ?: library.downloads.firstOrNull()
-    deck?.let { RetroStudio(model,it,portrait) { deck=null } }
-    customizing?.let { WheelStudio(model, it, portrait) { customizing = null } }
-    if (studio) ClassicStudio(model, portrait) { studio = false }
+    studioId?.let { DeviceStudio(model,it,portrait) { studioId=null } }
+    fun edit(device:Device) {
+        focus.clearFocus()
+        if(device.id.startsWith("pack:")) manager=packId(device.id) else studioId=device.id
+    }
     val gallery = rememberLazyGridState()
+
     // The host's measured lower bar already includes navigation insets.
     // Limit the viewport, so even a moving tile cannot pass behind the bar.
     val reserved = PaddingValues(bottom = LocalBottomSpace.current)
@@ -96,61 +174,89 @@ internal fun InterfaceGallery(model: MusicViewModel, back: () -> Unit) {
             LazyVerticalGrid(GridCells.Adaptive(151.dp * scale), state = gallery,
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottom),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().housing().padding(10.dp)) {
-                        Text("Em uso", style = type.labelLarge, color = c.primary)
-                        Text(if (imported) packId(activeId) else if (classic) "Classic OS" else retro?.title ?: wheel?.title ?: active.title, style = type.headlineMedium)
-                        Text(if (imported) "Astraly UI Engine" else if (classic) "Classic OS com navegação integrada, controles táteis e carcaça personalizável." else if (retro != null) "Retro Collection" else if (wheel != null) "Click Wheel Collection" else active.description, style = type.bodyMedium, color = c.onSurfaceVariant)
-                        if (imported || classic || retro != null || wheel != null || active != NEBULA) TextButton({ model.selectInterface(NEBULA.id) }) {
-                            IdentityIcon(Icons.Rounded.Restore, null)
-                            Text("Restaurar Nebula", Modifier.padding(start = 8.dp))
+                item(span={ GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("Em uso · "+(currentDevice?.title ?: packId(activeId)),style=type.titleLarge)
+                        Strip {
+                            currentDevice?.let { d ->
+                                FilledTonalButton({ edit(d) }) { Text(if(d.identity!=null || d.id==CLASSIC_ID || d.retro!=null || d.wheel!=null) "Studio atual" else "Gerenciar") }
+                            }
+                            OutlinedButton({ focus.clearFocus(); bench.go(DiscPage.ROOM) },enabled=playing!=null) { Text("Sala") }
+                            OutlinedButton({ focus.clearFocus(); bench.go(DiscPage.SHELF) }) { Text("Estante") }
+                            OutlinedButton({ focus.clearFocus(); flow=true }) { Text("Cover Flow") }
+                            if(activeId!=NEBULA.id) TextButton({ model.selectInterface(NEBULA.id) }) { Text("Restaurar Nebula") }
                         }
+                        OutlinedTextField(query,{ query=it },Modifier.fillMaxWidth(),singleLine=true,
+                            label={ Text("Buscar interface ou coleção") },
+                            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                            keyboardActions=KeyboardActions(onSearch={ focus.clearFocus() }),
+                            trailingIcon={ if(query.isNotEmpty()) IconButton({ query="" }) { Icon(Icons.Rounded.Close,"Limpar busca") } })
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                            val labels=listOf("Todas","Favoritas","Recentes","Disc","Classic","Click Wheel",
+                                "SonicPod Heritage","Custom Firmware","Retro Collection","Modern","Retrô · originais","Importadas")
+                            labels.forEach { label ->
+                                FilterChip(category==label,{ focus.clearFocus(); category=label },{ Text(label) })
+                            }
+                        }
+                        TextButton({ focus.clearFocus(); manager="" }) { Text("Importar e gerenciar .astralyui") }
+                        if(sections.isEmpty()) Text(when(category) {
+                            "Favoritas" -> "Use a estrela para guardar uma interface."
+                            "Recentes" -> "As interfaces usadas aparecem aqui."
+                            else -> "Nenhuma interface encontrada."
+                        },style=type.bodyMedium)
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    OutlinedButton({ flow=true },Modifier.fillMaxWidth()) { Text("Cover Flow · Explorar e personalizar") }
-                }
-                item(span = { GridItemSpan(maxLineSpan) }) { UiGallery(model) }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("Retro Collection · 8", Modifier.semantics { heading() }, style = type.headlineSmall)
-                }
-                items(RetroKind.entries, key = { it.id }) { device ->
-                    RetroTile(model,device,portrait,device == retro) { deck=device }
-                }
-                WheelKind.entries.groupBy { it.group }.forEach { (name, models) ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(name + " · " + models.size, Modifier.semantics { heading() }, style = type.headlineSmall)
+                sections.forEach { (label,devices) ->
+                    item(span={GridItemSpan(maxLineSpan)}) {
+                        Text("$label · ${devices.size}",Modifier.semantics { heading() },style=type.headlineSmall)
                     }
-                    items(models, key = { it.id }) { kind ->
-                        WheelTile(kind, portrait, activeId == kind.id) { customizing = kind }
-                    }
-                }
-                InterfaceGroup.entries.forEach { group ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(group.label, Modifier.semantics { heading() }, style = type.headlineSmall)
-                    }
-                    if (group == InterfaceGroup.RETRO) item(key = CLASSIC_ID) {
-                        ClassicTile(portrait, classic) { studio = true }
-                    }
-                    items(Identity.entries.filter { it.group == group }, key = { it.id }) { ui ->
-                        Column(Modifier.clip(MaterialTheme.shapes.medium)
-                            .clickable(role = Role.Button, onClickLabel = "Ver detalhes de ${ui.title}") { selected = ui.id }) {
-                            val frame = if (ui.id == activeId) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium)
-                                .padding(4.dp) else Modifier
-                            BoxWithConstraints(Modifier.fillMaxWidth().then(frame).clearAndSetSemantics {}) {
-                                // Render the actual record at phone width. The label and selected
-                                // state outside this small facsimile always retain system text size.
-                                val density = LocalDensity.current
-                                val ratio = (maxWidth / 334.dp).coerceIn(.36f, 1f)
-                                CompositionLocalProvider(LocalDensity provides Density(density.density * ratio, 1f)) {
-                                    InterfaceSample(ui, portrait, false)
+                    items(devices,key={ it.id }) { device ->
+                        val ui=device.identity
+                        val on=currentId==device.id
+                        val star=device.id in saved.favorites
+                        Column {
+                            when {
+                                device.id==CLASSIC_ID -> ClassicTile(portrait,on) { edit(device) }
+                                device.wheel!=null -> WheelTile(device.wheel,portrait,on) { edit(device) }
+                                device.retro!=null -> RetroTile(model,device.retro,portrait,on) { edit(device) }
+                                ui==null -> TextButton({ edit(device) }) { Text(device.title) }
+                                else -> {
+                                    Column(Modifier.clip(MaterialTheme.shapes.medium)
+                                        .clickable(role = Role.Button, onClickLabel = "Ver detalhes de ${ui.title}") { selected = ui.id }) {
+                                        val frame = if (ui.id == activeId) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium)
+                                            .padding(4.dp) else Modifier
+                                        BoxWithConstraints(Modifier.fillMaxWidth().then(frame).clearAndSetSemantics {}) {
+                                            // Render the actual record at phone width. The label and selected
+                                            // state outside this small facsimile always retain system text size.
+                                            val density = LocalDensity.current
+                                            val ratio = (maxWidth / 334.dp).coerceIn(.36f, 1f)
+                                            CompositionLocalProvider(LocalDensity provides Density(density.density * ratio, 1f)) {
+                                                InterfaceSample(ui, portrait, false)
+                                            }
+                                        }
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(ui.title, Modifier.weight(1f), style = type.titleLarge)
+                                            if (ui.id == activeId) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
+                                            else IdentityIcon(Icons.Rounded.ChevronRight, "Ver detalhes")
+                                        }
+                                    }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(ui.title, Modifier.weight(1f), style = type.titleLarge)
-                                if (ui.id == activeId) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
-                                else IdentityIcon(Icons.Rounded.ChevronRight, "Ver detalhes")
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                IconToggleButton(star,{ enabled ->
+                                    model.save { editNostalgia {
+                                        copy(favorites=if(enabled) favorites+device.id else favorites-device.id)
+                                    } }
+                                }) { Icon(if(star) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    "Favoritar "+device.title,tint=if(star) c.primary else c.onSurfaceVariant) }
+                                TextButton({ edit(device) },Modifier.weight(1f)) {
+                                    Text(if(device.id.startsWith("pack:")) "Prévia" else "Studio")
+                                }
                             }
+                            if(!on && !device.id.startsWith("pack:")) OutlinedButton({
+                                focus.clearFocus()
+                                model.selectInterface(device.id)
+                            },Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Aplicar") }
                         }
                     }
                 }

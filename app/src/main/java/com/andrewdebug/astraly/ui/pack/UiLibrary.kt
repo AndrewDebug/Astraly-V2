@@ -20,26 +20,44 @@ internal class UiLibrary(private val directory: File) {
         require(it.manifest.id==id)
     }
 
-    fun install(pack: UiPack, replace: Boolean) = synchronized(lock) {
-        val id=pack.manifest.id
-        val destination=file(id)
-        require(destination.exists()==replace)
-        require(replace || ids().size<32) { "Limite de 32 interfaces importadas" }
+    private fun backup(id:String) = File(directory,file(id).name+".previous")
+    fun hasPrevious(id:String) = backup(id).isFile
+    fun previous(id:String) = backup(id).inputStream().use(UiFormat::read).also {
+        require(it.manifest.id==id)
+    }
+
+    private fun publish(destination:File,pack:UiPack) {
         val bytes=UiFormat.encode(pack)
-        UiFormat.read(bytes.inputStream())
-        check(directory.isDirectory || directory.mkdirs())
+        require(UiFormat.read(bytes.inputStream()).manifest.id==pack.manifest.id)
         val temp=File.createTempFile("install-", ".part",directory)
         try {
             temp.outputStream().use { it.write(bytes); it.fd.sync() }
             Files.move(temp.toPath(),destination.toPath(),StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING)
-            Unit
         } finally {
             temp.delete()
         }
     }
 
-    fun remove(id: String) = synchronized(lock) { check(file(id).delete()) }
+    fun install(pack: UiPack, replace: Boolean) = synchronized(lock) {
+        val id=pack.manifest.id
+        val destination=file(id)
+        require(destination.exists()==replace)
+        require(replace || ids().size<32) { "Limite de 32 interfaces importadas" }
+        check(directory.isDirectory || directory.mkdirs())
+        // Preserve only the last readable revision. A corrupt installation
+        // must not overwrite the recovery copy when it is repaired.
+        if(replace) {
+            val old=try { load(id) } catch(_:Exception) { null }
+            if(old!=null) publish(backup(id),old)
+        }
+        publish(destination,pack)
+    }
+
+    fun remove(id: String) = synchronized(lock) {
+        Files.deleteIfExists(backup(id).toPath())
+        check(file(id).delete())
+    }
 
     private companion object { val lock=Any() }
 }

@@ -77,7 +77,7 @@ internal class Scrub {
 @Composable
 internal fun WheelExperience(model: MusicViewModel, kind: WheelKind, document: UiDocument?=null, retro: RetroKit?=null) {
     val style = retro?.skin ?: document?.style ?: LocalShelves.current[kind.id]?.wheel ?: kind.defaults
-    val motion = retro?.moving ?: (playerMotionEnabled() && LocalMotion.current == Motion.NORMAL)
+    val motion = retro?.moving ?: nostalgiaMotion()
     val f = remember(kind,style,motion) { Face(kind,style,motion) }
     val nav = rememberNavController()
     val focus = LocalFocusManager.current

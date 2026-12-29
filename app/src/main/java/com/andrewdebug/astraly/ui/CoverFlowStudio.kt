@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -36,8 +37,11 @@ internal fun CoverFlowStudio(style: FlowStyle,albums: List<DiscRecord>,vault: Di
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().discSafeBounds().padding(horizontal=16.dp)) {
                 ReturnStrip("Cover Flow Studio",close)
-                FlowStage(albums,vault,draft,selected,{selected=it},{},Modifier.fillMaxWidth().weight(1f),true)
-                Column(Modifier.fillMaxWidth().weight(1.2f).verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(),Alignment.Center) {
+                    if(albums.isNotEmpty()) FlowStage(albums,vault,draft,selected,{selected=it},{},Modifier.fillMaxSize(),true)
+                    else Text("Adicione um álbum para ver a prévia")
+                }
+                Column(Modifier.fillMaxWidth().weight(1.2f).clipToBounds().verticalScroll(rememberScrollState())) {
                     @Composable fun adjust(title: String,value: Int,min: Int,max: Int,set: (Int)->Unit) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                             Text(title); Text(value.toString(),color=MaterialTheme.colorScheme.primary)

@@ -119,18 +119,11 @@ private fun Choice(label: String,labels: List<String>,index: Int,select: (Int)->
 internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, close: ()->Unit) {
     val shelf = LocalShelves.current[kind.id] ?: StudioShelf()
     var draft by rememberSaveable(kind,stateSaver=wheelSaver){ mutableStateOf(shelf.wheel ?: kind.defaults) }
-    val motion = playerMotionEnabled() && LocalMotion.current==Motion.NORMAL
-    val f = remember(kind,draft,motion){ Face(kind,draft,motion) }
     val state by model.playback.state.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
     val song = state.current ?: track ?: library.history.firstOrNull() ?: library.downloads.firstOrNull()
     var player by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val preview: @Composable ()->Unit = {
-        Box(Modifier.fillMaxSize().clipToBounds()) {
-            WheelPreview(f,if(state.current==null) PlaybackState(current=song) else state,true,player)
-        }
-    }
     val controls: @Composable ()->Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Choice("Prévia interativa",listOf("Menu","Player"),if(player) 1 else 0){ player=it==1 }
@@ -171,16 +164,23 @@ internal fun WheelStudio(model: MusicViewModel, kind: WheelKind, track: Track?, 
     }
     Dialog(close,DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         Surface(Modifier.fillMaxSize()) {
+            val motion = nostalgiaMotion()
+            val f = remember(kind,draft,motion){ Face(kind,draft,motion) }
+            val preview: @Composable ()->Unit = {
+                Box(Modifier.fillMaxSize().clipToBounds()) {
+                    WheelPreview(f,if(state.current==null) PlaybackState(current=song) else state,true,player)
+                }
+            }
             Column(Modifier.fillMaxSize().discSafeBounds()) {
                 ReturnStrip(kind.title,close)
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     if(expanded) preview()
                     else if(maxWidth>=520.dp && maxWidth>maxHeight) Row {
                         Box(Modifier.weight(1f)) { preview() }
-                        Box(Modifier.weight(1f)) { controls() }
+                        Box(Modifier.weight(1f).clipToBounds()) { controls() }
                     } else Column {
                         Box(Modifier.fillMaxWidth().weight(1.5f)) { preview() }
-                        Box(Modifier.fillMaxWidth().weight(1f)) { controls() }
+                        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) { controls() }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
