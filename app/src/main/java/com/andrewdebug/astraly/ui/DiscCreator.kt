@@ -157,6 +157,10 @@ internal fun DiscCreator(desk: DiscDesk, record: DiscRecord, vault: DiscVault, c
                     val shape = if (current == Panel.LABEL) CircleShape else RectangleShape
                     val aspect = if(trim.spine) 1f/trim.ratio else trim.ratio
                     Box(Modifier.padding(9.dp).aspectRatio(aspect).clip(shape)
+                        .adjustArtwork("Ajustar arte", { change(latest.copy(x=(latest.x+it*.05f).coerceIn(-1f,1f))) },
+                            { change(latest.copy(y=(latest.y-it*.05f).coerceIn(-1f,1f))) },
+                            { change(latest.copy(zoom=(latest.zoom+it*.1f).coerceIn(.3f,5f))) },
+                            { change(latest.copy(x=0f,y=0f,zoom=1f,turn=0f)) })
                         .pointerInput(index,draft.box) {
                             detectTransformGestures { _,pan,scale,angle ->
                                 val old = latest
@@ -377,7 +381,9 @@ private fun CreatorObject(design: Jacket, panel: Panel, prints: Map<Panel,Bitmap
                 ObjectPose(yaw=x.value,pitch=pitch,open=if(open) 1f else 0f,
                     lift=if(panel==Panel.LABEL) 1f else if(panel==Panel.TRAY) .62f else 0f,
                     paper=if(panel==Panel.LEAF) 1f else 0f)
-            },Modifier.fillMaxSize().pointerInput(panel) {
+            },Modifier.fillMaxSize().adjustArtwork("Girar prévia", { yaw+=it*15f },
+                { pitch=(pitch+it*10f).coerceIn(-80f,80f) }, reset={ yaw=direction; pitch=-8f })
+                .pointerInput(panel) {
                 detectTransformGestures { _,pan,_,_ ->
                     yaw+=pan.x/size.width*260f; pitch=(pitch-pan.y/size.height*160f).coerceIn(-80f,80f)
                 }

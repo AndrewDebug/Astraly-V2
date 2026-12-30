@@ -55,7 +55,8 @@ internal fun ResponsePlot(levels: List<Float>, index: Int, description: String, 
                 progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..levels.lastIndex.toFloat(), levels.size - 2)
                 setProgress { lastSelect(it.roundToInt().coerceIn(levels.indices)); true }
             }
-        }.pointerInput(levels.size) {
+        }.instrumentKeys(levels.size > 1, step = { lastSelect((index + it).coerceIn(levels.indices)) })
+        .pointerInput(levels.size) {
             detectTapGestures {
                 lastSelect((it.x / size.width.coerceAtLeast(1) * levels.size).toInt().coerceIn(levels.indices))
             }

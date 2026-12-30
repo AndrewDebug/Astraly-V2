@@ -89,7 +89,8 @@ private fun RetroDeck.Level(m:Modifier,fg:Color) {
         contentDescription="Volume de mídia"
         progressBarRangeInfo=ProgressBarRangeInfo(volume,0f..1f)
         setProgress { change(it); true }
-    }.pointerInput(Unit) { detectTapGestures { change(it.x/size.width.coerceAtLeast(1)) } }
+    }.instrumentKeys(step = { change((volume + it * .05f).coerceIn(0f,1f)) })
+        .pointerInput(Unit) { detectTapGestures { change(it.x/size.width.coerceAtLeast(1)) } }
         .pointerInput(Unit) {
             detectHorizontalDragGestures { p,_ -> p.consume(); change(p.position.x/size.width.coerceAtLeast(1)) }
         }

@@ -120,10 +120,13 @@ internal fun FlowStage(
                 val inertia=if(motion) (velocity*ratio*.14f).coerceIn(-4f,4f) else 0f
                 snap((offset-inertia).roundToInt())
             }).semantics {
+                contentDescription = albums[target].title + " · " + albums[target].artist
                 stateDescription="${target+1} de ${albums.size}"
+                if (!preview) onClick("Abrir álbum") { open(albums[target]); true }
                 customActions=listOf(CustomAccessibilityAction("Álbum anterior") { snap(target-1); true },
                     CustomAccessibilityAction("Próximo álbum") { snap(target+1); true })
-            },Alignment.Center) {
+            }.instrumentKeys(step = { snap(target + it) },
+                activate = if (preview) null else ({ open(albums[target]) })),Alignment.Center) {
             val radius=when(face?.kind) {
                 WheelKind.CLOUD,WheelKind.BERRY,WheelKind.PRISM -> 9.dp
                 WheelKind.PIXEL,WheelKind.EINK,WheelKind.LCD,WheelKind.TERMINAL -> 0.dp

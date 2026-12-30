@@ -61,8 +61,7 @@ internal fun discInsets(): WindowInsets {
 
 @Composable
 internal fun Modifier.discSafeBounds(): Modifier {
-    val edges = discInsets().asPaddingValues()
-    return padding(edges).consumeWindowInsets(edges).padding(bottom=12.dp)
+    return windowInsetsPadding(discInsets())
 }
 
 // Share discovery during player / sleeve handoff. A brief grace period

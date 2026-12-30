@@ -129,7 +129,8 @@ internal fun TrayScene(record: DiscRecord?, edition: DiscEdition?, ejected: Bool
                             }
                         } != false) { pressed = k; currentKey?.invoke(k) }
                     })
-                }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } },
+                }.semantics { contentDescription = title; onClick(title) { if(ejected) examine() else currentEject(); true } }
+                .instrumentKeys(activate = { if(ejected) examine() else currentEject() }),
                 deck=!returning,deckRecord=record,onMotor={ turning=it },onMode={ native=it },onStatus={ renderer=it },onTextures={surfaces=it}) {
                 if (ejected && medium!=null) FlatAlbum(medium,edition,form,scans,pose())
                 else SimpleTray(medium,edition,false,running,Modifier.fillMaxWidth(),eject)
@@ -445,7 +446,11 @@ internal fun HandleAlbum(record: DiscRecord, edition: DiscEdition?, scans: List<
             .semantics {
                 contentDescription = "${record.title}, ${faceLabels[focus]}"
                 onClick(if(reading) "Próxima página" else title) { if(reading) turn(1) else tap(); true }
-            },
+                if (reading) customActions = listOf(
+                    CustomAccessibilityAction("Página anterior") { turn(-1); true },
+                    CustomAccessibilityAction("Próxima página") { turn(1); true })
+            }.instrumentKeys(step = if (reading) ({ n: Int -> turn(n) }) else null,
+                activate = { if(reading) turn(1) else tap() }),
             onMotor={ turning=it },medium=matched,deckRecord=record.takeIf { docked },pages=if(reading) pages else emptyList(),pageIndex=showing,
             refresh = refresh, missingBack = missingBack, onMode = { gpu = it }, onStatus = { renderer = it }, onTextures = { surfaces=it }) {
             if (docked) SimpleTray(record,edition,false,playing,Modifier.fillMaxWidth(),tap)

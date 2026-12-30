@@ -99,6 +99,22 @@ private inline fun Motion.exit(normal: () -> ExitTransition) = when (this) {
 internal val LocalReselect = compositionLocalOf<MutableSharedFlow<Unit>?> { null }
 internal val LocalVersions = compositionLocalOf<(String) -> Unit> { error("Missing search") }
 internal val LocalTabVisible = compositionLocalOf { true }
+internal val LocalTouchExploration = compositionLocalOf { false }
+
+@Composable
+private fun touchExploration(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val service = remember(context) {
+        context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    }
+    var active by remember(service) { mutableStateOf(service?.isTouchExplorationEnabled == true) }
+    DisposableEffect(service) {
+        val listener = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { active = it }
+        service?.addTouchExplorationStateChangeListener(listener)
+        onDispose { service?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return active
+}
 
 @Composable
 internal fun OnReselect(action: suspend () -> Unit) {
@@ -122,7 +138,11 @@ private object CarouselBoundary : NestedScrollConnection {
     override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(available.x, 0f)
 }
 
+internal fun NavHostController.readyForInput(): Boolean =
+    currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
+
 private fun NavHostController.openDetail(target: CatalogRoute) {
+    if (!readyForInput()) return
     val current = currentBackStackEntry ?: return
     if (!current.destination.hasRoute<CatalogRoute>() || current.toRoute<CatalogRoute>().id != target.id)
         navigate(target)
@@ -134,14 +154,15 @@ fun AstralyApp(model: MusicViewModel) {
     val shelves by model.studio.collectAsStateWithLifecycle()
     val appearance by model.appearance.collectAsStateWithLifecycle()
     NebulaTheme(appearance) {
-        CompositionLocalProvider(LocalPowerSaving provides rememberPowerSaving(), LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
+        val rootPreview = remember { mutableStateOf<Glass?>(null) }
+        CompositionLocalProvider(LocalTouchExploration provides touchExploration(), LocalGlassPreview provides rootPreview, LocalPowerSaving provides rememberPowerSaving(), LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
             Box(Modifier.fillMaxSize()) {
                 var downloads by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val welcome = model.welcome
                 if (welcome == null) {
                     Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
                 } else {
-                    if (welcome != Welcome.NEW || model.interfaceId != Identity.NEBULA.id) {
+                    if (welcome != Welcome.NEW) {
                         val selected = model.interfaceId
                         val identity = Identity.from(selected)
                         val retro = RetroKind.entries.find { it.id == selected }
@@ -150,7 +171,7 @@ fun AstralyApp(model: MusicViewModel) {
                         else if (retro != null) key(retro) { RetroExperience(model,retro) }
                         else if (wheel != null) key(wheel) { WheelExperience(model, wheel) }
                         else if (selected == CLASSIC_ID) ClassicOS(model)
-                        else InterfaceTheme(identity) { IdentityReveal(identity) { AppNavigation(model) } }
+                        else InterfaceTheme(identity) { IdentityReveal(identity) { key(selected) { AppNavigation(model) } } }
                         LaunchedEffect(selected) {
                             if (selected.startsWith("pack:")) return@LaunchedEffect
                             if (retro == null && wheel == null && identity.id != selected && selected != CLASSIC_ID) model.selectInterface(Identity.NEBULA.id)
@@ -184,7 +205,7 @@ private fun AppNavigation(model: MusicViewModel) {
     val focus = LocalFocusManager.current
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val motion = LocalMotion.current
+    val motion = if (LocalPowerSaving.current) Motion.OFF else LocalMotion.current
     val full = motion == Motion.NORMAL
     val blackPlayer = route == "player" && LocalAppearance.current.backdrop == PlayerBackdrop.BLACK
     val lightBars = !blackPlayer && MaterialTheme.colorScheme.background.luminance() > .5f
@@ -202,11 +223,14 @@ private fun AppNavigation(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(it) } }
 
+    var navigation by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun navigate(page: Page, root: Boolean = false) {
+        if (!nav.readyForInput()) return
+        navigation?.cancel()
         focus.clearFocus()
         val same = active == page
-        if (route == "player") nav.popBackStack()
-        scope.launch {
+        if (nav.currentDestination?.route == "player") nav.popBackStack()
+        navigation = scope.launch {
             if (!same || pager.isScrollInProgress) {
                 if (motion == Motion.OFF) pager.scrollToPage(page.ordinal)
                 else pager.animateScrollToPage(page.ordinal, animationSpec = tween(if (full) 265 else 140))
@@ -230,7 +254,8 @@ private fun AppNavigation(model: MusicViewModel) {
     val viewport = remember { GlassViewport() }
     val observer = if (source == null) Modifier else Modifier.nestedScroll(viewport)
         .onGloballyPositioned { viewport.topLeft = it.positionInRoot() }
-    val safe = if (identity == Identity.DISC) discInsets() else WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val safe = discInsets()
+    val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     val desk = remember(model) { DiscDesk(model) }
     val discs = desk.takeIf { identity == Identity.DISC }
     if (state.external) SessionAlbumArt(desk, state)
@@ -268,7 +293,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 }
             },
             bottomBar = {
-                AnimatedVisibility(
+                if (!typing) AnimatedVisibility(
                     visible = route != "player",
                     enter = motion.enter {
                         fadeIn(tween(150, delayMillis = 65)) + slideInVertically(tween(230)) { it / 3 }
@@ -283,7 +308,7 @@ private fun AppNavigation(model: MusicViewModel) {
                     ) {
                         if (state.current != null) {
                             MiniPlayer(model.playback, state) {
-                                if (route != "player") nav.navigate("player") { launchSingleTop = true }
+                                if (nav.currentDestination?.route != "player" && nav.readyForInput()) nav.navigate("player") { launchSingleTop = true }
                             }
                         } else if (state.external) {
                             val source by model.playback.connect.status.collectAsStateWithLifecycle()
@@ -299,7 +324,7 @@ private fun AppNavigation(model: MusicViewModel) {
                 .padding(top = top, start = start)
                 .consumeWindowInsets(PaddingValues(top = top))
                 .windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            val bottom = padding.calculateBottomPadding() + 8.dp
+            val bottom = (if (typing) safe.asPaddingValues().calculateBottomPadding() else padding.calculateBottomPadding()) + 8.dp
             Box(Modifier.fillMaxSize().then(observer).glassSource(source, MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.TopCenter) {
                 BackHandler(active != Page.HOME && route == active.name) { navigate(Page.HOME) }
@@ -456,7 +481,7 @@ private fun AppNavigation(model: MusicViewModel) {
 @Composable
 internal fun BottomNavigation(active: String?, navigate: ((Page) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
-    val motion = LocalMotion.current
+    val motion = if (LocalPowerSaving.current) Motion.OFF else LocalMotion.current
     val glass = LocalGlassPreview.current.value ?: LocalGlass.current
     val clear = glass.mode != com.andrewdebug.astraly.data.GlassMode.OFF
     val paper = if (colors.background.luminance() > .5f) Color.Black else Color.White

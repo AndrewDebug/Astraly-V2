@@ -21,7 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andrewdebug.astraly.data.*
-import com.andrewdebug.astraly.playback.ExternalPlaybackBridge
+import com.andrewdebug.astraly.playback.ConnectProvider
 
 @Composable
 private fun Feature(icon: ImageVector, title: String, detail: String) {
@@ -126,29 +126,32 @@ internal fun FirstSource(model: MusicViewModel, offline: Boolean, chooseLocal: (
         "Ver as faixas baixadas pelo Astraly ao finalizar. Disponíveis neste aparelho · ${library.downloads.size}",
         native && offline) { useNative(true) }
     GuideRow(Icons.Rounded.Devices, "Astraly Connect",
-        if (native) "Controlar o TIDAL ou outro player compatível." else "${status.label} · ${status.reason}",
+        if (native) "TIDAL, Spotify, Amazon Music, Apple Music e outros players compatíveis." else "${status.label} · ${status.reason}",
         !native) { guide = true }
     if (guide) {
-        SettingsSection("Conectar o TIDAL")
+        val preferred by bridge.preferred.collectAsStateWithLifecycle()
+        val provider = ConnectProvider.entries.find { it.pkg == status.selected } ?: preferred ?: ConnectProvider.TIDAL
+        val name = provider.label
+        val pkg = provider.pkg
+        SettingsSection("Conectar · $name")
         Feature(Icons.Rounded.Notifications, "1  ·  Autorize o acesso",
             "Em Configurar Connect, ative a integração e abra o acesso às notificações. Ele permite identificar sessões de música. O Astraly não coleta mensagens pessoais.")
-        Feature(Icons.Rounded.PlayArrow, "2  ·  Escolha a música no TIDAL",
-            "Use sua conta no próprio TIDAL. O áudio continua nele. Se já estiver tocando, basta voltar ao Astraly.")
+        Feature(Icons.Rounded.PlayArrow, "2  ·  Escolha a música em $name",
+            "Use sua conta em $name. O áudio continua nele. Se já estiver tocando, basta voltar ao Astraly.")
         Feature(Icons.Rounded.Devices, "3  ·  Selecione a sessão",
-            "Em Configurar Connect, toque no TIDAL. Só aparecem comandos que o aplicativo oferece.")
-        val tidal = ExternalPlaybackBridge.TIDAL
-        val available = remember(status, open) { bridge.launch(tidal) != null }
-        val session = status.sources.any { it.pkg == tidal && it.identity != null }
+            "Em Configurar Connect, toque em $name. Só aparecem comandos que o aplicativo oferece.")
+        val available = remember(status, open) { bridge.launch(pkg) != null }
+        val session = status.sources.any { it.pkg == pkg && it.identity != null }
         val access = when {
             !status.enabled -> "Connect desativado"
             !status.granted -> "Acesso às notificações pendente"
             !status.listener -> "Aguardando o serviço de mídia"
-            session && status.selected == tidal -> "TIDAL · ${status.reason}"
-            session -> "Sessão do TIDAL disponível"
-            else -> "Nenhuma sessão ativa do TIDAL"
+            session && status.selected == pkg -> "$name · ${status.reason}"
+            session -> "Sessão de $name disponível"
+            else -> "Nenhuma sessão ativa de $name"
         }
         AudioNote(access)
-        if (!available && !session) AudioNote("O TIDAL não foi encontrado neste aparelho. Você pode usar outro player compatível ou continuar no Astraly.")
+        if (!available && !session) AudioNote("$name não foi encontrado neste aparelho. Você pode usar outro player compatível ou continuar no Astraly.")
         if (!status.granted) AudioNote("O acesso é opcional. Se recusar, a reprodução nativa continua disponível.")
         FilledTonalButton({ open = true }, Modifier.padding(horizontal = LocalSpacing.current.gutter)) {
             Text("Configurar Connect")

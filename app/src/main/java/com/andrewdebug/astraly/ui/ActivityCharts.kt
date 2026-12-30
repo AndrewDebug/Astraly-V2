@@ -212,6 +212,6 @@ private fun InspectableChart(labels: List<String>, values: List<Long>, height: I
             progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..labels.lastIndex.toFloat(), labels.size - 2)
             setProgress { index = it.toInt().coerceIn(labels.indices); true }
         }
-    }) { plot(index) }
+    }.instrumentKeys(labels.size > 1, step = { index = (index + it).coerceIn(labels.indices) })) { plot(index) }
     Text(detail, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
 }

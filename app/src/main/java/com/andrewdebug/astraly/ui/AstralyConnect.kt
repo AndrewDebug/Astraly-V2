@@ -5,6 +5,13 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState as PlatformState
 import android.provider.Settings
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,10 +48,15 @@ internal fun ConnectButton(player: PlaybackRouter, text: String, modifier: Modif
 internal fun ConnectSheet(player: PlaybackRouter, close: () -> Unit) {
     val bridge = player.connect
     val status by bridge.status.collectAsStateWithLifecycle()
-    val state by player.state.collectAsStateWithLifecycle()
+    val visual by player.state.collectAsStateWithLifecycle()
+    // The router may add local sequencing controls. Advertise only the real session here.
+    val external by bridge.remote.collectAsStateWithLifecycle()
+    val state = external ?: visual
     val context = LocalContext.current
     var issue by remember { mutableStateOf<String?>(null) }
     var diagnostics by rememberSaveable { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    val favorite by bridge.preferred.collectAsStateWithLifecycle()
     LaunchedEffect(bridge) { bridge.refresh() }
     fun launch(intent: Intent) {
         try { context.startActivity(intent); issue=null }
@@ -53,11 +65,12 @@ internal fun ConnectSheet(player: PlaybackRouter, close: () -> Unit) {
     }
     GlassSheet(close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal=22.dp).navigationBarsPadding().padding(bottom=18.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(horizontal=18.dp,vertical=8.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text("Astraly Connect",Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-                Switch(status.enabled,bridge::enable)
+                Switch(status.enabled,bridge::enable,Modifier.semantics { contentDescription="Ativar Astraly Connect" })
             }
             Text("O Astraly Connect utiliza o acesso às notificações do Android para identificar e controlar aplicativos de música compatíveis. O Astraly não coleta suas mensagens ou notificações pessoais.",
                 style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -69,30 +82,25 @@ internal fun ConnectSheet(player: PlaybackRouter, close: () -> Unit) {
             }
             HorizontalDivider()
             SourceRow("Astraly","Reprodução nativa",status.selected==null) { bridge.choose(null); close() }
+            Text("A estrela coloca o serviço em primeiro lugar. A fonte só muda quando você conecta.",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            ConnectProvider.entries.sortedBy { it != favorite }.forEach { provider ->
+                key(provider) {
+                    ProviderCard(provider, bridge, status, state, favorite==provider, revision)
+                }
+            }
             if (status.enabled && status.granted) {
-                status.sources.forEach { source ->
-                    val multiple = status.sources.count { it.pkg == source.pkg } > 1
-                    val checked = source.pkg == status.selected &&
-                        (source.identity == state.remote?.identity || !multiple)
-                    val subtitle = when {
-                        checked -> status.reason
-                        source.identity == null -> "Aguardando reprodução"
-                        else -> "Reprodução externa"
-                    }
-                    SourceRow(source.label, if (multiple) "$subtitle · sessão ${source.identity}" else subtitle,checked) {
-                        bridge.choose(source)
-                        if (source.identity != null) close()
-                    }
-                    if (source.identity == null) bridge.launch(source.pkg)?.let { intent ->
-                        TextButton({ launch(intent) }) { Text("Abrir ${source.label}") }
+                val others=status.sources.filter { ProviderRegistry[it.pkg]==null }
+                if(others.isNotEmpty()) Text("Outros players",style=MaterialTheme.typography.titleMedium)
+                others.forEachIndexed { index, source ->
+                    val selected=source.pkg==status.selected && source.identity==state.remote?.identity
+                    val suffix=if(others.count { it.pkg==source.pkg }>1) " · sessão ${index+1}" else ""
+                    SourceRow(source.label+suffix,if(selected) status.reason else "Reprodução externa",selected) {
+                        if(!selected && source.identity!=null) bridge.choose(source)
                     }
                 }
                 if (!status.listener) Text("Serviço desconectado")
-                if (status.sources.none { it.identity != null })
-                    Text("Inicie uma música no TIDAL ou em outro player compatível e volte ao Astraly.",
-                        style=MaterialTheme.typography.bodySmall)
-                state.remote?.let { Text("Áudio gerenciado pelo ${it.label}",style=MaterialTheme.typography.labelMedium) }
-                TextButton(bridge::refresh) { Text("Atualizar fontes") }
+                TextButton({ bridge.refresh(); revision++ }) { Text("Atualizar sessões") }
             }
             issue?.let { Text(it,color=MaterialTheme.colorScheme.error) }
             TextButton({ diagnostics=!diagnostics }) { Text(if (diagnostics) "Ocultar diagnóstico" else "Diagnóstico do Connect") }
@@ -103,7 +111,7 @@ internal fun ConnectSheet(player: PlaybackRouter, close: () -> Unit) {
 
 @Composable
 private fun SourceRow(label: String, subtitle: String, selected: Boolean, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=choose).heightIn(min=56.dp),
+    Row(Modifier.fillMaxWidth().clickable(role=Role.RadioButton,onClick=choose).semantics { this.selected=selected }.heightIn(min=56.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -185,15 +193,15 @@ private fun ConnectReport(player: PlaybackRouter, status: ConnectStatus, state: 
         Text("O teste envia um comando real e pode reiniciar a faixa. Uma sessão já em reprodução pode não confirmar a mudança.",
             style=MaterialTheme.typography.bodySmall)
         var link by remember(session.identity,track.id) { mutableStateOf("") }
-        if (session.packageName == ExternalPlaybackBridge.TIDAL &&
+        if (ProviderRegistry[session.packageName]!=null &&
             session.actions.direct and PlatformState.ACTION_PLAY_FROM_URI != 0L && !session.actions.hasUri) {
             OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
-                label={ Text("Link oficial da faixa no TIDAL") },modifier=Modifier.fillMaxWidth())
+                label={ Text("Link oficial da faixa · ${session.label}") },modifier=Modifier.fillMaxWidth())
         }
         DirectMethod.entries.forEach { method ->
             val supported = session.actions.direct and method.action != 0L && when (method) {
                 DirectMethod.ID -> session.actions.hasId
-                DirectMethod.URI -> session.actions.hasUri || player.connect.direct.validTrackLink(link)
+                DirectMethod.URI -> session.actions.hasUri || player.connect.direct.validTrackLink(session.packageName,link)
                 DirectMethod.SEARCH -> true
             }
             TextButton({
@@ -304,14 +312,118 @@ internal fun ConnectNotice(player: PlaybackRouter) {
                     val action = result.fallback
                     if (action != null) TextButton({ bridge.openFallback(id) }) { Text(action) }
                     else Text("Escolha a música no aplicativo.",style=MaterialTheme.typography.bodySmall)
-                    if (source.selected == ExternalPlaybackBridge.TIDAL) {
+                    if (ProviderRegistry[source.selected]!=null) {
                         OutlinedTextField(link,{ link=it.trim().take(500) },singleLine=true,
-                            label={ Text("Link oficial do TIDAL") },modifier=Modifier.fillMaxWidth())
+                            label={ Text("Link oficial · ${source.label}") },modifier=Modifier.fillMaxWidth())
                         if (link.isNotEmpty()) TextButton({ bridge.tryLink(id,link) }) { Text("Usar link do conteúdo") }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
             }
         }
+    }
+}
+
+private fun controlsFor(actions: RemoteActions, queue: Boolean): String = listOfNotNull(
+    "Reproduzir".takeIf { actions.play }, "Pausar".takeIf { actions.pause },
+    "Anterior".takeIf { actions.previous }, "Próxima".takeIf { actions.next },
+    "Posição".takeIf { actions.seek }, "Aleatório".takeIf { actions.shuffle },
+    "Repetição".takeIf { actions.repeat }, "Fila".takeIf { queue },
+    "Escolher na fila".takeIf { queue && actions.queue },
+    "Pesquisa".takeIf { actions.direct and PlatformState.ACTION_PLAY_FROM_SEARCH != 0L },
+    "Por ID".takeIf { actions.direct and PlatformState.ACTION_PLAY_FROM_MEDIA_ID != 0L },
+    "Por link".takeIf { actions.direct and PlatformState.ACTION_PLAY_FROM_URI != 0L }
+).joinToString("  ·  ").ifBlank { "Nenhum controle anunciado" }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderCard(provider: ConnectProvider, bridge: ExternalPlaybackBridge,
+                         status: ConnectStatus, state: com.andrewdebug.astraly.playback.PlaybackState,
+                         favorite: Boolean, revision: Int) {
+    val context=LocalContext.current
+    val colors=MaterialTheme.colorScheme
+    val pkg=provider.pkg
+    val tint=Color(provider.accent)
+    val selected=status.selected==pkg
+    val ready=status.enabled && status.granted && status.listener
+    val choices=status.sources.filter { it.pkg==pkg && it.identity!=null }
+    val installed=remember(provider,revision,status) {
+        choices.isNotEmpty() || provider.installed(context.packageManager)
+    }
+    val app=remember(provider,revision,status) { bridge.launch(pkg) }
+    var issue by remember { mutableStateOf<String?>(null) }
+    val subtitle=when {
+        !installed -> "Não instalado ou desativado"
+        !status.enabled -> "Instalado · Connect desativado"
+        !status.granted -> "Instalado · permissão necessária"
+        !status.listener -> "Instalado · aguardando serviço"
+        selected -> "Instalado · ${status.reason}"
+        choices.isEmpty() -> "Instalado · sem sessão"
+        else -> "Instalado · sessão disponível"
+    }
+    val shape=RoundedCornerShape(21.dp)
+    Column(Modifier.fillMaxWidth().background(colors.surfaceContainer,shape)
+        .border(1.dp,if(selected) tint else colors.outlineVariant,shape).padding(14.dp),
+        verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).background(tint,CircleShape),Alignment.Center) {
+                Text(provider.label.split(" ").joinToString("") { it.take(1) },color=contrast(tint),
+                    style=MaterialTheme.typography.titleMedium,letterSpacing=1.sp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(provider.label,Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
+                Text(subtitle,Modifier.semantics { if(status.selected==pkg) liveRegion=LiveRegionMode.Polite },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            IconToggleButton(favorite,{ bridge.prefer(if(it) provider else null) }) {
+                Icon(if(favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    "Serviço preferido · "+provider.label,tint=colors.primary)
+            }
+        }
+        if (ready) choices.forEachIndexed { index,choice ->
+            key(choice.identity) {
+                val session=state.remote?.takeIf { selected && it.packageName==pkg && it.identity==choice.identity }
+                val summary by produceState<SessionSummary?>(null,choice,revision,session==null) {
+                    value=if(session==null) bridge.describe(choice) else null
+                }
+                val info=summary
+                val title=if(session!=null) state.current?.title else info?.title
+                val prefix=if(choices.size>1) "Sessão ${index+1} · " else ""
+                Text(prefix+(title?.takeIf { it.isNotBlank() } ?: "Sem título informado"),maxLines=2,
+                    overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+                if(session!=null) {
+                    state.current?.artist?.takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
+                    Text(controlsFor(session.actions,session.queue!=null),style=MaterialTheme.typography.bodySmall,
+                        color=colors.onSurfaceVariant)
+                    if (session.actions.direct==0L) Text("Para escolher faixas específicas, use o aplicativo de origem ou a fila disponível.",
+                        style=MaterialTheme.typography.bodySmall)
+                } else {
+                    if(info!=null) {
+                        fun has(bit:Long)=info.actions and bit!=0L
+                        val toggle=has(PlatformState.ACTION_PLAY_PAUSE)
+                        val advertised=RemoteActions(play=toggle || has(PlatformState.ACTION_PLAY),
+                            pause=toggle || has(PlatformState.ACTION_PAUSE),
+                            previous=has(PlatformState.ACTION_SKIP_TO_PREVIOUS),next=has(PlatformState.ACTION_SKIP_TO_NEXT),
+                            seek=info.duration>0 && has(PlatformState.ACTION_SEEK_TO),direct=info.actions)
+                        Text("Anunciados · "+controlsFor(advertised,false),style=MaterialTheme.typography.bodySmall)
+                    }
+                    FilledTonalButton({ bridge.choose(choice) }) {
+                        Text(if(choices.size>1) "Conectar sessão ${index+1}" else "Conectar "+provider.label)
+                    }
+                }
+            }
+        }
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            if (selected) TextButton({ bridge.choose(null) }) { Text("Desconectar") }
+            else if(ready && choices.isEmpty() && app!=null) TextButton({
+                bridge.choose(SourceChoice(pkg,provider.label,null))
+            }) { Text("Conectar e aguardar") }
+            if (app!=null || !installed) TextButton({
+                val intent=app ?: Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+                try { context.startActivity(intent); issue=null }
+                catch (_: android.content.ActivityNotFoundException) { issue="Não foi possível abrir "+provider.label }
+                catch (_: SecurityException) { issue="O Android bloqueou a abertura." }
+            }) { Text(if(app==null) "Ver na Play Store" else "Abrir "+provider.label) }
+        }
+        issue?.let { Text(it,Modifier.semantics { liveRegion=LiveRegionMode.Polite },color=colors.error) }
     }
 }

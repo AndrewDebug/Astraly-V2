@@ -99,9 +99,10 @@ internal fun SleevePanel(screen: Display, options: List<Option>, index: Int,
                 }
             }
         }.semantics {
+            contentDescription="Prévia de capas"
             customActions=listOf(CustomAccessibilityAction("Capa anterior"){ move(-1) },
                 CustomAccessibilityAction("Próxima capa"){ move(1) })
-        } else Modifier
+        }.instrumentKeys(step = { move(it) }) else Modifier
     BoxWithConstraints(modifier.clipToBounds().then(surface).then(gesture)) {
         val edge = minOf(maxWidth*(if(k==SILVER) .61f else .66f),(maxHeight-51.dp).coerceAtLeast(40.dp))
         val radius = when(k) { PRISM -> 12; CLEAR, MOD -> 7; SILVER -> 6; else -> 1 }.dp

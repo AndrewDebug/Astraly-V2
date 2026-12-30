@@ -139,7 +139,9 @@ internal fun ScanViewer(scans: List<PrintScan>, initial: Int, close: () -> Unit)
             key(scan) {
                 var zoom by remember { mutableFloatStateOf(1f) }
                 var pan by remember { mutableStateOf(Offset.Zero) }
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().pointerInput(scan) {
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                    .inspectArtwork(scan.label(),zoom,6f,pan) { z,p -> zoom=z; pan=p }
+                    .pointerInput(scan) {
                     detectTapGestures(onDoubleTap = { zoom = if (zoom > 1.01f) 1f else 2.6f; pan = Offset.Zero })
                 }.pointerInput(scan) {
                     detectTransformGestures { _,delta,scale,_ ->

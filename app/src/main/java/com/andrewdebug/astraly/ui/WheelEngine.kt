@@ -128,11 +128,22 @@ internal fun DialSurface(face: Face, actions: DialActions, playing: Boolean, mod
             }
         }
     }
+    fun nudge(n: Int) {
+        turn(n)
+        live.finish(true)
+    }
+    fun press(key: DialKey): Boolean {
+        if (!live.enabled(key)) return false
+        live.click(key)
+        return true
+    }
     Box(modifier.then(ring).semantics {
+        contentDescription = "Roda de navegação"
+        onClick(actions.confirm) { press(DialKey.CENTER) }
         customActions = listOf("Girar para trás" to -1, "Girar para frente" to 1).map { (label, n) ->
-            CustomAccessibilityAction(label) { turn(n).also { live.finish(true) } }
+            CustomAccessibilityAction(label) { nudge(n); true }
         }
-    }) {
+    }.instrumentKeys(step = ::nudge, activate = { press(DialKey.CENTER) }, home = { live.home() })) {
         DialArt(face, actions, playing, pressed)
         DialKey.entries.forEach { key ->
             Box(Modifier.align(key.alignment).size(48.dp).semantics {
@@ -142,9 +153,9 @@ internal fun DialSurface(face: Face, actions: DialActions, playing: Boolean, mod
                     else -> key.title
                 }
                 role = Role.Button
-                if (!actions.enabled(key)) disabled() else onClick { live.click(key); true }
-                if (key == DialKey.MENU) onLongClick("Início") { live.home(); true }
-            })
+                if (!actions.enabled(key)) disabled() else onClick { press(key) }
+                if (key == DialKey.MENU && actions.enabled(key)) onLongClick("Início") { live.home(); true }
+            }.instrumentKeys(enabled = actions.enabled(key), activate = { press(key) }, home = { live.home() }))
         }
     }
 }

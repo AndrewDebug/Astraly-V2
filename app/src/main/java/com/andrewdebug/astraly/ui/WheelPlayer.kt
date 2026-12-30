@@ -267,7 +267,8 @@ internal fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scru
         contentDescription="Progresso"
         progressBarRangeInfo=ProgressBarRangeInfo(fraction,0f..1f)
         setProgress { commit((length*it).toLong()); true }
-    }.pointerInput(scrub,length,state.current?.id) {
+    }.instrumentKeys(step = { commit(ms + it * 5000L) })
+        .pointerInput(scrub,length,state.current?.id,state.remote?.packageName,state.remote?.identity) {
         awaitEachGesture {
             val down = awaitFirstDown()
             var moved = false
@@ -288,7 +289,7 @@ internal fun WheelClock(f: Face,state: PlaybackState,model: MusicViewModel?,scru
             } finally { scrub.pending=null }
         }
     }
-    Column(Modifier.fillMaxWidth().then(touch).heightIn(min=38.dp),verticalArrangement=Arrangement.Center) {
+    Column(Modifier.fillMaxWidth().then(touch).heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
         if(inlineClock && scrub.adjusting) Letter(f,"Progresso",size=10,ink=f.signal)
         Canvas(Modifier.fillMaxWidth().height(10.dp)) {
             val blocks = when(k) { LCD -> 28; PIXEL -> 20; TERMINAL -> 34; HIFI -> 48; else -> 1 }

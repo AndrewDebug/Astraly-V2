@@ -47,14 +47,17 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
             emit(positionMs)
         }
     }
+    private fun sameSession(): Boolean {
+        val shown = state.value.remote ?: return false
+        val actual = connect.remote.value?.remote ?: return false
+        return shown.packageName == connect.status.value.selected && actual.packageName == shown.packageName &&
+            shown.identity == actual.identity
+    }
+
     private fun route(action: Command, value: Long = 0L, local: () -> Unit) {
         if (external != state.value.external) return
         if (external) {
-            val shown = state.value.remote ?: return
-            val selected = connect.remote.value?.remote ?: return
-            if (shown.packageName == selected.packageName && shown.identity == selected.identity) {
-                connect.send(action,value)
-            }
+            if (sameSession()) connect.send(action,value)
         } else local()
     }
     fun toggle() = route(if (state.value.playing) Command.PAUSE else Command.PLAY) { native.toggle() }
@@ -65,37 +68,38 @@ class PlaybackRouter internal constructor(private val app: Astraly, scope: Corou
     fun repeat() = route(Command.REPEAT) { native.repeat() }
     fun shuffle() = route(Command.SHUFFLE) { native.shuffle() }
     internal fun select(item: RemoteItem, session: RemoteSession) {
-        if (session.identity == connect.remote.value?.remote?.identity &&
+        if (session.identity != null && session.packageName == connect.status.value.selected &&
+            session.identity == connect.remote.value?.remote?.identity &&
             session.queue?.contains(item) == true) connect.send(Command.QUEUE,item.id)
     }
     internal fun resumeExternal(track: Track) {
-        if (external && state.value.current?.id == track.id) connect.send(Command.PLAY)
+        if (external && state.value.current?.id == track.id) route(Command.PLAY) {}
     }
     internal fun nativeOnly(): Boolean {
-        if (!external) return true
+        if (!external) return !state.value.external
         app.messages.tryEmit("Selecione Astraly no Connect para usar a reprodução nativa.")
         return false
     }
     internal fun request(target: MediaIdentity) {
-        if (external && state.value.remote?.packageName == connect.status.value.selected)
+        if (external && sameSession())
             connect.request(target)
     }
     fun playNow(track: Track) {
         if (external) request(track.identity())
-        else if (!track.id.startsWith("connect:")) native.playNow(track)
+        else if (nativeOnly() && !track.id.startsWith("connect:")) native.playNow(track)
     }
     fun playAll(tracks: List<Track>, start: Int = 0) {
         if (external) {
-            if(state.value.remote?.packageName!=connect.status.value.selected) return
+            if(!sameSession()) return
             if(tracks.size>1) connect.playlist(tracks,start)
             else tracks.getOrNull(start)?.let(::playNow)
         }
-        else if (tracks.none { it.id.startsWith("connect:") }) native.playAll(tracks,start)
+        else if (nativeOnly() && tracks.none { it.id.startsWith("connect:") }) native.playAll(tracks,start)
     }
     internal fun appendAlbum(tracks: List<Track>) {
         if(external) {
             val pkg=connect.status.value.selected ?: return
-            if(state.value.remote?.packageName==pkg) connect.order.append(pkg,tracks)
+            if(sameSession()) connect.order.append(pkg,tracks)
         } else tracks.forEach { enqueue(it) }
     }
     fun enqueue(track: Track, next: Boolean = false) {

@@ -39,15 +39,18 @@ internal enum class ClassicPage(val title: String) {
 
 internal class ClassicNavigation(val controller: NavHostController, val clearFocus: () -> Unit) {
     fun go(page: ClassicPage) {
+        if (!controller.readyForInput()) return
         clearFocus()
         if (page == HOME) controller.popBackStack(HOME.name, false)
         else controller.navigate(page.name) { launchSingleTop = true }
     }
     fun back() {
+        if (!controller.readyForInput()) return
         clearFocus()
         if (controller.previousBackStackEntry != null) controller.popBackStack()
     }
     fun detail(route: CatalogRoute) {
+        if (!controller.readyForInput()) return
         clearFocus()
         val current = controller.currentBackStackEntry ?: return
         if (!current.destination.hasRoute<CatalogRoute>() || current.toRoute<CatalogRoute>().id != route.id)

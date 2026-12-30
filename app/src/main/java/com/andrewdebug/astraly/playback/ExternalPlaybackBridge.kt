@@ -21,6 +21,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationManagerCompat
 import com.andrewdebug.astraly.Astraly
 import com.andrewdebug.astraly.data.Track
+import com.andrewdebug.astraly.data.identity
 import com.andrewdebug.astraly.data.MediaIdentity
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -56,6 +57,7 @@ data class RemoteSession(
 ) {
     val via get() = "Via $label"
 }
+internal data class SessionSummary(val title: String?, val actions: Long, val duration: Long)
 internal data class SourceChoice(val pkg: String, val label: String, val identity: Int?)
 internal data class ConnectStatus(
     val enabled: Boolean, val granted: Boolean, val listener: Boolean,
@@ -82,6 +84,13 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     private val handler = Handler(Looper.getMainLooper())
     private var enabled = settings.getBoolean("enabled",false)
     private var selected = settings.getString("source",null)?.takeIf { enabled && it != app.packageName }
+    private val _preferred = MutableStateFlow(settings.getString("preferred",null)?.let { ProviderRegistry[it] })
+    val preferred = _preferred.asStateFlow()
+    fun prefer(service: ConnectProvider?) {
+        settings.edit().putString("preferred",service?.pkg).apply()
+        _preferred.value=service
+    }
+
     private var visible = false
     private var bound = false
     private var watching = false
@@ -149,6 +158,20 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
             app.messages.tryEmit("Abra uma sessão no Connect para reproduzir a playlist.")
             return
         }
+        val target = tracks.getOrNull(index)?.identity() ?: return
+        val actions = metadata.actions
+        if (direct.officialSequence(pkg,tracks,index,actions) && metadata.queue?.size == tracks.size &&
+            metadata.shuffleMode !in listOf(1,2) && metadata.repeatMode != 1) {
+            request(target)
+            return
+        }
+        val next = tracks.getOrNull(index+1)
+        if (!direct.routable(pkg,direct.chosen(pkg,target),actions) ||
+            next!=null && !direct.routable(pkg,direct.chosen(pkg,next.identity()),actions)) {
+            app.messages.tryEmit("Sequência indisponível nesta sessão. Solicitando somente a faixa escolhida.")
+            request(target)
+            return
+        }
         order.start(pkg,tracks,index)
     }
 
@@ -174,10 +197,11 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
 
     fun image(key: String) = art?.takeIf { it.first == key }?.second
+        ?.takeUnless { it is android.graphics.Bitmap && it.isRecycled }
 
     private fun label(pkg: String?): String {
         if (pkg == null) return "Astraly"
-        if (pkg == TIDAL) return "TIDAL"
+        ProviderRegistry[pkg]?.let { return it.label }
         return try {
             val pm = app.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString().take(64)
@@ -217,14 +241,16 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     fun enable(value: Boolean) {
         enabled = value
         settings.edit().putBoolean("enabled",value).apply()
-        if (!value) choose(null) else refresh()
+        if (!value && selected != null) choose(null) else refresh()
     }
     fun choose(source: SourceChoice?) {
         val pkg = source?.pkg
-        if (pkg != null && (!enabled || !permitted || pkg == app.packageName)) return
+        if (pkg != null && (!enabled || !permitted || !bound || !allowed() || pkg == app.packageName)) return
         val chosen = source?.identity?.let { choices[it] }
         if (source?.identity != null && chosen?.packageName != pkg) return
-        if (pkg != null && chosen == null && pkg != TIDAL && pkg != selected) return
+        if (pkg != null && chosen == null &&
+            (ProviderRegistry[pkg]==null || launch(pkg)==null || choices.values.any { it.packageName==pkg })) return
+        if (pkg==selected && (chosen?.sessionToken==pin || source==null)) return
         if (pkg != null && selected == null && app.playback.state.value.playing) app.playback.toggle()
         order.clear()
         selected = pkg
@@ -235,12 +261,34 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
     }
     private fun publish(reason: String) {
         val apps = choices.map { (id,c) -> SourceChoice(c.packageName,label(c.packageName),id) }.toMutableList()
-        if (enabled && permitted && apps.none { it.pkg == TIDAL } && launch(TIDAL) != null)
-            apps.add(SourceChoice(TIDAL,"TIDAL",null))
+        if (enabled && permitted) ConnectProvider.entries.forEach { provider ->
+            if (apps.none { it.pkg==provider.pkg } && launch(provider.pkg)!=null)
+                apps.add(SourceChoice(provider.pkg,provider.label,null))
+        }
         selected?.let { pkg -> if (apps.none { it.pkg == pkg }) apps.add(SourceChoice(pkg,label(pkg),null)) }
         _status.value = ConnectStatus(enabled,permitted,bound,selected,label(selected),
             apps.sortedBy { it.pkg != TIDAL },reason,callback != null)
     }
+    // Read only on demand while the central is visible. No second subscription,
+    // personal notifications, artwork decoding or background survey of other apps.
+    suspend fun describe(choice: SourceChoice): SessionSummary? {
+        if (!visible || !enabled || !permitted || !bound || !allowed()) return null
+        val key=choice.identity ?: return null
+        val c=choices[key]?.takeIf { it.packageName==choice.pkg } ?: return null
+        val snapshot=withContext(Dispatchers.IO) {
+            try {
+                val data=c.metadata
+                val state=c.playbackState
+                val title=data?.getText(MediaMetadata.METADATA_KEY_TITLE)
+                    ?: data?.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                SessionSummary(title?.toString()?.take(200),state?.actions ?: 0L,
+                    data?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
+            } catch (e: CancellationException) { throw e }
+              catch (_: RuntimeException) { null }
+        }
+        return snapshot?.takeIf { visible && enabled && allowed() && choices[key]?.sessionToken==c.sessionToken }
+    }
+
     fun refresh() {
         permitted = allowed()
         if (!enabled || !tracking()) return stop("Desativado")
@@ -263,7 +311,14 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         try { block() }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: SecurityException) { permitted = allowed(); stop(if (permitted) "Sessão indisponível" else "Permissão necessária") }
-        catch (_: RuntimeException) { stop("Sessão indisponível") }
+        catch (_: RuntimeException) {
+            val failed = current ?: return stop("Sessões indisponíveis")
+            // One dead binder must not discard discovery for the other services.
+            choices = choices.filterValues { it.sessionToken != failed.sessionToken }
+            detach()
+            if (choices.values.none { it.packageName == selected }) pin = null
+            publish("Sessão indisponível")
+        }
     }
     private fun stop(reason: String) {
         if (watching) {
@@ -277,8 +332,16 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
 
     private fun sessions(list: List<MediaController>, refreshCurrent: Boolean = true) {
         val ids = choices.entries.associate { it.value.sessionToken to it.key }
-        choices = list.filter { it.packageName != app.packageName }.distinctBy { it.sessionToken }
-            .associateBy { ids[it.sessionToken] ?: ++serial }
+        choices = buildMap {
+            val tokens = mutableSetOf<MediaSession.Token>()
+            for (candidate in list) {
+                // A disconnected provider must not take down an unrelated controller.
+                val pkg = try { candidate.packageName } catch (e: CancellationException) { throw e }
+                    catch (_: RuntimeException) { continue }
+                if (pkg.isNullOrBlank() || pkg==app.packageName || !tokens.add(candidate.sessionToken)) continue
+                put(ids[candidate.sessionToken] ?: ++serial,candidate)
+            }
+        }
         val options = choices.filterValues { it.packageName == selected }
         val match = options.entries.firstOrNull { it.value.sessionToken == pin }
             ?: options.entries.singleOrNull()?.takeIf { pin == null }
@@ -405,7 +468,7 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
                 MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI).firstNotNullOfOrNull { name ->
                 text(name)?.let(Uri::parse)?.takeIf { it.scheme == "content" || it.scheme == "https" }
             }
-        if (image != art?.second) art = image?.let { "connect-art:${UUID.randomUUID()}" to it }
+        if (image != art?.second) art = image?.takeUnless { it is android.graphics.Bitmap && it.isRecycled }?.let { "connect-art:${UUID.randomUUID()}" to it }
         track = if (data == null || (title == null && artist == null && album == null && mediaId == null)) null
             else Track(key,title.orEmpty(),artist.orEmpty(),art?.first,duration,album=album)
         direct.metadata(track,data,metadata)
@@ -488,13 +551,20 @@ internal class ExternalPlaybackBridge(private val app: Astraly) {
         val c = current ?: return
         if (!visible || !bound || !enabled || c.packageName != selected || c.sessionToken != pin) return
         if (!allowed()) { refresh(); return }
-        if(order.command(command)) return
-        if(!order.monitoring) direct.interrupt()
+
         guarded {
             // Recheck immediately before dispatch. Never fall through to the
             // native engine when an app withdraws a control or ignores a seek.
             val live = c.playbackState
+            // Do not change queue state on a seek/pause that cannot be sent.
+            if (command==Command.SEEK && (live==null || live.actions and PlatformState.ACTION_SEEK_TO==0L ||
+                    clock.value.duration<=0)) return@guarded
+            if (command==Command.PAUSE && (live==null ||
+                    live.actions and (PlatformState.ACTION_PAUSE or PlatformState.ACTION_PLAY_PAUSE)==0L)) return@guarded
+            if(order.command(command)) return@guarded
+            if(!order.monitoring) direct.interrupt()
             readState(live)
+            if(current !== c) return@guarded
             val actions = metadata.actions
             val controls = c.transportControls
             when (command) {

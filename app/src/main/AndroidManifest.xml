@@ -14,6 +14,9 @@
 
     <queries>
         <package android:name="com.aspiro.tidal" />
+        <package android:name="com.spotify.music" />
+        <package android:name="com.amazon.mp3" />
+        <package android:name="com.apple.android.music" />
     </queries>
 
     <application

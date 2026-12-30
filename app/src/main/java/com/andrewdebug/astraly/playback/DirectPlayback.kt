@@ -57,17 +57,6 @@ private data class Attempt(
 private data class Reference(val identity: MediaIdentity, val uri: Uri?, val origin: String, val slot: Long? = null)
 private data class Handoff(val label: String, val intent: Intent)
 
-// Only public TIDAL share links, never stream URLs, arbitrary deep links or
-// signed query strings. A session's opaque mediaId is NOT a TIDAL URL.
-private fun tidalLink(value: String?, kind: Subject): Uri? {
-    val uri = value?.let(Uri::parse) ?: return null
-    if (uri.scheme != "https" || uri.authority !in setOf("tidal.com","www.tidal.com","listen.tidal.com")) return null
-    val path = uri.pathSegments.dropWhile { it == "browse" }
-    if (path.size !in 2..3 || path.first() != kind.name.lowercase() ||
-        !path.last().matches(Regex("[1-9][0-9]{0,18}"))) return null
-    return Uri.parse("https://tidal.com/${path.first()}/${path.last()}")
-}
-
 private fun MediaIdentity.extras() = Bundle().apply {
     putString(SearchManager.QUERY,query)
     putString(MediaStore.EXTRA_MEDIA_FOCUS, when (kind) {
@@ -93,7 +82,7 @@ internal class DirectPlayback(
     fun prepare(targets: List<MediaIdentity>) {
         prepared=targets.take(2).associateWith(::reference)
     }
-    fun validTrackLink(value: String) = tidalLink(value,Subject.TRACK) != null
+    fun validTrackLink(source: String, value: String) = ProviderRegistry.link(source,value,Subject.TRACK) != null
     val hasId get() = current?.identity?.externalId != null
     val hasUri get() = current?.uri != null
     private var queue = emptyList<Reference>()
@@ -121,6 +110,7 @@ internal class DirectPlayback(
         current = null
         queue = emptyList()
         if (source != pkg) {
+            pkg = source.orEmpty()
             clear()
             _report.value = DirectReport()
         } else if (!background) {
@@ -140,9 +130,8 @@ internal class DirectPlayback(
         val value = track?.identity()?.copy(provider=session.packageName,externalId=id,
             albumArtist=session.albumArtist,number=number,year=year,isrc=isrc,
             disc=data?.getLong(MediaMetadata.METADATA_KEY_DISC_NUMBER)?.takeIf { it>0 })
-        val uri = if (session.packageName == ExternalPlaybackBridge.TIDAL)
-            tidalLink(data?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI),Subject.TRACK)
-                ?: tidalLink(id,Subject.TRACK) else null
+        val uri = ProviderRegistry.link(session.packageName,data?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI),Subject.TRACK)
+            ?: ProviderRegistry.link(session.packageName,id,Subject.TRACK)
         current = value?.let { Reference(it,uri,"Metadados da sessão") }
     }
 
@@ -154,7 +143,8 @@ internal class DirectPlayback(
             val identity = MediaIdentity(Subject.TRACK,d.title?.toString() ?: return@mapNotNull null,
                 d.subtitle?.toString() ?: return@mapNotNull null, d.description?.toString(),
                 provider=source,externalId=id)
-            val uri = if (source == ExternalPlaybackBridge.TIDAL) tidalLink(d.mediaUri?.toString(),Subject.TRACK) else null
+            val uri = ProviderRegistry.link(source,d.mediaUri?.toString(),Subject.TRACK)
+                ?: ProviderRegistry.link(source,id,Subject.TRACK)
             Reference(identity,uri,"Fila da sessão",item.queueId.takeIf { it>=0 })
         }
     }
@@ -164,12 +154,12 @@ internal class DirectPlayback(
             target.album?.mediaKey(),target.duration).joinToString("\u0000").toByteArray()).toString()
 
     private fun reference(target: MediaIdentity): Reference? {
-        if (target.kind != Subject.TRACK) return null
+        if (target.kind != Subject.TRACK || target.provider!=null && target.provider!=pkg) return null
         if (target.provider==pkg && target.externalId!=null) return Reference(target,null,"Escolha autorizada")
-        if (pkg==ExternalPlaybackBridge.TIDAL && target.nativeId!=null) {
+        if (ProviderRegistry[pkg]!=null && target.nativeId!=null) {
             val key=key(target)
             val id=links.getString("id:$key",null)
-            val uri=tidalLink(links.getString("uri:$key",null),target.kind)
+            val uri=ProviderRegistry.link(pkg,links.getString("uri:$key",null),target.kind)
             if(id!=null || uri!=null) {
                 val known=target.copy(provider=pkg,externalId=id)
                 val slot=queue.singleOrNull { known.matches(it.identity) }?.slot
@@ -177,6 +167,28 @@ internal class DirectPlayback(
             }
         }
         return queue.singleOrNull { target.matches(it.identity) } ?: current?.takeIf { target.matches(it.identity) }
+    }
+
+    fun routable(source: String, target: MediaIdentity, actions: RemoteActions): Boolean {
+        if (source != pkg || !target.valid || target.provider?.let { it != source } == true) return false
+        val ref = reference(target)
+        return actions.direct and State.ACTION_PLAY_FROM_SEARCH != 0L ||
+            (actions.direct and State.ACTION_PLAY_FROM_MEDIA_ID != 0L && ref?.identity?.externalId != null) ||
+            (actions.direct and State.ACTION_PLAY_FROM_URI != 0L && ref?.uri != null) ||
+            (actions.queue && ref?.slot != null && queue.count { it.slot == ref.slot } == 1)
+    }
+
+    // Delegate only when the session exposes exactly the requested order and
+    // enough evidence for every entry. A physical tracklist is never a queue.
+    fun officialSequence(source: String, tracks: List<Track>, index: Int, actions: RemoteActions): Boolean {
+        if (!actions.queue || pkg!=source || tracks.size!=queue.size || index !in queue.indices) return false
+        if (queue.mapNotNull { it.slot }.toSet().size!=queue.size) return false
+        return tracks.indices.all { i ->
+            val target=chosen(source,tracks[i].identity())
+            val ref=queue[i]
+            ref.identity.provider==source && target.matches(ref.identity) &&
+                (i!=index || reference(target)?.slot==ref.slot)
+        }
     }
 
     // A different take can only be accepted by the listener. Never teach the
@@ -255,13 +267,16 @@ internal class DirectPlayback(
     private fun confirm(attempt: Attempt, result: Reference) {
         val target = attempt.target
         clear()
-        if (pkg == ExternalPlaybackBridge.TIDAL && target.kind == Subject.TRACK && target.nativeId != null &&
+        if (ProviderRegistry[pkg]!=null && result.identity.provider==pkg && target.kind == Subject.TRACK && target.nativeId != null &&
             target.duration != null && result.identity.duration != null && target.album != null &&
             target.matches(result.identity)) {
             // A tolerant playback match must never teach the transport a
             // permanent ID for another edition.
             val key = key(target)
-            val numeric = result.identity.externalId?.takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }
+            // Opaque session IDs stay in memory. Persist only a stable catalog ID or a sanitized link.
+            val numeric = result.identity.externalId?.takeIf {
+                pkg==ExternalPlaybackBridge.TIDAL && it.matches(Regex("[1-9][0-9]{0,18}"))
+            }
             links.edit().putString("id:$key",numeric).putString("uri:$key",result.uri?.toString()).apply()
         }
         _report.value = _report.value.copy(confirmed=result.identity.summary,candidate=result.identity.summary,
@@ -271,15 +286,15 @@ internal class DirectPlayback(
 
     fun start(source: String, controller: MediaController?, target: MediaIdentity,
               test: DirectMethod? = null, userLink: String? = null, restart: Boolean = false) {
-        if (!authorized(source,controller)) return
+        if (!authorized(source,controller) || target.provider!=null && target.provider!=source) return
         val prior = active
         if (test == null && userLink == null && prior != null && prior.target == target && source == pkg &&
             prior.token == controller?.sessionToken && _report.value.pending) return
         clear()
         pkg = source
-        val ref = prepared[target] ?: reference(target)
+        val ref = (prepared[target] ?: reference(target))?.takeIf { it.identity.provider==source }
         val id = ref?.identity?.externalId
-        val uri = if (userLink != null && source == ExternalPlaybackBridge.TIDAL) tidalLink(userLink,target.kind) else ref?.uri
+        val uri = if (userLink != null) ProviderRegistry.link(source,userLink,target.kind) else ref?.uri
         val requestId = ++sequence
         _report.value = DirectReport(requestId=requestId,requested=target.label,album=target.album,version=target.version,origin=when {
             userLink != null -> "Link informado"
@@ -304,7 +319,7 @@ internal class DirectPlayback(
                 live.actions and State.ACTION_SKIP_TO_QUEUE_ITEM!=0L && queue.count { it.slot==candidate }==1
         }
         val expected = if (method == DirectMethod.ID || slot!=null) target.copy(provider=source,externalId=id,
-            isrc=ref?.identity?.isrc) else target
+            isrc=target.isrc ?: ref?.identity?.isrc) else target
         val attempt = Attempt(requestId,target,controller?.sessionToken,current?.identity,expected,uri)
         active = attempt
         val playing = current

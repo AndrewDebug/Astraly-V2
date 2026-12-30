@@ -13,7 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -57,7 +57,31 @@ internal fun UiTree(session: UiSession,n: UiNode,modifier: Modifier=Modifier,tra
     m=m.then(enter(session,n.animation ?: transition)).clip(shape)
     if(fill!=null) m=if(n.gradient==null) m.background(fill)
         else m.background(Brush.linearGradient(listOf(fill,doc.color(n.gradient))))
-    if(action) m=m.heightIn(min=44.dp).clickable(enabled=active,role=Role.Button) { session.dispatch(n) }
+    if(action && !session.preview) {
+        val label = when(n.action) {
+            "playPause" -> "Reproduzir ou pausar"
+            "nextTrack" -> "Próxima faixa"
+            "previousTrack" -> "Faixa anterior"
+            "seek" -> "Ir para ${n.value}%"
+            "setVolume" -> "Volume em ${n.value}%"
+            "toggleFavorite" -> "Alternar favorito"
+            "toggleShuffle" -> "Alternar ordem aleatória"
+            "toggleRepeat" -> "Alternar repetição"
+            "navigate" -> "Abrir ${n.target}"
+            "goBack" -> "Voltar"
+            "search" -> "Buscar"
+            "openAlbum" -> "Abrir álbum"
+            "openArtist" -> "Abrir artista"
+            "openQueue" -> "Abrir fila"
+            "openLyrics" -> "Abrir letras"
+            "openAudioLab" -> "Abrir Audio Lab"
+            "openConnect" -> "Abrir Astraly Connect"
+            else -> "Selecionar"
+        }
+        m=m.heightIn(min=48.dp).semantics {
+            if (n.type !in setOf("text","button")) contentDescription=label
+        }.clickable(enabled=active,role=Role.Button,onClickLabel=label) { session.dispatch(n) }
+    }
     Box(m.padding(n.padding.dp),contentAlignment=anchor) {
         val spacing=Arrangement.spacedBy(n.gap.dp)
         if(session.preview && n.type in setOf("queue","favorites","visualizer","lyrics","progress","coverFlow")) {

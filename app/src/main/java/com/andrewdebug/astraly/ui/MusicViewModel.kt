@@ -107,15 +107,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var interfaceRevision = 0L
     private var requestedInterface: String? = null
+    private var interfaceWrite: Job? = null
+    private var finishingIntro = false
+
+    private fun supportedInterface(id: String) = officialDevices.any { it.id == id } ||
+        (id.startsWith("pack:") && com.andrewdebug.astraly.ui.pack.UiFormat.validId(packId(id)))
+
     internal fun selectInterface(id: String) {
+        if (finishingIntro || !supportedInterface(id)) return
         if (id == requestedInterface || (requestedInterface == null && id == interfaceId)) return
         requestedInterface = id
         val revision = ++interfaceRevision
-        save {
+        interfaceWrite = viewModelScope.launch {
             try {
-                val saved = beginInterface(id)
+                kotlinx.coroutines.delay(65)
+                if (revision != interfaceRevision) return@launch
+                val saved = app.store.beginInterface(id, previewOnly = welcome == Welcome.NEW)
                 // Serialized DataStore edits may complete after a more recent tap.
                 if (interfaceRevision == revision) interfaceId = saved
+            } catch (_: IOException) {
+                if (interfaceRevision == revision) messages.tryEmit("Não foi possível salvar a interface")
             } finally {
                 if (interfaceRevision == revision) requestedInterface = null
             }
@@ -134,9 +145,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun finishWelcome() {
         reviewingWelcome = false
-        if (welcome == Welcome.DONE) return
-        welcome = Welcome.DONE
-        save { completeWelcome() }
+        if (welcome == Welcome.DONE || finishingIntro) return
+        finishingIntro = true
+        viewModelScope.launch {
+            try {
+                val saved = kotlinx.coroutines.withTimeoutOrNull(3000) {
+                    interfaceWrite?.join()
+                    app.store.completeWelcome(welcome == Welcome.NEW)
+                    true
+                }
+                if (saved == null) messages.tryEmit("Tempo esgotado ao salvar as boas-vindas")
+            } catch (_: IOException) {
+                messages.tryEmit("Não foi possível salvar as boas-vindas")
+            } finally {
+                welcome = Welcome.DONE
+                finishingIntro = false
+            }
+        }
     }
 
     internal val nostalgia = app.store.nostalgia.stateIn(viewModelScope, SharingStarted.Eagerly, com.andrewdebug.astraly.data.NostalgiaSettings())
@@ -207,12 +232,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             welcome = try {
-                kotlinx.coroutines.withTimeoutOrNull(2500) { app.store.welcome(app) } ?: Welcome.DONE
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) { Welcome.DONE }
+                kotlinx.coroutines.withTimeoutOrNull(3000) {
+                    val stage = app.store.welcome(app)
+                    val restored = app.store.beginInterface(previewOnly = stage == Welcome.NEW)
+                    if (interfaceRevision == 0L) {
+                        interfaceId = if (supportedInterface(restored)) restored else app.store.beginInterface("nebula")
+                    }
+                    stage
+                } ?: Welcome.DONE
+            } catch (_: IOException) { Welcome.DONE }
+              catch (_: android.content.pm.PackageManager.NameNotFoundException) { Welcome.DONE }
+              catch (_: SecurityException) { Welcome.DONE }
+              catch (_: ClassCastException) { Welcome.DONE }
         }
-        save { interfaceId = beginInterface() }
         connect()
         save { app.offline.recover() }
         // Observe completed additions only. Never scan the existing library over the network
@@ -268,7 +300,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         val session = controller ?: return false
-        if (session.currentMediaItem?.mediaId != trackId ||
+        if (!session.isConnected || session.currentMediaItem?.mediaId != trackId ||
             !session.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) ||
             !session.hasPreviousMediaItem()
         ) return false

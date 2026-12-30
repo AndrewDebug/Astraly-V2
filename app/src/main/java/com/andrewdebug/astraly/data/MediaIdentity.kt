@@ -84,6 +84,7 @@ internal data class MediaIdentity(
 
     fun evidence(actual: MediaIdentity): Evidence {
         if (!valid || !actual.valid || actual.kind!=Subject.TRACK) return Evidence.UNKNOWN
+        if (provider!=null && actual.provider!=null && provider!=actual.provider) return Evidence.CONFLICT
         val credit=primary.creditKey()
         if (kind==Subject.ALBUM) {
             if (credit!=(actual.albumArtist ?: actual.primary).creditKey()) return Evidence.CONFLICT

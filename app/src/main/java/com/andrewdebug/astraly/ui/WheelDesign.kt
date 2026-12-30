@@ -146,7 +146,7 @@ internal fun WheelFace(
         val side = !preview && !typing && widthLimit > heightLimit * 1.16f && widthLimit >= 460.dp
         val displayOnly = typing || (!side && heightLimit < (if (preview) 272.dp else 370.dp)) || heightLimit < 210.dp
         val toolbar = !preview && !typing && heightLimit > 280.dp
-        val bar = if (toolbar) 54.dp else 0.dp
+        val bar = if (toolbar) 54.dp * LocalDensity.current.fontScale.coerceIn(1f,1.45f) else 0.dp
         val form = k.form
         val span = form.span(widthLimit,preview)
         val rise = form.height(span)
@@ -154,7 +154,7 @@ internal fun WheelFace(
             (heightLimit-bar)*(if(preview) .98f else .807f)/rise,
             if(preview) 2.dp else 1.21.dp)
         val width = when {
-            side && !displayOnly -> minOf(widthLimit * .9f, (heightLimit-bar)*2.18f)
+            side && !displayOnly -> minOf(widthLimit * .9f, (heightLimit-bar)*2.18f, 860.dp)
             displayOnly -> minOf(widthLimit*.92f,heightLimit*1.9f)
             else -> unit*span
         }

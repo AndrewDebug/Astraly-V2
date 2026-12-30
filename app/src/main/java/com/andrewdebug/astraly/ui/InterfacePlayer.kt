@@ -156,7 +156,8 @@ internal fun RackDial(
         stateDescription = readout
         progressBarRangeInfo = ProgressBarRangeInfo(level, 0f..1f)
         setProgress { latest(it.coerceIn(0f, 1f)); true }
-    }.pointerInput(Unit) {
+    }.instrumentKeys(step = { latest((level + it * .05f).coerceIn(0f,1f)) })
+        .pointerInput(Unit) {
         detectDragGestures(onDragCancel = { drag = null }, onDragEnd = {
             drag?.let { latest(it) }
             drag = null

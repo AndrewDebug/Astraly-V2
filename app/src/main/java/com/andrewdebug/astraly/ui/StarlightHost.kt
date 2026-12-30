@@ -1,6 +1,5 @@
 package com.andrewdebug.astraly.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -70,12 +69,11 @@ internal fun StarlightTour(model: MusicViewModel, update: Boolean, openDownloads
                 }
             }
         }
-        val glass = rememberGlassSource()
-        CompositionLocalProvider(LocalGlassSource provides glass, LocalCatalog provides {}, LocalVersions provides {},
+        CompositionLocalProvider(LocalGlassSource provides null, LocalCatalog provides {}, LocalVersions provides {},
             LocalGlassPreview provides remember { mutableStateOf<Glass?>(null) }) {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = colors.onBackground) {
-                    Box(Modifier.fillMaxSize().glassSource(glass, Color.Black)
+                    Box(Modifier.fillMaxSize()
                         .background(Brush.verticalGradient(listOf(Color(0xff140c23), Color.Black, Color(0xff090511)))))
                     val moving = nostalgiaMotion()
                     val gutter = LocalSpacing.current.gutter
@@ -89,6 +87,8 @@ internal fun StarlightTour(model: MusicViewModel, update: Boolean, openDownloads
                             if (page in 0..4) TextButton(::finish) { Text(if (page == 0) "Pular" else "Finalizar") }
                         }
                         if (page > 0) Row(Modifier.padding(horizontal = gutter).semantics {
+                            contentDescription = "Configuração inicial"
+                            stateDescription = "Etapa $page de 5"
                             progressBarRangeInfo = ProgressBarRangeInfo(page / 5f, 0f..1f)
                         }, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             repeat(5) { index ->
@@ -152,7 +152,7 @@ internal fun StarlightTour(model: MusicViewModel, update: Boolean, openDownloads
                     // short window the entire wizard can scroll, including its actions.
                     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(discInsets()), Alignment.Center) {
                         val bounds = Modifier.widthIn(max = 560.dp).fillMaxSize()
-                        if (maxHeight < 240.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+                        if (maxHeight < 285.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)) {
                             Column(bounds.verticalScroll(key(page) { rememberScrollState() })) {
                                 header()
                                 key(page) { body(page) }
@@ -163,10 +163,10 @@ internal fun StarlightTour(model: MusicViewModel, update: Boolean, openDownloads
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0), bottomBar = { footer() }) { padding ->
                                 Column(Modifier.fillMaxSize().padding(padding)) {
                                     header()
-                                    Crossfade(page, Modifier.fillMaxWidth().weight(1f), tween(if (moving) 185 else 0),
-                                        label = "Primeiros passos") { step ->
-                                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                                            verticalArrangement = Arrangement.Center) { body(step) }
+                                    // Do not keep two live previews or permission dialogs during transitions.
+                                    key(page) {
+                                        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.Center) { body(page) }
                                     }
                                 }
                             }
@@ -189,6 +189,7 @@ private fun StarlightMark(moving: Boolean, compact: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(if (compact) 2.3f else 1.32f), Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
+                if (size.minDimension <= 0f) return@Canvas
                 val r = size.minDimension * .48f
                 val t = reveal.value
                 drawCircle(Brush.radialGradient(listOf(Color(0x504c2588),Color.Transparent),center,r), r)

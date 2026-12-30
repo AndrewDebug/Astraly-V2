@@ -220,7 +220,8 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
     } else item.title
     val tap = Modifier.semantics {
         selected=on
-        if(caption!=item.title) contentDescription=item.title
+        if(on) liveRegion=LiveRegionMode.Polite
+        if(caption!=item.title || k==LCD) contentDescription=item.title
     }.clickable(enabled=item.enabled,role=Role.Button,onClick=choose)
     if(grid) {
         Column(base.then(tap).heightIn(min=when(k){ PIXEL -> 53; MOD -> 67-f.style.density*8; else -> 57 }.dp)
@@ -259,10 +260,11 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
         CARBON -> 12.dp
         else -> if(split) 7.dp else 10.dp
     }
+    val expanded = LocalDensity.current.fontScale >= 1.3f || LocalTouchExploration.current
     Column(base) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             if(k==HIFI) Spacer(Modifier.width(3.dp).height(23.dp).background(if(on) f.signal else f.glass))
-            Row(Modifier.weight(1f).then(tap).heightIn(min=rowHeight)
+            Row(Modifier.weight(1f).then(tap).heightIn(min=if(expanded) maxOf(rowHeight,48.dp) else rowHeight)
                 .padding(horizontal=margin,vertical=3.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(split) 5.dp else 8.dp)) {
                 when {
@@ -280,7 +282,7 @@ private fun SelectionRow(f: Face,item: Option,i: Int,on: Boolean,grid: Boolean,s
                     else Letter(f,caption,if(on && f.speed>0 && !directory) Modifier.basicMarquee(
                         iterations=1,initialDelayMillis=1400) else Modifier,
                         size=font,ink=ink,strong=on && k!=MINIMAL && k!=SILVER,
-                        lines=if(directory || split || k==TERMINAL) 1 else 2)
+                        lines=if(!expanded && (directory || split || k==TERMINAL)) 1 else 2)
                     if(!split && !directory && (k!=MOD || f.style.density!=2)) item.note?.let {
                         Letter(f,it,size=11,ink=if(on || bg!=fill) ink else f.quiet)
                     }

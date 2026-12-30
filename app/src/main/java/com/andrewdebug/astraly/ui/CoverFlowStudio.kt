@@ -5,6 +5,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clipToBounds
@@ -44,9 +46,9 @@ internal fun CoverFlowStudio(style: FlowStyle,albums: List<DiscRecord>,vault: Di
                 Column(Modifier.fillMaxWidth().weight(1.2f).clipToBounds().verticalScroll(rememberScrollState())) {
                     @Composable fun adjust(title: String,value: Int,min: Int,max: Int,set: (Int)->Unit) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                            Text(title); Text(value.toString(),color=MaterialTheme.colorScheme.primary)
+                            Text(title,Modifier.weight(1f)); Text(value.toString(),color=MaterialTheme.colorScheme.primary)
                         }
-                        Slider(value.toFloat(),{ set(it.roundToInt()) },valueRange=min.toFloat()..max.toFloat())
+                        Slider(value.toFloat(),{ set(it.roundToInt()) },modifier=Modifier.semantics { contentDescription=title },valueRange=min.toFloat()..max.toFloat())
                     }
                     adjust("Tamanho · %",draft.size,38,86) { draft=draft.copy(size=it) }
                     adjust("Perspectiva · °",draft.angle,0,72) { draft=draft.copy(angle=it) }
@@ -61,12 +63,12 @@ internal fun CoverFlowStudio(style: FlowStyle,albums: List<DiscRecord>,vault: Di
                     }
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text("Resposta háptica",Modifier.weight(1f))
-                        Switch(draft.feedback,{ draft=draft.copy(feedback=it) })
+                        Switch(draft.feedback,{ draft=draft.copy(feedback=it) },Modifier.semantics { contentDescription="Resposta háptica" })
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-                    TextButton({ draft=FlowStyle() }) { Text("Padrão") }
-                    Button({ save(draft) }) { Text("Aplicar") }
+                    TextButton({ draft=FlowStyle() },Modifier.weight(1f)) { Text("Padrão") }
+                    Button({ save(draft) },Modifier.weight(1f)) { Text("Aplicar") }
                 }
             }
         }

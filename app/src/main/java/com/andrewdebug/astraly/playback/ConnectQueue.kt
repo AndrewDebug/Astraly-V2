@@ -121,7 +121,7 @@ internal class ConnectQueue(
         play(QueuePlan(pkg,tracks.toList(),tracks.indices.toList(),index))
     }
     fun append(pkg: String,tracks: List<Track>) {
-        if(tracks.isEmpty()) return
+        if(tracks.isEmpty() || pkg!=source()) return
         val old=plan?.takeIf { it.source==pkg }
         val all=old?.tracks.orEmpty()+tracks
         val order=old?.order.orEmpty()+(old?.tracks.orEmpty().size until all.size)
@@ -131,7 +131,7 @@ internal class ConnectQueue(
         prepare(updated)
     }
     private fun play(p: QueuePlan) {
-        if(p.source!=source()) return
+        if(p.source!=source() || waitFor!=null && direct.report.value.pending && p==plan) return
         val id=target(p,p.cursor)
         val restart=last!=null && direct.observed?.let(id::confirmsPlayback)==true
         val previousStamp=last?.stamp
@@ -167,7 +167,7 @@ internal class ConnectQueue(
         when(command) {
             ExternalPlaybackBridge.Command.PREVIOUS,ExternalPlaybackBridge.Command.NEXT -> {
                 val index=p.step(if(command==ExternalPlaybackBridge.Command.PREVIOUS) -1 else 1)
-                if(index!=null) play(p.copy(cursor=index))
+                if(index!=null && !direct.report.value.pending) play(p.copy(cursor=index))
                 return true
             }
             ExternalPlaybackBridge.Command.REPEAT,ExternalPlaybackBridge.Command.SHUFFLE -> {
@@ -265,8 +265,15 @@ internal class ConnectQueue(
             edge?.cancel(); edge=null
             return
         }
-        if(boundary && matches && pos>=clock.duration && close && prior?.duration==clock.duration) {
+        // An estimate at the end is not a completion callback. Even after
+        // re-reading the controller, require an actual end sample or STOPPED.
+        if(boundary && matches && (clock.position ?: -1L)>=clock.duration && close &&
+            prior?.duration==clock.duration) {
             advance(plan ?: return)
+            return
+        }
+        if (boundary && pos>=clock.duration) {
+            edge=null
             return
         }
         if(prior==clock && edge?.isActive==true) return

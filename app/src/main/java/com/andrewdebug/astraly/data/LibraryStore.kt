@@ -57,7 +57,7 @@ class LibraryStore(context: Context) {
     private val startingKey = booleanPreferencesKey("eclipse_starting")
 
     // A process lost before the first successful frames must not loop into a broken layout.
-    internal suspend fun beginInterface(selection: String? = null): String {
+    internal suspend fun beginInterface(selection: String? = null, previewOnly: Boolean = false): String {
         val prefs = store.edit {
             val id = selection ?: if (it[startingKey] == true) "nebula" else it[interfaceKey] ?: "nebula"
             if(selection=="nebula") it[nostalgiaKey]=json.encodeToString(nostalgiaSettings(it[nostalgiaKey]).visit(id))
@@ -66,7 +66,7 @@ class LibraryStore(context: Context) {
                 it.remove(startingKey)
             } else {
                 it[interfaceKey] = id
-                it[startingKey] = true
+                if (previewOnly) it.remove(startingKey) else it[startingKey] = true
             }
         }
         return prefs[interfaceKey] ?: "nebula"
@@ -188,8 +188,12 @@ class LibraryStore(context: Context) {
         }
         welcomeStage(completed, existing)
     }
-    internal suspend fun completeWelcome() {
-        store.edit { it[introKey] = WELCOME_VERSION }
+    internal suspend fun completeWelcome(firstLaunch: Boolean) {
+        store.edit {
+            it[introKey] = WELCOME_VERSION
+            // Arm crash recovery only when the selected interface is actually mounted.
+            if (firstLaunch && it[interfaceKey] != null) it[startingKey] = true
+        }
     }
 
     val library = data.map { it[libraryKey] }.distinctUntilChanged()

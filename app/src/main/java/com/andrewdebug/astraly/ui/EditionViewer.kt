@@ -308,7 +308,9 @@ internal fun PhotoLeaves(scans: List<PrintScan>) {
                     (pan.y + delta.y).coerceIn(-size.height * limit, size.height * limit))
             }
         }
-        Box(Modifier.fillMaxSize().clipToBounds().then(panGesture).pointerInput(scan) {
+        Box(Modifier.fillMaxSize().clipToBounds()
+            .inspectArtwork(scan.label(),zoom,4f,pan) { z,p -> zoom=z; pan=p }
+            .then(panGesture).pointerInput(scan) {
             detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; pan = Offset.Zero })
         }) {
             ScanArt(scan,limit=1536,

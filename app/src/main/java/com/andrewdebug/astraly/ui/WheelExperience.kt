@@ -42,10 +42,12 @@ internal class WheelNav(val nav: NavHostController, val kind: WheelKind, val cle
     var connect by mutableStateOf(false)
     var audio by mutableStateOf(false)
     fun explore(value: CatalogRoute?) {
+        if (!nav.readyForInput()) return
         artist=value
         nav.navigate(FLOW.name) { launchSingleTop=true }
     }
     fun go(page: WheelPage) {
+        if (!nav.readyForInput()) return
         clear()
         when(page) {
             FLOW -> explore(null)
@@ -56,10 +58,12 @@ internal class WheelNav(val nav: NavHostController, val kind: WheelKind, val cle
         }
     }
     fun back() {
+        if (!nav.readyForInput()) return
         clear()
         if(nav.previousBackStackEntry != null) nav.popBackStack()
     }
     fun detail(route: CatalogRoute) {
+        if (!nav.readyForInput()) return
         clear()
         val entry = nav.currentBackStackEntry ?: return
         if(!entry.destination.hasRoute<CatalogRoute>() || entry.toRoute<CatalogRoute>().id != route.id)
