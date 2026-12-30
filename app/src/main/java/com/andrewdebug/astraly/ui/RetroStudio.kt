@@ -31,7 +31,7 @@ private val retroSaver=Saver<RetroStyle,String>({ Json.encodeToString(it) },{ Js
 // The small facsimile uses the entire player at a fixed reference density.
 // Its measured parent owns clipping and touch. Labels outside retain system scale.
 @Composable
-private fun RetroPreview(model: MusicViewModel,kit: RetroKit,state: PlaybackState,modifier: Modifier) {
+internal fun RetroPreview(model: MusicViewModel,kit: RetroKit,state: PlaybackState,modifier: Modifier) {
     BoxWithConstraints(modifier.clipToBounds().clearAndSetSemantics {},Alignment.Center) {
         val factor=minOf(maxWidth/384.dp,maxHeight/856.dp)
         if(factor>0f) {

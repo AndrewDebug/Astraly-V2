@@ -44,7 +44,7 @@ internal fun WheelTile(k: WheelKind,song: Track?,active: Boolean,open: () -> Uni
 }
 
 @Composable
-private fun WheelPreview(f: Face,state: PlaybackState,interactive: Boolean,player: Boolean) {
+internal fun WheelPreview(f: Face,state: PlaybackState,interactive: Boolean,player: Boolean) {
     val selector = remember { Selector() }
     var p by remember(player) { mutableStateOf(if(player) NOW else HOME) }
     fun visit(dest: WheelPage) {

@@ -165,7 +165,7 @@ jobs:
           print("Signing certificate SHA-256:", digests.pop())
           PY
           info=$("$tools/aapt2" dump badging "$apk")
-          grep -F "package: name='com.andrewdebug.astraly' versionCode='$EXPECTED_CODE' versionName='0.0.6'" <<< "$info"
+          grep -F "package: name='com.andrewdebug.astraly' versionCode='$EXPECTED_CODE' versionName='0.1.0'" <<< "$info"
           grep -Ex "(minSdkVersion|sdkVersion):'26'" <<< "$info"
           echo "Commit: $GITHUB_SHA"
           sha256sum "$apk"

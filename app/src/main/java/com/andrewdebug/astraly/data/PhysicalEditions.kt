@@ -78,7 +78,7 @@ internal object PhysicalEditions {
     private val brain = ArtRequests(false)
     internal val artwork = ArtRequests(true)
     const val NEGATIVE_TTL = 12*60*60*1000L
-    private const val AGENT = "Astraly/0.0.6 (https://github.com/AndrewDebug/Astraly-V2)"
+    private const val AGENT = "Astraly/0.1.0 (https://github.com/AndrewDebug/Astraly-V2)"
     internal class Lookup(val trace: ArtTrace, val force: Boolean = false, val waiting: (String) -> Unit = {}) {
         var sample: (suspend (PrintScan,String) -> ScanFit?)? = null
     }

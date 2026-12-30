@@ -36,7 +36,7 @@ private val draftSaver = listSaver<ClassicStyle, Int>(
 )
 
 @Composable
-private fun Preview(style: ClassicStyle, track: Track?, modifier: Modifier, snapshot: PlaybackState? = null,
+internal fun ClassicPreview(style: ClassicStyle, track: Track?, modifier: Modifier, snapshot: PlaybackState? = null,
                     position: Long? = null, favorite: Boolean = false) {
     BoxWithConstraints(modifier.clip(RoundedCornerShape(15.dp)).clearAndSetSemantics {}) {
         val scale = maxWidth / 384.dp
@@ -53,7 +53,7 @@ internal fun ClassicTile(track: Track?, active: Boolean, open: () -> Unit) {
     Box(Modifier.clip(MaterialTheme.shapes.medium)) {
         Column {
             val rim = if (active) Modifier.border(2.dp, c.primary, MaterialTheme.shapes.medium).padding(4.dp) else Modifier
-            Preview(style, track, Modifier.fillMaxWidth().then(rim).aspectRatio(.49f))
+            ClassicPreview(style, track, Modifier.fillMaxWidth().then(rim).aspectRatio(.49f))
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Classic OS", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (active) IdentityIcon(Icons.Rounded.CheckCircle, "Em uso", tint = c.primary)
@@ -142,7 +142,7 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
                     if (maxWidth >= 540.dp && maxWidth > maxHeight) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(.8f), Alignment.Center) {
-                                Preview(draft, song, Modifier.aspectRatio(.49f, matchHeightConstraintsFirst = true),
+                                ClassicPreview(draft, song, Modifier.aspectRatio(.49f, matchHeightConstraintsFirst = true),
                                     current, position, favorite)
                             }
                             Box(Modifier.weight(1.2f)) { controls() }
@@ -150,7 +150,7 @@ internal fun ClassicStudio(model: MusicViewModel, track: Track?, close: () -> Un
                     } else {
                         val previewHeight = (maxHeight * .48f).coerceAtMost(maxWidth * 1.6f)
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Preview(draft, song, Modifier.height(previewHeight).aspectRatio(.49f, matchHeightConstraintsFirst = true),
+                            ClassicPreview(draft, song, Modifier.height(previewHeight).aspectRatio(.49f, matchHeightConstraintsFirst = true),
                                 current, position, favorite)
                             Box(Modifier.weight(1f)) { controls() }
                         }

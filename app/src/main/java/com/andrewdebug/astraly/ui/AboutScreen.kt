@@ -46,6 +46,9 @@ internal fun AboutScreen(back: () -> Unit) {
             StudioBook(listOf("Astraly", "Projeto", "Créditos")) { part ->
                 when (part) {
                     0 -> {
+                        SettingsSection("Starlight")
+                        Text("A star for everyone. Escolha sua interface, conecte uma fonte e ajuste o som em Ajustes → Conhecer a Starlight.",
+                            Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
                         SettingsSection("Nostalgia")
                         Text("The past meets the future. Explore a coleção Disc, examine tiragens físicas e personalize seus estojos no Studio.",
                             Modifier.padding(horizontal = space.gutter, vertical = space.small), style = MaterialTheme.typography.bodyMedium)
@@ -96,7 +99,7 @@ private fun EditionSeal() {
     val c = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val area = Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.gutter, vertical = 16.dp)
-    val version = "0.0.6 Nostalgia"
+    val version = "0.1.0 Starlight"
     val slogan = "Your music, your universe."
     val brand: @Composable () -> Unit = {
         Text("Astraly", style = type.headlineMedium)

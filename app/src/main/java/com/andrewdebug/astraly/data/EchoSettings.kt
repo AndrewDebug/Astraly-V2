@@ -62,5 +62,12 @@ internal data class EchoSettings(
     }
 }
 
+internal const val WELCOME_VERSION = 42
+
 internal enum class Welcome { NEW, UPDATE, DONE }
-internal const val WELCOME_VERSION = 19
+
+internal fun welcomeStage(completed: Int?, existing: Boolean): Welcome = when {
+    (completed ?: 0) >= WELCOME_VERSION -> Welcome.DONE
+    completed != null || existing -> Welcome.UPDATE
+    else -> Welcome.NEW
+}

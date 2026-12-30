@@ -102,7 +102,8 @@ class LibraryStore(context: Context) {
     private val previousEffects = stringPreferencesKey("echo_audio")
     private val effectsKey = stringPreferencesKey("echo_native_audio")
     private val introKey = intPreferencesKey("welcome_version")
-    private val upgradeKey = booleanPreferencesKey("welcome_upgrade_v6")
+    private val legacyUpgradeKey = booleanPreferencesKey("welcome_upgrade_v6")
+    private val upgradeKey = booleanPreferencesKey("welcome_upgrade_starlight")
     private fun effects(raw: String?) = raw?.let {
         runCatching { json.decodeFromString<EchoSettings>(it).safe() }.getOrNull()
     } ?: EchoSettings()
@@ -175,15 +176,17 @@ class LibraryStore(context: Context) {
     // Persist the initial classification even if setup is interrupted after changing preferences.
     internal suspend fun welcome(context: Context): Welcome = withContext(Dispatchers.IO) {
         val prefs = store.data.first()
-        if ((prefs[introKey] ?: 0) >= WELCOME_VERSION) return@withContext Welcome.DONE
-        val upgrade = prefs[introKey] != null || (prefs[upgradeKey] ?: run {
+        val completed = prefs[introKey]
+        if (completed != null) return@withContext welcomeStage(completed, false)
+        val existing = prefs[upgradeKey] ?: run {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            val existing = info.firstInstallTime < info.lastUpdateTime || prefs[introKey] != null ||
+            // Even a false v6 marker means that Nostalgia ran on this device.
+            val prior = info.firstInstallTime < info.lastUpdateTime || prefs[legacyUpgradeKey] != null ||
                 prefs[libraryKey] != null || prefs[previousEffects] != null
-            store.edit { it[upgradeKey] = existing }
-            existing
-        })
-        if (upgrade) Welcome.UPDATE else Welcome.NEW
+            store.edit { it[upgradeKey] = prior }
+            prior
+        }
+        welcomeStage(completed, existing)
     }
     internal suspend fun completeWelcome() {
         store.edit { it[introKey] = WELCOME_VERSION }

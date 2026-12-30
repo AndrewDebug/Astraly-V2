@@ -136,11 +136,12 @@ fun AstralyApp(model: MusicViewModel) {
     NebulaTheme(appearance) {
         CompositionLocalProvider(LocalPowerSaving provides rememberPowerSaving(), LocalCovers provides covers, LocalShelves provides shelves.orEmpty(), LocalFoundation provides appearance) {
             Box(Modifier.fillMaxSize()) {
+                var downloads by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val welcome = model.welcome
                 if (welcome == null) {
                     Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { AstralyStar() } }
                 } else {
-                    if (welcome == Welcome.DONE) {
+                    if (welcome != Welcome.NEW || model.interfaceId != Identity.NEBULA.id) {
                         val selected = model.interfaceId
                         val identity = Identity.from(selected)
                         val retro = RetroKind.entries.find { it.id == selected }
@@ -160,7 +161,9 @@ fun AstralyApp(model: MusicViewModel) {
                         }
                     }
                     if (welcome != Welcome.DONE || model.reviewingWelcome) {
-                        EchoTour(model, update = welcome == Welcome.UPDATE, finish = model::finishWelcome)
+                        StarlightTour(model, update = welcome == Welcome.UPDATE) { downloads = true }
+                    } else if (downloads) {
+                        FirstDownloads(model) { downloads = false }
                     }
                 }
             }

@@ -73,8 +73,8 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
             Destination("Letras", Icons.Rounded.Lyrics, "Fontes e prioridade") { providers = true },
             Destination("Seu universo musical", Icons.Rounded.Equalizer, "Estatísticas e Recap", enter = statistics),
             Destination(storageTitle, Icons.Rounded.Download, "Downloads e capas") { page = storageTitle },
-            Destination("Conhecer a Nostalgia", Icons.Rounded.AutoAwesome, "Rever configuração") { model.reviewingWelcome = true },
-            Destination("Sobre o Astraly", Icons.Rounded.Info, "$version Nostalgia", enter = about)
+            Destination("Conhecer a Starlight", Icons.Rounded.AutoAwesome, "Rever configuração") { model.reviewingWelcome = true },
+            Destination("Sobre o Astraly", Icons.Rounded.Info, "$version Starlight", enter = about)
         )
         val order = when (ui) {
             Identity.LUMEN -> listOf(0,2,4,5,3,1,6,7,8)
@@ -138,14 +138,15 @@ fun SettingsScreen(model: MusicViewModel, gallery: () -> Unit, about: () -> Unit
         if (original || page == storageTitle) {
             if (original) SettingsSection("Armazenamento")
             Setting(Icons.Rounded.Download, "Músicas baixadas", Formatter.formatFileSize(context, model.audioBytes))
+            DownloadNotices()
             Setting(Icons.Rounded.Image, "Cache de capas", Formatter.formatFileSize(context, model.cacheBytes)) {
                 TextButton({ model.storage(clear = true) }) { Text("Limpar cache") }
             }
         }
         if (original) {
-            Setting(Icons.Rounded.AutoAwesome, "Conhecer a Nostalgia", "Rever a configuração e as novidades",
+            Setting(Icons.Rounded.AutoAwesome, "Conhecer a Starlight", "Rever a configuração e as novidades",
             Modifier.clickable { model.reviewingWelcome = true }) { IdentityIcon(Icons.Rounded.ChevronRight, null) }
-            Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Nostalgia", Modifier.clickable(onClick = about)) {
+            Setting(Icons.Rounded.Info, "Sobre o Astraly", "$version Starlight", Modifier.clickable(onClick = about)) {
                 IdentityIcon(Icons.Rounded.ChevronRight, null)
             }
         }

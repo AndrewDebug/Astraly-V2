@@ -15,8 +15,8 @@ android {
         applicationId = "com.andrewdebug.astraly"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.0.6"
+        versionCode = 42
+        versionName = "0.1.0"
     }
 
     // User APKs use a non-debuggable release variant. Local builds and

@@ -57,10 +57,10 @@ internal enum class Sample(val title: String, val destination: Page? = null) {
     SLEEVE("Coleção"), PLAYER("Player")
 }
 
-private data class Device(val id:String,val title:String,val family:String,
+internal data class Device(val id:String,val title:String,val family:String,
     val identity:Identity?=null,val wheel:WheelKind?=null,val retro:RetroKind?=null)
 
-private val officialDevices = buildList {
+internal val officialDevices = buildList {
     Identity.entries.forEach { ui ->
         val family=when {
             ui==DISC -> "Disc"
